@@ -91,6 +91,7 @@ function Nav() {
   return (
     <header className="pressnav">
       <a className="presslogo" href="/" aria-label="Tillmark home">
+        <img src="/brand/lenlu-groups.svg" width={27} height={31} alt="Lenlu Groups" style={{ flexShrink: 0, objectFit: "contain" }} />
         TILLMARK<span>.</span>
       </a>
       <span className="navdescriptor">

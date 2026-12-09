@@ -1,5 +1,7 @@
 # Tillmark
 
+<p align="center"><img src="public/brand/lenlu-groups.svg" width="92" height="106" alt="Lenlu Groups"></p>
+
 Tillmark is a multi-tenant commerce workspace for an agency and its retail, e-commerce and event clients. New installations start with an empty workspace and use Indian rupees for pricing, settlement and reporting.
 
 ## Booking and billing portals

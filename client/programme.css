@@ -49,6 +49,9 @@
   border-bottom: 2px solid var(--ink);
   align-items: stretch;
 }
+.presslogo > img {
+  margin-inline-end: 8px;
+}
 .presslogo {
   font-size: 40px;
   letter-spacing: -0.065em;
