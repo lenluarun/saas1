@@ -1,0 +1,930 @@
+.press {
+  --paper: #f8f7f1;
+  --ink: #151613;
+  --red: #ff482e;
+  --yellow: #ffdb2e;
+  min-height: 100vh;
+  background: #eae9e2;
+  color: var(--ink);
+  font-family: "DM Sans Variable", Arial, sans-serif;
+  padding: 16px;
+  color-scheme: light;
+}
+.pressframe {
+  max-width: 1550px;
+  margin: auto;
+  border: 2px solid var(--ink);
+  background: var(--paper);
+}
+.press a {
+  text-decoration: none;
+  color: inherit;
+}
+.press button,
+.press input,
+.press select {
+  color: var(--ink);
+}
+.press :focus-visible {
+  outline: 3px solid #1075d1;
+  outline-offset: 2px;
+}
+.press h1,
+.press h2,
+.press h3,
+.presslogo,
+.footlogo,
+.eventdate strong,
+.featurecard strong,
+.walletstats b,
+.press-display {
+  font-family: "Barlow Condensed", "Impact", sans-serif;
+  text-transform: uppercase;
+  letter-spacing: -0.035em;
+  font-weight: 800;
+}
+.pressnav {
+  display: flex;
+  min-height: 65px;
+  border-bottom: 2px solid var(--ink);
+  align-items: stretch;
+}
+.presslogo {
+  font-size: 40px;
+  letter-spacing: -0.065em;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  padding: 0 22px;
+  font-weight: 900;
+}
+.presslogo span,
+.postertext h1 span,
+.walletmast em,
+.signingrid em {
+  color: var(--red);
+  font-style: normal;
+}
+.navdescriptor,
+.pressnav nav a,
+.edition,
+.pressbtn,
+.featurecard small,
+.presssectiontag,
+.eventname small,
+.eventdate span,
+.eventprice small,
+.pressfilters button,
+.booksummary small,
+.walletstats small,
+.pressfoot a:not(.footlogo) {
+  font-size: 11px;
+  font-weight: 780;
+  letter-spacing: 0.065em;
+  text-transform: uppercase;
+}
+.navdescriptor {
+  display: flex;
+  align-items: center;
+  line-height: 1.05;
+  padding: 0 18px;
+  border-left: 2px solid var(--ink);
+}
+.pressnav nav {
+  display: flex;
+  flex: 1;
+  justify-content: flex-end;
+}
+.pressnav nav a {
+  border-left: 2px solid var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 clamp(14px, 2.6vw, 45px);
+  gap: 25px;
+  font-size: 11.5px;
+  letter-spacing: 0.025em;
+}
+.pressnav nav a:hover,
+.pressfilters button:hover {
+  background: #e9e8dd;
+}
+.pressnav nav .navowner {
+  background: var(--yellow);
+}
+.pressmenubtn {
+  display: none;
+}
+.posterhero {
+  display: grid;
+  grid-template-columns: 1.04fr 1fr;
+  min-height: 420px;
+  border-bottom: 2px solid var(--ink);
+}
+.postertext {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: clamp(23px, 2.6vw, 42px);
+  position: relative;
+}
+.edition {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+}
+.edition span,
+.programtitle i {
+  width: 9px;
+  height: 9px;
+  background: var(--red);
+  border: 1px solid var(--ink);
+}
+.edition i {
+  height: 1px;
+  width: 22px;
+  background: var(--ink);
+}
+.postertext h1 {
+  font-size: clamp(84px, 8.9vw, 154px);
+  line-height: 0.78;
+  letter-spacing: -0.053em;
+  margin: clamp(22px, 2.6vw, 43px) 0 22px;
+  font-weight: 900;
+}
+.postertext p {
+  max-width: 340px;
+  font-size: clamp(14px, 1.2vw, 18px);
+  font-weight: 520;
+  line-height: 1.4;
+  letter-spacing: -0.02em;
+}
+.pressbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  min-height: 39px;
+  padding: 9px 14px;
+  border: 1.5px solid var(--ink);
+  background: var(--paper);
+  border-radius: 0;
+  letter-spacing: 0.03em;
+}
+.press .pressbtn.black {
+  color: var(--paper);
+  background: var(--ink);
+}
+.pressbtn.yellow {
+  background: var(--yellow);
+}
+.pressbtn:hover,
+.presslink:hover,
+.rowarrow:hover {
+  color: var(--red);
+}
+.postertext > .pressbtn {
+  margin-top: 24px;
+}
+.posterart {
+  position: relative;
+  overflow: hidden;
+  border-left: 2px solid var(--ink);
+  background: #aaa;
+  isolation: isolate;
+}
+.posterart > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 49% 54%;
+  filter: grayscale(1) contrast(1.26);
+}
+.globetile {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 66px;
+  aspect-ratio: 1;
+  background: var(--red);
+  border-left: 2px solid var(--ink);
+  border-bottom: 2px solid var(--ink);
+  display: grid;
+  place-items: center;
+}
+.globetile svg {
+  width: 44px;
+  height: 44px;
+  stroke-width: 1.25;
+}
+.featurecard {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  min-width: 54%;
+  padding: 15px 20px;
+  background: var(--paper);
+  border: solid var(--ink);
+  border-width: 2px 2px 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+.featurecard small {
+  display: block;
+  color: var(--ink);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+}
+.featurecard strong {
+  display: block;
+  font-size: 29px;
+  line-height: 1.07;
+}
+.businessstrip {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 2px solid var(--ink);
+  background: var(--paper);
+  min-height: 54px;
+}
+.stripstar {
+  display: grid;
+  place-items: center;
+  background: var(--yellow);
+  border-right: 2px solid var(--ink);
+  width: 60px;
+}
+.stripstar svg {
+  stroke-width: 3;
+}
+.businessstrip p {
+  align-self: center;
+  padding-left: 19px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  font-size: 18px;
+}
+.businessstrip a,
+.presslink {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.businessstrip a {
+  margin-left: auto;
+  align-self: center;
+  padding: 13px 22px;
+}
+.programme-section {
+  scroll-margin-top: 10px;
+}
+.programheading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 25px 28px 12px;
+  gap: 15px;
+}
+.programtitle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.programtitle i {
+  background: var(--ink);
+  width: 10px;
+  height: 10px;
+}
+.programtitle h2,
+.walletpage > h2 {
+  font-size: clamp(30px, 2.9vw, 46px);
+  line-height: 1;
+}
+.programtitle sup {
+  font: 600 12px monospace;
+  align-self: flex-start;
+  margin-top: 4px;
+}
+.presssearch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1.5px solid var(--ink);
+  padding-bottom: 3px;
+}
+.press input:not([type="checkbox"]),
+.press select,
+.press textarea {
+  border: 1.5px solid var(--ink);
+  border-radius: 0;
+  background: var(--paper);
+  color: var(--ink);
+  padding: 10px;
+}
+.press .presssearch input {
+  border: 0;
+  background: transparent;
+  width: 155px;
+  font-size: 12px;
+  padding: 4px;
+}
+.pressfilters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.programme-section > .pressfilters {
+  padding: 0 28px 20px;
+}
+.pressfilters button {
+  border: 1px solid var(--ink);
+  padding: 5px 11px;
+  letter-spacing: 0.02em;
+  font-size: 10px;
+}
+.pressfilters button.on {
+  background: var(--ink);
+  color: var(--paper);
+}
+.eventrow {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) 96px minmax(110px, 18%) 62px;
+  align-items: stretch;
+  border-top: 2px solid var(--ink);
+  min-height: 100px;
+}
+.eventdate,
+.eventprice,
+.eventname,
+.rowarrow {
+  display: flex;
+  justify-content: center;
+  flex-direction: column;
+}
+.eventdate {
+  align-items: center;
+  border-right: 1.5px solid var(--ink);
+}
+.eventdate strong {
+  font-size: 48px;
+  line-height: 0.85;
+  font-weight: 800;
+}
+.eventdate span {
+  font-size: 10px;
+  margin-top: 4px;
+}
+.eventname {
+  padding: 12px 20px;
+}
+.eventname small,
+.eventprice small,
+.walletstats small,
+.booksummary small {
+  font-size: 9px;
+  line-height: 1.4;
+  color: #52534b;
+}
+.eventname h3,
+.booksummary h3 {
+  font-size: clamp(23px, 2.3vw, 38px);
+  line-height: 1.1;
+}
+.eventname span,
+.eventfacts span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: #4d4e47;
+}
+.eventprice b {
+  font-size: 18px;
+}
+.eventrow > img {
+  width: 100%;
+  height: 100%;
+  max-height: 110px;
+  object-fit: cover;
+  filter: grayscale(1) contrast(1.13);
+  border-left: 1.5px solid var(--ink);
+}
+.rowarrow {
+  border-left: 2px solid var(--ink);
+  align-items: center;
+}
+.eventrow:hover {
+  background: var(--yellow);
+}
+.eventrow:hover .rowarrow {
+  background: var(--red);
+}
+.pressfoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 2px solid var(--ink);
+  padding: 16px 23px;
+  gap: 12px;
+}
+.footlogo {
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: -0.06em;
+}
+.pressfoot > div {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+}
+.pressfoot a:not(.footlogo) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+}
+.press-empty,
+.pressback {
+  padding: 18px 25px;
+}
+.pressback a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.detailgrid,
+.signingrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(260px, 0.78fr);
+  gap: clamp(25px, 6vw, 90px);
+  padding: 12px clamp(22px, 4vw, 68px) 45px;
+  align-items: start;
+}
+.detailgrid h1,
+.signingrid h1,
+.walletmast h1 {
+  font-size: clamp(64px, 7vw, 115px);
+  line-height: 0.9;
+  margin: 17px 0 20px;
+}
+.presssectiontag {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 2px solid var(--ink);
+  padding: 3px 0;
+  font-size: 10px;
+}
+.eventdesc,
+.signingrid p {
+  font-size: clamp(16px, 1.25vw, 20px);
+  line-height: 1.5;
+  max-width: 520px;
+}
+.eventfacts {
+  display: flex;
+  gap: 8px 15px;
+  flex-wrap: wrap;
+  margin: 17px 0;
+}
+.detailphoto {
+  width: 100%;
+  height: 225px;
+  object-fit: cover;
+  filter: grayscale(1);
+  border: 1.5px solid var(--ink);
+}
+.bookingpanel,
+.authpanel {
+  border: 2px solid var(--ink);
+  padding: 23px;
+  background: white;
+}
+.bookingpanel h2,
+.authpanel h2 {
+  font-size: 36px;
+  line-height: 1.1;
+  margin-bottom: 14px;
+}
+.bookingpanel > p,
+.bookingbody > p {
+  margin: 12px 0;
+}
+.bookingpanel label,
+.authpanel label {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  margin: 12px 0;
+}
+.bookingpanel .authpanel {
+  border: 0;
+  padding: 16px 0 0;
+}
+.authpanel .presslink {
+  margin-top: 14px;
+}
+.authpanel .presssectiontag {
+  margin-bottom: 13px;
+}
+.authpanel .pressbtn,
+.bookingpanel > .pressbtn {
+  width: 100%;
+  margin-top: 10px;
+}
+.authpanel .pressbtn.demo {
+  background: var(--paper);
+  margin-top: 18px;
+}
+.presserror {
+  color: #a12315 !important;
+  font-size: 13px !important;
+}
+.booktotal {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid var(--ink);
+  padding: 16px 0 0;
+  margin-top: 18px;
+}
+.booktotal b {
+  font-size: 24px;
+}
+.signingrid {
+  padding-block: clamp(35px, 6vw, 90px);
+  min-height: 62vh;
+}
+.walletpage {
+  padding: clamp(20px, 3vw, 48px);
+}
+.walletmast,
+.walletstats,
+.booksummary,
+.passgrid,
+.passtile b {
+  display: flex;
+  align-items: center;
+}
+.walletmast,
+.booksummary {
+  justify-content: space-between;
+  gap: 12px;
+}
+.walletstats {
+  gap: 0;
+  border: 2px solid var(--ink);
+  margin: 15px 0 30px;
+}
+.walletstats > div {
+  align-self: stretch;
+  padding: 12px 25px;
+  border-right: 1.5px solid var(--ink);
+}
+.walletstats small,
+.walletstats b {
+  display: block;
+}
+.walletstats b {
+  font-size: 30px;
+  line-height: 1;
+}
+.walletstats > a {
+  margin-left: auto;
+  margin-right: 12px;
+}
+.walletblank {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  border: 1.5px solid var(--ink);
+  margin-top: 15px;
+  padding: 24px;
+}
+.walletblank a {
+  margin-left: auto;
+}
+.walletpage > h2 {
+  margin-bottom: 15px;
+}
+.bookrow {
+  border: 1.5px solid var(--ink);
+  margin-top: -1px;
+}
+.booksummary {
+  width: 100%;
+  text-align: left;
+  padding: 15px 18px;
+}
+.booksummary > div {
+  flex: 1;
+}
+.booksummary span {
+  font-size: 12px;
+}
+.bookingbody {
+  border-top: 1px solid var(--ink);
+  padding: 18px;
+  background: white;
+}
+.passgrid {
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.passtile {
+  border: 1px dashed #333;
+  padding: 10px;
+  text-align: center;
+}
+.passtile b {
+  gap: 5px;
+  justify-content: center;
+}
+.passtile small {
+  font-size: 11px;
+}
+.bookingbody > .presslink {
+  margin-top: 16px;
+}
+@media (min-width: 1550px) {
+  .press {
+    padding-block: 22px;
+  }
+  .posterhero {
+    min-height: 520px;
+  }
+}
+@media (max-width: 900px) {
+  .press {
+    padding: 10px;
+  }
+  .navdescriptor {
+    display: none;
+  }
+  .pressnav nav a {
+    padding: 0 15px;
+    gap: 8px;
+  }
+  .presslogo {
+    font-size: 33px;
+    padding-inline: 15px;
+  }
+  .posterhero {
+    min-height: 365px;
+  }
+  .postertext h1 {
+    font-size: clamp(75px, 10vw, 95px);
+  }
+  .eventrow {
+    grid-template-columns: 70px minmax(0, 1fr) 70px 19% 42px;
+  }
+  .detailgrid,
+  .signingrid {
+    gap: 22px;
+  }
+  .featurecard {
+    min-width: 80%;
+  }
+}
+@media (max-width: 620px) {
+  .press {
+    padding: 6px;
+  }
+  .pressnav {
+    min-height: 49px;
+    position: relative;
+    z-index: 3;
+    justify-content: space-between;
+  }
+  .presslogo {
+    font-size: 31px;
+  }
+  .pressmenubtn {
+    display: grid;
+    place-items: center;
+    width: 53px;
+    background: var(--yellow);
+    border-left: 2px solid var(--ink);
+  }
+  .pressnav nav {
+    display: none;
+  }
+  .pressnav nav.open {
+    display: flex;
+    position: absolute;
+    top: 100%;
+    left: -2px;
+    right: -2px;
+    flex-direction: column;
+    background: var(--paper);
+    border: 2px solid var(--ink);
+  }
+  .pressnav nav a {
+    justify-content: space-between;
+    border: 0;
+    border-bottom: 1px solid var(--ink);
+    padding: 13px;
+  }
+  .posterhero {
+    grid-template-columns: 1fr;
+  }
+  .postertext {
+    padding: 21px;
+  }
+  .postertext h1 {
+    font-size: clamp(78px, 18.4vw, 112px);
+    margin: 22px 0 14px;
+  }
+  .postertext p {
+    font-size: 14px;
+    max-width: 285px;
+  }
+  .postertext > .pressbtn {
+    margin-top: 16px;
+  }
+  .posterart {
+    border-left: 0;
+    border-top: 2px solid var(--ink);
+    height: 205px;
+  }
+  .globetile {
+    width: 48px;
+  }
+  .globetile svg {
+    width: 32px;
+    height: 32px;
+  }
+  .featurecard {
+    padding: 9px 13px;
+    min-width: 60%;
+  }
+  .featurecard strong {
+    font-size: 24px;
+  }
+  .businessstrip {
+    min-height: 49px;
+  }
+  .stripstar {
+    width: 36px;
+    flex: none;
+  }
+  .stripstar svg {
+    width: 24px;
+  }
+  .businessstrip p {
+    font-size: 13px;
+    padding-left: 9px;
+  }
+  .businessstrip a {
+    font-size: 10px;
+    gap: 3px;
+    padding: 8px;
+  }
+  .programheading {
+    padding: 19px 13px 10px;
+    flex-wrap: wrap;
+  }
+  .programtitle h2 {
+    font-size: 32px;
+  }
+  .presssearch {
+    max-width: 112px;
+  }
+  .press .presssearch input {
+    width: 87px;
+  }
+  .programme-section > .pressfilters {
+    padding: 0 13px 14px;
+  }
+  .eventrow {
+    grid-template-columns: 50px minmax(0, 1fr) 46px 32px;
+    min-height: 80px;
+  }
+  .eventrow > img {
+    display: none;
+  }
+  .eventdate strong {
+    font-size: 35px;
+  }
+  .eventname {
+    padding: 9px 10px;
+  }
+  .eventname h3 {
+    font-size: 24px;
+  }
+  .eventname span {
+    font-size: 10px;
+  }
+  .eventprice b {
+    font-size: 14px;
+  }
+  .rowarrow svg {
+    width: 19px;
+  }
+  .pressfoot {
+    align-items: flex-start;
+    padding: 13px;
+    flex-wrap: wrap;
+  }
+  .pressfoot > div {
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .detailgrid,
+  .signingrid {
+    grid-template-columns: 1fr;
+    padding: 14px 14px 23px;
+  }
+  .signingrid {
+    padding-top: 27px;
+  }
+  .detailgrid h1,
+  .signingrid h1,
+  .walletmast h1 {
+    font-size: 62px;
+  }
+  .detailphoto {
+    height: 170px;
+  }
+  .bookingpanel,
+  .authpanel {
+    padding: 15px;
+  }
+  .walletpage {
+    padding: 18px 11px;
+  }
+  .walletstats > div {
+    padding: 8px;
+  }
+  .walletstats .pressbtn {
+    font-size: 9px;
+    padding: 6px;
+    gap: 7px;
+    margin-right: 5px;
+  }
+  .walletblank {
+    align-items: flex-start;
+    flex-direction: column;
+    padding: 15px;
+  }
+  .walletblank a {
+    margin: 0;
+  }
+  .booksummary {
+    padding: 12px 8px;
+  }
+  .presssectiontag {
+    font-size: 9px;
+  }
+}
+
+.presslogo,
+.footlogo {
+  letter-spacing: -0.035em;
+  font-weight: 800;
+}
+.postertext h1 {
+  letter-spacing: -0.024em;
+  font-weight: 800;
+}
+.eventrow:nth-child(2) .eventname,
+.eventrow:nth-child(2) .eventprice {
+  background: #ff5139;
+}
+.eventrow:nth-child(2):hover .eventname,
+.eventrow:nth-child(2):hover .eventprice {
+  background: var(--yellow);
+}
+.passholder {
+  display: grid;
+  gap: 8px;
+  align-self: flex-start;
+}
+.passholder .passtile {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+}
+.sharefield {
+  display: grid;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 650;
+}
+.press .sharefield input {
+  max-width: 220px;
+  font-size: 11px;
+}

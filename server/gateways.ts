@@ -1,0 +1,299 @@
+import { randomUUID, createHmac, timingSafeEqual } from "node:crypto";
+import type { Request, Response } from "express";
+import { z } from "zod";
+import { query, transaction, audit } from "./db";
+import { allow, base } from "./operations";
+import { seal } from "./crypto";
+import { invoiceNumber } from "./invoices";
+import { notify } from "./live";
+import { configFor, connections } from "./integrations";
+import { calculate, type User, type Product } from "../shared/model";
+export async function orderPayment(
+  user: User,
+  orderId: string,
+  provider: "Stripe" | "Razorpay",
+) {
+  allow(user, ["owner", "manager"]);
+  const t = user.tenant_id,
+    c = configFor(t);
+  if (!connections(t)[provider])
+    throw Error("Configure gateway credentials and webhook secret");
+  const [seller] = await query("select name,brand from tenants where id=$1", [
+    t,
+  ]);
+  const link = await transaction(t, async (q) => {
+    const [o] = await q("select * from orders where id=$1 for update", [
+      orderId,
+    ]);
+    if (!o) throw Error("Order unavailable");
+    const [prior] = await q(
+      "select * from gateway_sessions where order_id=$1",
+      [o.id],
+    );
+    if (prior) {
+      if (prior.state === "paid") throw Error("Order already paid");
+      if (provider !== prior.provider)
+        throw Error("A different gateway is already assigned");
+      return prior;
+    }
+    const bill = calculate(
+      await q<Product>("select * from products where id=any($1::text[])", [
+        o.items.map((l: any) => l.product_id),
+      ]),
+      o.items,
+    );
+    if (bill.total < 1) throw Error("A payment link requires a positive total");
+    const id = randomUUID();
+    const [draft] = await q(
+      "insert into gateway_sessions(tenant_id,id,order_id,provider,bill,actor) values($1,$2,$3,$4,$5,$6) returning *",
+      [
+        t,
+        id,
+        o.id,
+        provider,
+        JSON.stringify({
+          ...bill,
+          seller,
+          currency: seller.brand.currency || "USD",
+        }),
+        user.name,
+      ],
+    );
+    return draft;
+  });
+  if (link.url) return { url: link.url };
+  const track =
+    base() +
+    "/track/" +
+    seal({ t, id: orderId, p: "order", exp: Date.now() + 86400000 * 90 });
+  let url: string, external: string;
+  if (provider === "Stripe") {
+    const data = new URLSearchParams({
+      mode: "payment",
+      success_url: track,
+      cancel_url: track,
+      client_reference_id: link.id,
+      "metadata[tillmark_id]": link.id,
+      "line_items[0][price_data][currency]": (
+        link.bill.currency || "USD"
+      ).toLowerCase(),
+      "line_items[0][price_data][product_data][name]": "Order payment",
+      "line_items[0][price_data][unit_amount]": String(link.bill.total),
+      "line_items[0][quantity]": "1",
+    });
+    const r = await fetch("https://api.stripe.com/v1/checkout/sessions", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + c.STRIPE_KEY,
+        "Idempotency-Key": link.id,
+      },
+      body: data,
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!r.ok) throw Error("Stripe could not create the checkout");
+    const json: any = await r.json();
+    url = json.url;
+    external = json.id;
+  } else {
+    const headers = {
+      Authorization:
+        "Basic " +
+        Buffer.from(c.RAZORPAY_KEY + ":" + c.RAZORPAY_SECRET).toString(
+          "base64",
+        ),
+      "Content-Type": "application/json",
+    };
+    const payload = {
+      amount: link.bill.total,
+      currency: link.bill.currency || "USD",
+      reference_id: link.id,
+      description: "Order payment",
+      callback_url: track,
+      callback_method: "get",
+    };
+    let r = await fetch("https://api.razorpay.com/v1/payment_links", {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(12000),
+    });
+    let json: any;
+    if (!r.ok) {
+      r = await fetch(
+        "https://api.razorpay.com/v1/payment_links?reference_id=" + link.id,
+        { headers, signal: AbortSignal.timeout(12000) },
+      );
+      if (!r.ok) throw Error("Razorpay could not create the link");
+      json = ((await r.json()) as any).payment_links?.find(
+        (x: any) => x.reference_id === link.id,
+      );
+      if (!json) throw Error("Razorpay payment link unavailable");
+    } else json = await r.json();
+    url = json.short_url;
+    external = json.id;
+  }
+  z.string().url().parse(url);
+  await transaction(t, (q) =>
+    q("update gateway_sessions set url=$1,external_id=$2 where id=$3", [
+      url,
+      external,
+      link.id,
+    ]),
+  );
+  return { url };
+}
+const equal = (value: string, expected: string) => {
+  const a = Buffer.from(value),
+    b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+};
+export async function gatewayWebhook(req: Request, res: Response) {
+  const provider =
+    req.params.provider === "stripe"
+      ? "Stripe"
+      : req.params.provider === "razorpay"
+        ? "Razorpay"
+        : null;
+  if (!provider) return res.sendStatus(404);
+  const raw = req.body as Buffer;
+  let event: any;
+  try {
+    event = JSON.parse(raw.toString("utf8"));
+  } catch {
+    return res.sendStatus(400);
+  }
+  const object =
+    provider === "Stripe"
+      ? event.data?.object
+      : event.payload?.payment_link?.entity;
+  const id =
+    provider === "Stripe" ? object?.client_reference_id : object?.reference_id;
+  if (typeof id !== "string" || id.length > 64) return res.sendStatus(400);
+  const [draft] = await query(
+    "select * from gateway_sessions where id=$1 and provider=$2",
+    [id, provider],
+  );
+  if (!draft) return res.sendStatus(404);
+  const c = configFor(draft.tenant_id);
+  if (provider === "Stripe") {
+    const header = req.get("stripe-signature") || "",
+      timestamp =
+        header
+          .split(",")
+          .find((s) => s.startsWith("t="))
+          ?.slice(2) || "";
+    if (
+      !c.STRIPE_WEBHOOK_SECRET ||
+      !/^\d+$/.test(timestamp) ||
+      Math.abs(Date.now() / 1000 - Number(timestamp)) > 300
+    )
+      return res.sendStatus(401);
+    const expected = createHmac("sha256", c.STRIPE_WEBHOOK_SECRET)
+      .update(timestamp + ".")
+      .update(raw)
+      .digest("hex");
+    if (
+      !header
+        .split(",")
+        .filter((x) => x.startsWith("v1="))
+        .some((x) => equal(x.slice(3), expected))
+    )
+      return res.sendStatus(401);
+    if (
+      ![
+        "checkout.session.completed",
+        "checkout.session.async_payment_succeeded",
+      ].includes(event.type) ||
+      object.payment_status !== "paid"
+    )
+      return res.sendStatus(204);
+    if (
+      object.amount_total !== draft.bill.total ||
+      object.currency !== (draft.bill.currency || "USD").toLowerCase()
+    )
+      return res.sendStatus(409);
+  } else {
+    if (
+      !c.RAZORPAY_WEBHOOK_SECRET ||
+      !equal(
+        req.get("x-razorpay-signature") || "",
+        createHmac("sha256", c.RAZORPAY_WEBHOOK_SECRET)
+          .update(raw)
+          .digest("hex"),
+      )
+    )
+      return res.sendStatus(401);
+    if (event.event !== "payment_link.paid") return res.sendStatus(204);
+    if (
+      object.amount_paid !== draft.bill.total ||
+      object.currency !== (draft.bill.currency || "USD")
+    )
+      return res.sendStatus(409);
+  }
+  if (draft.external_id && draft.external_id !== object.id)
+    return res.sendStatus(409);
+  await transaction(draft.tenant_id, async (q) => {
+    const [row] = await q(
+      "select * from gateway_sessions where id=$1 for update",
+      [id],
+    );
+    if (row.state === "paid") return;
+    const [o] = await q("select * from orders where id=$1", [row.order_id]),
+      bill = row.bill;
+    const ref = await invoiceNumber(q, row.tenant_id);
+    await q(
+      "insert into sales(tenant_id,id,reference,customer,channel,subtotal,discount,tax,total,cashier,seller) values($1,$2,$3,$4,'E-commerce',$5,$6,$7,$8,$9,$10)",
+      [
+        row.tenant_id,
+        id,
+        ref,
+        o.customer,
+        bill.subtotal,
+        bill.discount,
+        bill.tax,
+        bill.total,
+        row.actor,
+        JSON.stringify(bill.seller || null),
+      ],
+    );
+    for (const l of bill.items)
+      await q("insert into sale_lines values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)", [
+        row.tenant_id,
+        id,
+        l.product_id,
+        l.qty,
+        l.name,
+        l.price,
+        l.tax,
+        l.discount,
+        l.tax_amount,
+        l.total,
+      ]);
+    await q("insert into payments values($1,$2,'Card',$3)", [
+      row.tenant_id,
+      id,
+      bill.total,
+    ]);
+    await q(
+      "update gateway_sessions set state='paid',external_id=$2 where id=$1",
+      [id, object.id],
+    );
+    await audit(q, row.tenant_id, provider, "order.paid", o.id);
+    if (connections(row.tenant_id).Accounting)
+      await q(
+        "insert into outbox(tenant_id,id,kind,payload) values($1,$2,'Accounting',$3)",
+        [
+          row.tenant_id,
+          randomUUID(),
+          JSON.stringify({
+            type: "order.paid",
+            id,
+            order: o.reference,
+            ...bill,
+          }),
+        ],
+      );
+  });
+  void notify(draft.tenant_id);
+  res.sendStatus(204);
+}

@@ -1,0 +1,377 @@
+:root {
+  --bg: #f4f3ed;
+  --panel: #fffefa;
+  --side: #f7f6ef;
+  --line: #b7b7ab;
+  --thin: #dcdcd2;
+  --active: #ffe137;
+  --active-ink: #181914;
+  --shadow: none;
+}
+:root[data-theme="dark"] {
+  --bg: #1b1c19;
+  --panel: #282a24;
+  --side: #20221e;
+  --line: #5c6054;
+  --thin: #404439;
+  --active: #ffe137;
+  --active-ink: #151613;
+}
+.app .wordmark,
+.login .wordmark {
+  font-family: "Barlow Condensed", Impact, sans-serif;
+  text-transform: uppercase;
+  font-weight: 900;
+  letter-spacing: -0.05em;
+  font-size: 34px;
+}
+.app .wordmark svg,
+.login .wordmark svg {
+  display: none;
+}
+.app .wordmark span:after,
+.login .wordmark:after {
+  content: ".";
+  color: #f3452d;
+}
+.app .sidebar {
+  border-right: 2px solid var(--text);
+}
+.app .topbar {
+  border-bottom: 2px solid var(--text);
+}
+.app .pagehead h1,
+.app .cardhead h2,
+.app .kpicard strong,
+.login h1,
+.app .scanner h2 {
+  font-family: "Barlow Condensed", Impact, sans-serif;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: -0.025em;
+}
+.app .pagehead h1,
+.login h1 {
+  font-size: clamp(40px, 4.3vw, 68px);
+  line-height: 0.95;
+}
+.app .cardhead h2 {
+  font-size: 24px;
+}
+.app .kpicard strong {
+  font-size: 36px;
+}
+.app .navlabel,
+.app th,
+.app .kpih,
+.app .navitem,
+.app .btn,
+.login .btn {
+  font-weight: 700;
+}
+.app .navlabel {
+  color: var(--text);
+  letter-spacing: 0.12em;
+}
+.app .card,
+.app .kpicard,
+.login .card,
+.modal,
+.app .workspacebutton {
+  border: 1.5px solid var(--text);
+  border-radius: 0;
+  box-shadow: none;
+}
+.app .navitem,
+.app .icon,
+.app .status,
+.app .producttile,
+.app .btn,
+.app .selectbtn,
+.app .metricicon,
+.app .channelicon,
+.app .searchfield,
+.app .tabs button,
+.app .block,
+.app .globalsearch,
+.login .btn,
+.modal .btn,
+.modal input,
+.modal select,
+.app input,
+.app select {
+  border-radius: 0;
+}
+.app .btn,
+.login .btn,
+.modal .btn,
+.app .selectbtn,
+.app .producttile {
+  border: 1.5px solid var(--text);
+}
+.app .btn.primary,
+.modal .btn.primary,
+.login .btn.primary {
+  background: #ffdc34;
+  color: #171813;
+  border-color: #171813;
+}
+.app .navitem.active {
+  outline: 1px solid var(--text);
+}
+.app .kpis .kpicard:first-child,
+.app .agencykpis .kpicard:first-child {
+  background: #ffdd36;
+  color: #151612;
+}
+.app .kpis .kpicard:first-child .kpih,
+.app .kpis .kpicard:first-child .muted,
+.app .kpis .kpicard:first-child .kpif {
+  color: #30312a;
+}
+.app .kpis .kpicard:first-child .metricicon {
+  background: #151612;
+  color: white;
+}
+.app .navitem:hover {
+  outline: 1px solid var(--line);
+}
+.app .account {
+  border-top: 1.5px solid var(--text);
+}
+.app .workspaceicon {
+  border-radius: 0;
+  background: #ff5035;
+  color: #171813;
+}
+.app .producttile .thumb {
+  filter: saturate(0.75);
+}
+.app .topbar .crumb strong {
+  font-weight: 700;
+}
+.app .cardhead,
+.app .listrow {
+  border-color: var(--line);
+}
+.login {
+  background: #f8f7f1;
+  color: #151613;
+}
+.login .card {
+  background: #fffefa;
+  border: 2px solid #151613;
+}
+.login p,
+.login label {
+  color: #484941;
+}
+.editorlayout {
+  display: grid;
+  grid-template-columns: minmax(270px, 0.85fr) minmax(320px, 1.15fr);
+  gap: 18px;
+  align-items: start;
+}
+.billpreview {
+  background: #e5e3d9;
+  padding: 18px;
+  border: 1.5px solid var(--text);
+  position: sticky;
+  top: 12px;
+}
+.billpaper {
+  background: white;
+  color: #141613;
+  min-height: 460px;
+  padding: 24px;
+  border: 1.5px solid #151613;
+  font-family: "DM Sans Variable", sans-serif;
+}
+.billpaper > header,
+.billparties,
+.billtotal > div,
+.billtotal > strong,
+.payqr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.billpaper > header {
+  border-bottom: 3px solid #151613;
+  padding-bottom: 16px;
+}
+.billpaper > header h2 {
+  font:
+    800 43px/0.95 "Barlow Condensed",
+    Impact,
+    sans-serif;
+  text-transform: uppercase;
+  letter-spacing: -0.03em;
+}
+.billpaper small {
+  font-size: 10px;
+  color: #53544d;
+  display: block;
+}
+.billparties {
+  align-items: flex-start;
+  margin: 19px 0;
+  font-size: 12px;
+}
+.billparties p,
+.billnotes {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.billpaper td,
+.billpaper th {
+  color: #282923;
+  border-color: #c6c6bd;
+  padding: 9px 5px;
+}
+.billpaper th {
+  background: #eee;
+}
+.billpaper table {
+  white-space: normal;
+}
+.billpaper td:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.billtotal {
+  margin: 14px 0 14px auto;
+  width: min(100%, 240px);
+}
+.billtotal > div {
+  font-size: 12px;
+  margin-bottom: 5px;
+}
+.billtotal > strong {
+  padding: 7px;
+  border: 1px solid #151613;
+  font-size: 17px;
+  background: #ffdf3d;
+}
+.billnotes,
+.billpaper footer {
+  font-size: 12px;
+  margin-top: 12px;
+}
+.billpaper footer {
+  border-top: 1px solid #b7b7ad;
+  padding-top: 10px;
+  color: #58594f;
+}
+.payqr {
+  justify-content: flex-start;
+  border: 1px solid #151613;
+  margin-top: 13px;
+  padding: 5px;
+}
+.payqr .qr {
+  margin: 0;
+}
+.bill-ledger {
+  font-family: Georgia, serif;
+  border-top: 6px solid #426b57;
+}
+.bill-ledger > header h2 {
+  font:
+    normal 37px Georgia,
+    serif;
+  text-transform: none;
+}
+.bill-ledger .billtotal > strong {
+  background: #e5efe9;
+}
+.bill-minimal {
+  border: none;
+}
+.bill-minimal > header {
+  border-bottom: 1px solid #aaa;
+}
+.bill-minimal > header h2 {
+  font:
+    500 33px "DM Sans Variable",
+    sans-serif;
+  letter-spacing: -0.05em;
+  text-transform: none;
+}
+.bill-minimal .billtotal > strong {
+  background: white;
+  border: none;
+  border-top: 1px solid #888;
+}
+.lineedit {
+  border-top: 1px solid var(--line);
+  padding-top: 9px;
+}
+.lineedit .inlinefields {
+  margin-top: 7px;
+  align-items: flex-end;
+}
+.billpaper .qr {
+  background: white;
+}
+.billpaper .payqr b {
+  font-size: 14px;
+}
+.login .textbtn {
+  color: #333;
+}
+@media (max-width: 950px) {
+  .editorlayout {
+    grid-template-columns: 1fr;
+  }
+  .billpreview {
+    position: static;
+  }
+  .app .sidebar nav {
+    min-height: 90px;
+  }
+  .app .pagehead h1 {
+    font-size: 42px;
+  }
+}
+@media print {
+  .billpreview {
+    position: static;
+    padding: 0;
+    border: 0;
+  }
+  .billpaper {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .billpaper footer,
+  .billpaper .payqr {
+    break-inside: avoid;
+  }
+}
+
+@media print {
+  .app:has(.billpaper) .editorlayout {
+    display: block;
+  }
+  .app:has(.billpaper) #bill-form,
+  .app:has(.billpaper) .offline {
+    display: none;
+  }
+  .app:has(.billpaper) .canvas,
+  .app:has(.billpaper) .content {
+    display: block;
+    margin: 0;
+    padding: 0;
+    min-height: 0;
+  }
+  .billpaper.printarea {
+    position: static !important;
+  }
+  .billpaper tr,
+  .billparties,
+  .billtotal {
+    break-inside: avoid;
+  }
+}

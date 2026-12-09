@@ -1,0 +1,877 @@
+import { useEffect, useState } from "react";
+import {
+  ArrowUpRight,
+  ArrowDown,
+  ArrowRight,
+  ArrowLeft,
+  Asterisk,
+  Globe2,
+  MapPin,
+  Ticket,
+  CalendarDays,
+  Check,
+  Search,
+  Building2,
+  UserRound,
+  LogOut,
+  ScanLine,
+  Menu,
+} from "lucide-react";
+import { api } from "../offline";
+import { QR } from "./Receipts";
+import "@fontsource/barlow-condensed/latin-800.css";
+import "@fontsource/barlow-condensed/latin-900.css";
+import "../programme.css";
+type Tier = { name: string; price: number; capacity: number; group: number };
+type Show = {
+  id: string;
+  tenant_id: string;
+  name: string;
+  venue: string;
+  organizer: string;
+  currency: string;
+  category: string;
+  description: string;
+  cover: string;
+  starts_at: string;
+  ends_at: string;
+  tiers: Tier[];
+};
+type Buyer = {
+  id: string;
+  name: string;
+  email: string;
+  company: string;
+  role: "business" | "attendee";
+};
+type Booking = {
+  id: string;
+  tenant_id: string;
+  event_id: string;
+  name: string;
+  tier: string;
+  quantity: number;
+  currency: string;
+  unit_price: number;
+  state: string;
+  provider: string;
+  venue: string;
+  starts_at: string;
+  expires_at: string;
+  passes: { id: string; token: string; admit: number; assigned?: boolean }[];
+  receipt: string;
+  checkout_url?: string;
+  received?: boolean;
+};
+const cash = (c: number, cur: string) =>
+  new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: cur,
+    maximumFractionDigits: c % 100 ? 2 : 0,
+    minimumFractionDigits: c % 100 ? 2 : 0,
+  }).format(c / 100);
+const date = (s: string, opts: Intl.DateTimeFormatOptions) =>
+  new Date(s).toLocaleDateString("en-GB", opts);
+const eventLink = (e: Show) =>
+  "/event/" + encodeURIComponent(e.tenant_id) + "/" + encodeURIComponent(e.id);
+const buyerHome = (a: Buyer) =>
+  a.role === "business" ? "/business" : "/tickets";
+const cover = (e: Show) => "/programme/" + e.cover + ".jpg";
+function Nav() {
+  const [open, O] = useState(false);
+  return (
+    <header className="pressnav">
+      <a className="presslogo" href="/" aria-label="Tillmark home">
+        TILLMARK<span>.</span>
+      </a>
+      <span className="navdescriptor">
+        Event
+        <br />
+        bureau
+      </span>
+      <button
+        className="pressmenubtn"
+        aria-expanded={open}
+        aria-label="Toggle navigation"
+        onClick={() => O(!open)}
+      >
+        <Menu />
+      </button>
+      <nav className={open ? "open" : ""}>
+        <a href="/#programme">Programme</a>
+        <a href="/business">Business desk</a>
+        <a href="/tickets">My tickets</a>
+        <a className="navowner" href="/owner">
+          Owner portal <ArrowUpRight size={18} />
+        </a>
+      </nav>
+    </header>
+  );
+}
+function EventList({ events }: { events: Show[] }) {
+  const [filter, F] = useState("All"),
+    [term, T] = useState("");
+  const list = events.filter(
+    (e) =>
+      (filter === "All" || e.category === filter) &&
+      (e.name + " " + e.venue).toLowerCase().includes(term.toLowerCase()),
+  );
+  return (
+    <section id="programme" className="programme-section">
+      <div className="programheading">
+        <div className="programtitle">
+          <i /> <h2>The programme</h2>
+          <sup>({events.length.toString().padStart(2, "0")})</sup>
+        </div>
+        <label className="presssearch">
+          <Search size={16} />
+          <input
+            placeholder="Find an event"
+            aria-label="Find an event"
+            value={term}
+            onChange={(e) => T(e.target.value)}
+          />
+        </label>
+      </div>
+      <div className="pressfilters" aria-label="Event categories">
+        {["All", ...new Set(events.map((e) => e.category))].map((c) => (
+          <button
+            key={c}
+            className={filter === c ? "on" : ""}
+            aria-pressed={filter === c}
+            onClick={() => F(c)}
+          >
+            {c === "All" ? "All events" : c}
+          </button>
+        ))}
+      </div>
+      <div className="eventrows">
+        {list.map((e) => (
+          <a className="eventrow" key={e.tenant_id + e.id} href={eventLink(e)}>
+            <div className="eventdate">
+              <strong>{date(e.starts_at, { day: "2-digit" })}</strong>
+              <span>{date(e.starts_at, { month: "short" })}</span>
+            </div>
+            <div className="eventname">
+              <small>{e.category}</small>
+              <h3>{e.name}</h3>
+              <span>
+                <MapPin size={13} />
+                {e.venue}
+              </span>
+            </div>
+            <div className="eventprice">
+              <small>From</small>
+              <b>
+                {cash(Math.min(...e.tiers.map((t) => t.price)), e.currency)}
+              </b>
+            </div>
+            <img src={cover(e)} loading="lazy" alt="" />
+            <span className="rowarrow">
+              <ArrowUpRight />
+            </span>
+          </a>
+        ))}
+        {!list.length && (
+          <p className="press-empty">No events match this selection.</p>
+        )}
+      </div>
+    </section>
+  );
+}
+function Home({ events }: { events: Show[] }) {
+  const feature = events.find((e) => e.cover === "design") || events[0];
+  return (
+    <>
+      <section className="posterhero">
+        <div className="postertext">
+          <div className="edition">
+            <span />
+            Public programme <i /> {new Date().getFullYear()}
+          </div>
+          <h1>
+            THE EVENT
+            <br />
+            INDEX<span>.</span>
+          </h1>
+          <p>
+            Live events, independent markets and ideas worth showing up for.
+          </p>
+          <a className="pressbtn black" href="#programme">
+            Explore events <ArrowDown size={17} />
+          </a>
+        </div>
+        <div className="posterart">
+          <img
+            src={feature ? cover(feature) : "/programme/design.jpg"}
+            alt="Angular architecture in black and white"
+          />
+          <div className="globetile" aria-hidden="true">
+            <Globe2 />
+          </div>
+          {feature && (
+            <a className="featurecard" href={eventLink(feature)}>
+              <div>
+                <small>Featured event</small>
+                <strong>{feature.name}</strong>
+              </div>
+              <ArrowUpRight size={31} />
+            </a>
+          )}
+        </div>
+      </section>
+      <div className="businessstrip">
+        <div className="stripstar">
+          <Asterisk size={32} />
+        </div>
+        <p>Booking for a team?</p>
+        <a href="/business">
+          Visit the business desk <ArrowRight size={17} />
+        </a>
+      </div>
+      <EventList events={events} />
+    </>
+  );
+}
+function Auth({
+  role,
+  demo,
+  complete,
+}: {
+  role: Buyer["role"];
+  demo: boolean;
+  complete: () => void;
+}) {
+  const [mode, M] = useState("login"),
+    [busy, B] = useState(false),
+    [error, E] = useState("");
+  async function submit(v: any) {
+    B(true);
+    E("");
+    try {
+      await api("/portal/auth", { ...v, role });
+      complete();
+    } catch (e) {
+      E((e as Error).message);
+    } finally {
+      B(false);
+    }
+  }
+  return (
+    <div className="authpanel">
+      <div className="presssectiontag">
+        {role === "business" ? <Building2 size={16} /> : <Ticket size={16} />}{" "}
+        {role === "business" ? "Business account" : "Attendee account"}
+      </div>
+      <h2>{mode === "login" ? "Sign in" : "Create account"}</h2>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit({
+            ...Object.fromEntries(new FormData(e.currentTarget)),
+            mode,
+          });
+        }}
+      >
+        {mode === "register" && (
+          <>
+            <label>
+              Full name
+              <input required name="name" autoComplete="name" />
+            </label>
+            {role === "business" && (
+              <label>
+                Company
+                <input required name="company" autoComplete="organization" />
+              </label>
+            )}
+          </>
+        )}
+        <label>
+          Email
+          <input required type="email" name="email" autoComplete="email" />
+        </label>
+        <label>
+          Password
+          <input
+            required
+            type="password"
+            minLength={mode === "register" ? 12 : 1}
+            name="password"
+            autoComplete={
+              mode === "login" ? "current-password" : "new-password"
+            }
+          />
+        </label>
+        {mode === "register" && <small>Use at least 12 characters.</small>}
+        {error && (
+          <p role="alert" className="presserror">
+            {error}
+          </p>
+        )}
+        <button className="pressbtn black" disabled={busy}>
+          {mode === "login" ? "Sign in" : "Create account"}{" "}
+          <ArrowRight size={16} />
+        </button>
+      </form>
+      <button
+        className="presslink"
+        onClick={() => {
+          M(mode === "login" ? "register" : "login");
+          E("");
+        }}
+      >
+        {mode === "login" ? "Create an account" : "Use an existing account"}
+      </button>
+      {demo && (
+        <button
+          className="pressbtn demo"
+          disabled={busy}
+          onClick={() => submit({ mode: "demo" })}
+        >
+          Try a demo account <ArrowUpRight size={15} />
+        </button>
+      )}
+    </div>
+  );
+}
+function Detail({
+  event: e,
+  account,
+  onAuth,
+  demo,
+}: {
+  event: Show;
+  account: Buyer | null;
+  onAuth: () => void;
+  demo: boolean;
+}) {
+  const [name, T] = useState(e.tiers[0].name),
+    [qty, Q] = useState(1),
+    [role, R] = useState<Buyer["role"]>("attendee"),
+    [busy, B] = useState(false),
+    [error, E] = useState(""),
+    tier = e.tiers.find((t) => t.name === name)!;
+  async function book() {
+    if (!account) return;
+    B(true);
+    E("");
+    const key = ["reserve", account.id, e.tenant_id, e.id, tier.name, qty].join(
+        "/",
+      ),
+      id = sessionStorage.getItem(key) || crypto.randomUUID();
+    sessionStorage.setItem(key, id);
+    try {
+      const v = await api("/portal/bookings", {
+        id,
+        tenant: e.tenant_id,
+        event: e.id,
+        tier: tier.name,
+        quantity: qty,
+      });
+      sessionStorage.removeItem(key);
+      location.assign(v.url || buyerHome(account) + "?booking=" + v.id);
+    } catch (err) {
+      E((err as Error).message);
+      B(false);
+    }
+  }
+  return (
+    <>
+      <div className="pressback">
+        <a href="/#programme">
+          <ArrowLeft size={14} />
+          Programme
+        </a>
+      </div>
+      <section className="detailgrid">
+        <div>
+          <span className="presssectiontag">{e.category}</span>
+          <h1>{e.name}</h1>
+          <p className="eventdesc">{e.description}</p>
+          <div className="eventfacts">
+            <span>
+              <MapPin size={16} />
+              {e.venue}
+            </span>
+            <span>
+              <CalendarDays size={16} />
+              {date(e.starts_at, {
+                day: "numeric",
+                month: "long",
+                year: "numeric",
+              })}
+            </span>
+            <span>Hosted by {e.organizer}</span>
+          </div>
+          <img
+            className="detailphoto"
+            src={cover(e)}
+            alt="Event programme photograph"
+          />
+        </div>
+        <div className="bookingpanel">
+          <h2>Book your pass</h2>
+          {account ? (
+            <>
+              <p>
+                {account.company || account.name} ·{" "}
+                {account.role === "business"
+                  ? "Business booking"
+                  : "Personal booking"}
+              </p>
+              <label>
+                Pass type
+                <select value={name} onChange={(v) => T(v.target.value)}>
+                  {e.tiers.map((t) => (
+                    <option key={t.name} value={t.name}>
+                      {t.name} — {cash(t.price, e.currency)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {account.role === "business" && (
+                <label>
+                  Number of passes
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={qty}
+                    onChange={(v) => Q(Number(v.target.value))}
+                  />
+                </label>
+              )}
+              <div className="booktotal">
+                <span>
+                  {qty * tier.group}{" "}
+                  {qty * tier.group === 1 ? "admission" : "admissions"}
+                </span>
+                <b>{cash(qty * tier.price, e.currency)}</b>
+              </div>
+              <button
+                className="pressbtn yellow"
+                disabled={busy || qty < 1 || qty > 20 || !Number.isInteger(qty)}
+                onClick={book}
+              >
+                {busy
+                  ? "Opening checkout…"
+                  : tier.price
+                    ? "Continue to payment"
+                    : "Reserve free pass"}{" "}
+                <ArrowUpRight size={18} />
+              </button>
+              {error && (
+                <p className="presserror" role="alert">
+                  {error}
+                </p>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="pressfilters">
+                {(["attendee", "business"] as const).map((v) => (
+                  <button
+                    className={role === v ? "on" : ""}
+                    key={v}
+                    onClick={() => R(v)}
+                  >
+                    {v === "attendee" ? "For myself" : "For a team"}
+                  </button>
+                ))}
+              </div>
+              <Auth key={role} role={role} demo={demo} complete={onAuth} />
+            </>
+          )}
+        </div>
+      </section>
+    </>
+  );
+}
+function Wallet({
+  role,
+  account,
+  demo,
+  reload,
+  events,
+}: {
+  role: Buyer["role"];
+  account: Buyer | null;
+  demo: boolean;
+  reload: () => void;
+  events: Show[];
+}) {
+  const [rows, V] = useState<Booking[]>([]),
+    [error, E] = useState(""),
+    [busy, B] = useState(""),
+    [active, A] = useState(
+      new URLSearchParams(location.search).get("booking") || "",
+    ),
+    [loading, L] = useState(true),
+    [share, Share] = useState({ ticket: "", url: "" });
+  const refresh = async () => {
+    try {
+      V(await api("/portal/bookings"));
+      E("");
+    } catch (e) {
+      E((e as Error).message);
+    } finally {
+      L(false);
+    }
+  };
+  useEffect(() => {
+    if (!account || account.role !== role) return;
+    refresh();
+    const timer = setInterval(refresh, 7000);
+    return () => clearInterval(timer);
+  }, [account?.id, role]);
+  const business = role === "business",
+    title = business ? "BUSINESS DESK" : "MY TICKETS";
+  if (!account || account.role !== role)
+    return (
+      <section className="signingrid">
+        <div>
+          <span className="presssectiontag">
+            {business ? <Building2 size={17} /> : <UserRound size={17} />}{" "}
+            {business ? "For organisations" : "For attendees"}
+          </span>
+          <h1>
+            {title}
+            <em>.</em>
+          </h1>
+          <p>
+            {business
+              ? "Book event passes for your team, manage payments and download company invoices."
+              : "Book events and keep your entry passes in one place."}
+          </p>
+        </div>
+        <Auth key={role} role={role} demo={demo} complete={reload} />
+      </section>
+    );
+  const paid = rows.filter((r) => r.state === "paid");
+  return (
+    <section className="walletpage">
+      <div className="walletmast">
+        <div>
+          <span className="presssectiontag">
+            {account.company || account.name}
+          </span>
+          <h1>
+            {title}
+            <em>.</em>
+          </h1>
+        </div>
+        <button
+          className="presslink"
+          onClick={async () => {
+            await api("/portal/logout", {});
+            reload();
+          }}
+        >
+          Sign out <LogOut size={14} />
+        </button>
+      </div>
+      <div className="walletstats">
+        <div>
+          <small>{business ? "Team bookings" : "Bookings"}</small>
+          <b>{rows.length}</b>
+        </div>
+        <div>
+          <small>Issued passes</small>
+          <b>{paid.reduce((n, r) => n + r.passes.length, 0)}</b>
+        </div>
+        <a className="pressbtn yellow" href="/#programme">
+          Book an event <ArrowUpRight size={18} />
+        </a>
+      </div>
+      <h2>{business ? "Team bookings & invoices" : "Ticket wallet"}</h2>
+      {error && <p className="presserror">{error}</p>}
+      {loading ? (
+        <p>Loading bookings…</p>
+      ) : !rows.length ? (
+        <div className="walletblank">
+          <Ticket size={28} />
+          <p>Your booked events will appear here.</p>
+          <a className="presslink" href="/#programme">
+            Browse the programme <ArrowRight size={14} />
+          </a>
+        </div>
+      ) : (
+        rows.map((r) => (
+          <article className="bookrow" key={r.id}>
+            <button
+              className="booksummary"
+              onClick={() => A(active === r.id ? "" : r.id)}
+              aria-expanded={active === r.id}
+            >
+              <div>
+                <small>
+                  {r.state === "paid"
+                    ? "Payment confirmed"
+                    : r.state === "expired"
+                      ? "Expired"
+                      : "Awaiting payment"}
+                </small>
+                <h3>{r.name}</h3>
+                <span>
+                  {r.quantity} × {r.tier} · {r.venue}
+                </span>
+              </div>
+              <b>
+                {r.received
+                  ? "Team pass"
+                  : cash(r.unit_price * r.quantity, r.currency)}
+              </b>
+              <ArrowDown size={18} />
+            </button>
+            {active === r.id && (
+              <div className="bookingbody">
+                {r.state === "paid" ? (
+                  <>
+                    <div className="passgrid">
+                      {r.passes.map((p, i) => (
+                        <div className="passholder" key={p.id}>
+                          {p.assigned ? (
+                            <div className="passtile">
+                              <Check size={22} />
+                              <b>Pass {i + 1}</b>
+                              <small>Claimed by attendee</small>
+                            </div>
+                          ) : (
+                            <>
+                              <a href={"/pass/" + p.token} className="passtile">
+                                <QR value={p.token} size={105} />
+                                <b>
+                                  Pass {i + 1} <ArrowUpRight size={14} />
+                                </b>
+                                <small>Admit {p.admit}</small>
+                              </a>
+                              {business && (
+                                <button
+                                  className="presslink"
+                                  onClick={async () => {
+                                    try {
+                                      const q = await api("/portal/share", {
+                                        id: r.id,
+                                        ticket: p.id,
+                                      });
+                                      Share({
+                                        ticket: p.id,
+                                        url: location.origin + q.path,
+                                      });
+                                    } catch (e) {
+                                      E((e as Error).message);
+                                    }
+                                  }}
+                                >
+                                  Invite attendee
+                                </button>
+                              )}
+                              {share.ticket === p.id && (
+                                <label className="sharefield">
+                                  Share this private link
+                                  <input
+                                    value={share.url}
+                                    readOnly
+                                    onFocus={(e) => e.target.select()}
+                                  />
+                                </label>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    {r.receipt && (
+                      <a className="presslink" href={"/r/" + r.receipt}>
+                        Open invoice <ArrowUpRight size={15} />
+                      </a>
+                    )}
+                  </>
+                ) : r.provider === "demo" && r.state === "reserved" ? (
+                  <>
+                    <p>
+                      Demo checkout simulates a successful payment. No money is
+                      charged.
+                    </p>
+                    <button
+                      className="pressbtn yellow"
+                      disabled={!!busy}
+                      onClick={async () => {
+                        B(r.id);
+                        try {
+                          await api("/portal/demo-payment", { id: r.id });
+                          await refresh();
+                        } catch (e) {
+                          E((e as Error).message);
+                        } finally {
+                          B("");
+                        }
+                      }}
+                    >
+                      Confirm demo payment <Check size={16} />
+                    </button>
+                  </>
+                ) : r.state === "reserved" ? (
+                  <>
+                    <p>
+                      Your passes appear here when the payment provider confirms
+                      payment.
+                    </p>
+                    {r.checkout_url && (
+                      <a className="pressbtn yellow" href={r.checkout_url}>
+                        Open payment checkout <ArrowUpRight size={16} />
+                      </a>
+                    )}
+                  </>
+                ) : (
+                  <a className="presslink" href="/#programme">
+                    Book another pass
+                  </a>
+                )}
+              </div>
+            )}
+          </article>
+        ))
+      )}
+    </section>
+  );
+}
+function Claim({
+  token,
+  account,
+  demo,
+  reload,
+}: {
+  token: string;
+  account: Buyer | null;
+  demo: boolean;
+  reload: () => void;
+}) {
+  const [error, E] = useState(""),
+    [busy, B] = useState(false);
+  return (
+    <section className="signingrid">
+      <div>
+        <span className="presssectiontag">
+          <Ticket size={16} />
+          Team invitation
+        </span>
+        <h1>
+          CLAIM YOUR PASS<em>.</em>
+        </h1>
+        <p>Add the event pass from your team to your attendee wallet.</p>
+      </div>
+      {account?.role === "attendee" ? (
+        <div className="authpanel">
+          <h2>{account.name}</h2>
+          <p>
+            {account.email.endsWith("@demo.invalid")
+              ? "Demo attendee"
+              : account.email}
+          </p>
+          {error && <p className="presserror">{error}</p>}
+          <button
+            className="pressbtn yellow"
+            disabled={busy}
+            onClick={async () => {
+              B(true);
+              try {
+                await api("/portal/claim", { token });
+                location.assign("/tickets");
+              } catch (e) {
+                E((e as Error).message);
+                B(false);
+              }
+            }}
+          >
+            Claim pass <ArrowRight size={16} />
+          </button>
+        </div>
+      ) : (
+        <Auth role="attendee" demo={demo} complete={reload} />
+      )}
+    </section>
+  );
+}
+export function Programme() {
+  const [events, V] = useState<Show[]>([]),
+    [account, A] = useState<Buyer | null>(null),
+    [demo, D] = useState(false),
+    [loaded, L] = useState(false),
+    [error, E] = useState("");
+  const load = async () => {
+    try {
+      const [programme, profile] = await Promise.all([
+        api("/portal/programme"),
+        api("/portal/account"),
+      ]);
+      V(programme.events);
+      A(profile.account);
+      D(profile.demo);
+      L(true);
+      E("");
+    } catch (err) {
+      E((err as Error).message);
+    }
+  };
+  useEffect(() => {
+    load();
+  }, []);
+  useEffect(() => {
+    if (loaded && location.hash === "#programme")
+      document.getElementById("programme")?.scrollIntoView();
+  }, [loaded]);
+  const [, route, tenant, id] = location.pathname.split("/"),
+    event = events.find((e) => e.tenant_id === tenant && e.id === id);
+  return (
+    <main className="press">
+      <div className="pressframe">
+        <Nav />
+        {error ? (
+          <div className="press-empty">
+            <p>{error}</p>
+            <button className="pressbtn" onClick={load}>
+              Try again
+            </button>
+          </div>
+        ) : !loaded ? (
+          <div className="press-empty">Loading programme…</div>
+        ) : route === "claim" ? (
+          <Claim token={tenant} account={account} demo={demo} reload={load} />
+        ) : route === "business" || route === "tickets" ? (
+          <Wallet
+            role={route === "business" ? "business" : "attendee"}
+            account={account}
+            demo={demo}
+            reload={load}
+            events={events}
+          />
+        ) : route === "event" ? (
+          event ? (
+            <Detail event={event} account={account} onAuth={load} demo={demo} />
+          ) : (
+            <div className="press-empty">
+              <h2>Event unavailable</h2>
+              <a href="/">Return to the programme</a>
+            </div>
+          )
+        ) : (
+          <Home events={events} />
+        )}
+        <footer className="pressfoot">
+          <a href="/" className="footlogo">
+            TILLMARK.
+          </a>
+          <div>
+            <a href="/business">Business desk</a>
+            <a href="/tickets">My tickets</a>
+            <a href="/staff">
+              Staff sign-in <ArrowUpRight size={13} />
+            </a>
+          </div>
+        </footer>
+      </div>
+    </main>
+  );
+}

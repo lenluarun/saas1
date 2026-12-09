@@ -1,0 +1,811 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Activity,
+  ArrowRight,
+  ArrowUpRight,
+  BarChart3,
+  Bell,
+  Box,
+  Building2,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ChevronsUpDown,
+  CircleHelp,
+  ClipboardList,
+  Command,
+  ContactRound,
+  ExternalLink,
+  FileSliders,
+  Grid2X2,
+  House,
+  Layers,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Moon,
+  MoreHorizontal,
+  PanelLeft,
+  Plus,
+  ReceiptText,
+  ScanBarcode,
+  ScanLine,
+  Search,
+  Settings2,
+  ShoppingBag,
+  SlidersHorizontal,
+  Store,
+  Sun,
+  Ticket,
+  Users,
+  Wifi,
+  WifiOff,
+  X,
+} from "lucide-react";
+import {
+  access,
+  setCurrency,
+  roleLabels,
+  type Data,
+  type Page,
+} from "../shared/model";
+import {
+  action,
+  api,
+  forget,
+  pending,
+  recalled,
+  remember,
+  sync,
+} from "./offline";
+import { Workspace, initial, Loading, Mark, Modal, Thumb, useWS } from "./ui";
+import { Dashboard, Reports } from "./pages/Dashboard";
+import { POS } from "./pages/POS";
+import { PublicView, ReceiptStudio, ReceiptView } from "./pages/Receipts";
+import { Inventory, Customers, Orders, Events } from "./pages/Operations";
+import { Scanner } from "./pages/Scanner";
+import { Agency, Settings } from "./pages/Settings";
+import "@fontsource-variable/dm-sans";
+import "./style.css";
+import { Programme } from "./pages/Programme";
+import { Billing, BookingOffice } from "./pages/Billing";
+import "./workspace-print.css";
+const icons: Record<Page, any> = {
+  "Bill generator": ReceiptText,
+  "Booking office": Ticket,
+  Overview: LayoutDashboard,
+  "Point of sale": ScanBarcode,
+  Inventory: Box,
+  Orders: ShoppingBag,
+  Events: Ticket,
+  Customers: Users,
+  Reports: BarChart3,
+  "Receipt studio": ReceiptText,
+  Scanner: ScanLine,
+  Settings: Settings2,
+  Agency: Building2,
+};
+const pagePath = (s: Page) => s.toLowerCase().replaceAll(" ", "-");
+const features: Partial<Record<Page, string>> = {
+  "Point of sale": "retail",
+  Inventory: "retail",
+  Orders: "commerce",
+  Events: "events",
+  "Booking office": "events",
+};
+function pages(d: Data) {
+  return access[d.user.role].filter(
+    (p) =>
+      (p !== "Agency" || d.user.agency) &&
+      (!features[p] || d.tenant.features[features[p]!] !== false),
+  );
+}
+function landing(d: Data) {
+  const p = pages(d),
+    direct = p.find((s) => pagePath(s) === location.hash.slice(1));
+  if (direct) return direct;
+  if (location.pathname === "/owner" && d.user.agency) return "Agency";
+  if (
+    matchMedia("(max-width:760px)").matches &&
+    ["gate", "packer", "floor"].includes(d.user.role)
+  )
+    return "Scanner";
+  return p[0];
+}
+function Login({
+  demo,
+  onLogin,
+  brand,
+}: {
+  demo: boolean;
+  onLogin: () => Promise<void>;
+  brand?: any;
+}) {
+  const ownerPortal = location.pathname === "/owner";
+  const [demoRole, setDemoRole] = useState(
+    location.pathname.split("/")[2] || "owner",
+  );
+  const [error, E] = useState(""),
+    [busy, B] = useState(false);
+  return (
+    <main className="login">
+      <section className="card">
+        <div className="wordmark">
+          <Mark />
+          Tillmark
+        </div>
+        <h1>{ownerPortal ? "Owner sign-in" : "Staff sign-in"}</h1>
+        <p className="muted">{brand?.name || "Your commerce workspace"}</p>
+        <form
+          className="form"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const f = Object.fromEntries(new FormData(e.currentTarget));
+            B(true);
+            try {
+              await api("/login", f);
+              sessionStorage.removeItem("tm.logout");
+              await onLogin();
+            } catch (e) {
+              E((e as Error).message);
+            } finally {
+              B(false);
+            }
+          }}
+        >
+          <label>
+            Email
+            <input name="email" autoComplete="username" type="email" required />
+          </label>
+          <label>
+            Password
+            <input
+              name="password"
+              autoComplete="current-password"
+              type="password"
+              required
+            />
+          </label>
+          {error && <p className="error">{error}</p>}
+          <button className="btn primary" disabled={busy}>
+            Sign in <ArrowRight size={15} />
+          </button>
+          {demo && !ownerPortal && (
+            <label>
+              Demo role
+              <select
+                value={demoRole}
+                onChange={(e) => setDemoRole(e.target.value)}
+              >
+                {Object.entries(roleLabels).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {demo && (
+            <button
+              type="button"
+              className="btn"
+              onClick={async () => {
+                try {
+                  await api("/demo", {
+                    role: ownerPortal ? "owner" : demoRole,
+                  });
+                  sessionStorage.removeItem("tm.logout");
+                  await onLogin();
+                } catch (e) {
+                  E((e as Error).message);
+                }
+              }}
+            >
+              Open demo workspace
+            </button>
+          )}
+        </form>
+        <a className="textbtn mt" href="/">
+          Back to the public website <ArrowUpRight size={14} />
+        </a>
+      </section>
+    </main>
+  );
+}
+function Find() {
+  const { d, go, close, inspect } = useWS(),
+    [term, S] = useState("");
+  const nav = pages(d).filter((s) =>
+    s.toLowerCase().includes(term.toLowerCase()),
+  );
+  const prods =
+      term && pages(d).includes("Inventory")
+        ? d.products
+            .filter((p) =>
+              (p.name + p.sku + p.barcode)
+                .toLowerCase()
+                .includes(term.toLowerCase()),
+            )
+            .slice(0, 5)
+        : [],
+    sales = term
+      ? d.sales
+          .filter((s) => s.reference.toLowerCase().includes(term.toLowerCase()))
+          .slice(0, 4)
+      : [];
+  return (
+    <>
+      <h2>Search workspace</h2>
+      <div className="searchfield large mt">
+        <Search size={17} />
+        <input
+          autoFocus
+          placeholder="Search pages, products or transactions"
+          value={term}
+          onChange={(e) => S(e.target.value)}
+        />
+      </div>
+      <div className="findrows">
+        {nav.map((s) => {
+          const I = icons[s];
+          return (
+            <button
+              key={s}
+              onClick={() => {
+                close();
+                go(s);
+              }}
+            >
+              <I size={17} />
+              {s}
+              <ArrowRight size={14} />
+            </button>
+          );
+        })}
+        {prods.map((p) => (
+          <button
+            key={p.id}
+            onClick={() => {
+              sessionStorage.setItem("inventory.search", p.sku);
+              close();
+              go("Inventory");
+            }}
+          >
+            <Box size={17} />
+            {p.name}
+            <small>{p.sku}</small>
+          </button>
+        ))}
+        {sales.map((s) => (
+          <button key={s.id} onClick={() => inspect(s.id)}>
+            <ReceiptText size={17} />
+            {s.reference}
+            <small>{s.customer}</small>
+          </button>
+        ))}
+        {!nav.length && !prods.length && !sales.length && (
+          <p className="muted">No matches for “{term}”.</p>
+        )}
+      </div>
+    </>
+  );
+}
+function App() {
+  const [d, D] = useState<Data | null>(null),
+    [page, P] = useState<Page>("Overview"),
+    [loading, L] = useState(true),
+    [mode, Mode] = useState<any>({ demo: false }),
+    [error, E] = useState(""),
+    [dialog, M] = useState<React.ReactNode>(null),
+    [toast, T] = useState(""),
+    [mobile, B] = useState(false),
+    [workspace, W] = useState(false),
+    [online, N] = useState(navigator.onLine),
+    [count, Count] = useState(0),
+    [theme, Theme] = useState(localStorage.getItem("tm.theme") || "light");
+  const current = useRef<Data | null>(null),
+    timer = useRef(0);
+  const notice = useCallback((s: string) => {
+    T(s);
+    clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => T(""), 3800);
+  }, []);
+  const install = useCallback(async (data: Data, initial = false) => {
+    const old = current.current;
+    if (initial) {
+      const home =
+        data.user.agency && location.pathname === "/owner"
+          ? "/owner"
+          : "/staff/" + data.user.role;
+      if (location.pathname !== home)
+        history.replaceState(null, "", home + location.hash);
+    }
+    setCurrency(data.tenant.brand.currency || "USD");
+    current.current = data;
+    D(data);
+    if (
+      initial ||
+      !old ||
+      old.user.id !== data.user.id ||
+      old.tenant.id !== data.tenant.id
+    )
+      P(landing(data));
+    await remember(data);
+    Count((await pending(data)).length);
+  }, []);
+  const refresh = useCallback(async () => {
+    if (!navigator.onLine) return;
+    await install(await api("/data"));
+  }, [install]);
+  const boot = useCallback(
+    async (auto: boolean) => {
+      L(true);
+      E("");
+      try {
+        if (!navigator.onLine) {
+          const cache = await recalled();
+          if (!cache)
+            throw Error("Connect once to open this workspace offline");
+          setCurrency(cache.tenant.brand.currency || "USD");
+          current.current = cache;
+          D(cache);
+          P(landing(cache));
+          Count((await pending(cache)).length);
+          return;
+        }
+        const config = await api("/mode");
+        Mode(config);
+        let data;
+        try {
+          data = await api("/data");
+        } catch (err) {
+          if ((err as any).status !== 401) throw err;
+          if (
+            auto &&
+            location.pathname === "/owner" &&
+            config.demo &&
+            !sessionStorage.getItem("tm.logout")
+          ) {
+            await api("/demo", {});
+            data = await api("/data");
+          } else {
+            D(null);
+            return;
+          }
+        }
+        if ((await pending(data)).length) {
+          await sync(data);
+          data = await api("/data");
+        }
+        await install(data, true);
+      } catch (err) {
+        E((err as Error).message);
+      } finally {
+        L(false);
+      }
+    },
+    [install],
+  );
+  useEffect(() => {
+    boot(true);
+  }, [boot]);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("tm.theme", theme);
+  }, [theme]);
+  useEffect(() => {
+    if (d) {
+      document.documentElement.style.setProperty(
+        "--brand",
+        d.tenant.brand.primary,
+      );
+      document.documentElement.style.setProperty(
+        "--secondary",
+        d.tenant.brand.secondary,
+      );
+    }
+  }, [d?.tenant.brand.primary, d?.tenant.brand.secondary]);
+  useEffect(() => {
+    const up = async () => {
+        N(true);
+        if (current.current)
+          try {
+            await sync(current.current);
+            await refresh();
+          } catch (err) {
+            notice((err as Error).message);
+          }
+      },
+      down = () => N(false);
+    window.addEventListener("online", up);
+    window.addEventListener("offline", down);
+    const tick = window.setInterval(() => {
+      if (
+        document.visibilityState === "visible" &&
+        current.current &&
+        navigator.onLine
+      ) {
+        refresh().catch((e) => {
+          if (e.status === 401) {
+            current.current = null;
+            D(null);
+            forget();
+          } else E(e.message);
+        });
+      }
+    }, 45000);
+    const key = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        M(<Find />);
+      }
+      if (e.key === "Escape") {
+        B(false);
+        W(false);
+      }
+    };
+    const route = () => {
+      if (current.current) {
+        P(landing(current.current));
+        B(false);
+        W(false);
+      }
+    };
+    window.addEventListener("hashchange", route);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("online", up);
+      window.removeEventListener("offline", down);
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("hashchange", route);
+      clearInterval(tick);
+    };
+  }, [refresh, notice]);
+  useEffect(() => {
+    if (!d || !online) return;
+    const source = new EventSource("/api/live");
+    let timeout = 0;
+    source.onmessage = () => {
+      clearTimeout(timeout);
+      timeout = window.setTimeout(() => refresh().catch(() => {}), 400);
+    };
+    return () => {
+      source.close();
+      clearTimeout(timeout);
+    };
+  }, [d?.tenant.id, d?.user.id, online, refresh]);
+  useEffect(() => {
+    if (d && !pages(d).includes(page)) P(landing(d));
+  }, [d, page]);
+  function go(p: Page) {
+    if (d && !pages(d).includes(p)) return;
+    P(p);
+    location.hash = pagePath(p);
+    B(false);
+    W(false);
+    M(null);
+    window.scrollTo(0, 0);
+  }
+  async function act(kind: string, input: any) {
+    if (!current.current) throw Error("Sign in to continue");
+    const r = await action(current.current, kind, input);
+    if (r.offline) {
+      Count((await pending(current.current)).length);
+    } else {
+      try {
+        await refresh();
+      } catch {
+        notice("Saved. Refresh to load the latest data.");
+      }
+    }
+    return r;
+  }
+  const logout = async () => {
+    try {
+      if (!navigator.onLine) throw Error("Connect before signing out");
+      await api("/logout", {});
+      sessionStorage.setItem("tm.logout", "1");
+      await forget();
+      Object.keys(sessionStorage)
+        .filter((k) => k.startsWith("cart/"))
+        .forEach((k) => sessionStorage.removeItem(k));
+      location.hash = "";
+      current.current = null;
+      D(null);
+      M(null);
+      W(false);
+    } catch (e) {
+      notice((e as Error).message);
+    }
+  };
+  if (loading) return <Loading />;
+  if (!d)
+    return error ? (
+      <main className="public">
+        <h2>Workspace unavailable</h2>
+        <p>{error}</p>
+        <button className="btn" onClick={() => boot(true)}>
+          Try again
+        </button>
+      </main>
+    ) : (
+      <Login demo={mode.demo} brand={mode.brand} onLogin={() => boot(false)} />
+    );
+  const available = pages(d),
+    inspect = (id: string) => {
+      const s = d.sales.find((s) => s.id === id);
+      if (s) M(<ReceiptView sale={s} />);
+    },
+    low = d.products.filter((p) => p.stock <= p.reorder),
+    isOperational =
+      page === "Scanner" && ["gate", "floor", "packer"].includes(d.user.role);
+  const view: Record<Page, React.ReactNode> = {
+    "Booking office": <BookingOffice />,
+    "Bill generator": <Billing />,
+    Overview: <Dashboard />,
+    Inventory: <Inventory />,
+    Orders: <Orders />,
+    Events: <Events />,
+    Customers: <Customers />,
+    Reports: <Reports />,
+    "Receipt studio": <ReceiptStudio />,
+    Settings: <Settings />,
+    Agency: <Agency />,
+    "Point of sale": <POS />,
+    Scanner: <Scanner />,
+  };
+  const nav = (s: Page) => {
+    const I = icons[s];
+    return (
+      available.includes(s) && (
+        <button
+          key={s}
+          className={"navitem " + (page === s ? "active" : "")}
+          onClick={() => go(s)}
+        >
+          <I size={17} />
+          <span>{s === "Agency" ? "Agency console" : s}</span>
+          {s === "Orders" &&
+            d.orders.filter((o) => o.status !== "Ready for dispatch").length >
+              0 && (
+              <em>
+                {
+                  d.orders.filter((o) => o.status !== "Ready for dispatch")
+                    .length
+                }
+              </em>
+            )}
+        </button>
+      )
+    );
+  };
+  return (
+    <Workspace.Provider
+      value={{
+        d,
+        go,
+        refresh,
+        act,
+        notice,
+        modal: M,
+        close: () => M(null),
+        inspect,
+      }}
+    >
+      <div className={"app " + (isOperational ? "mobilefocus" : "")}>
+        {mobile && <div className="scrim" onClick={() => B(false)} />}
+        <aside className={"sidebar " + (mobile ? "open" : "")}>
+          <div className="wordmark">
+            <Mark />
+            <span>Tillmark</span>
+          </div>
+          <div className="workspacewrap">
+            <button
+              className="workspacebutton"
+              onClick={() => W(!workspace)}
+              aria-expanded={workspace}
+            >
+              {d.tenant.brand.logo ? (
+                <img
+                  src={d.tenant.brand.logo}
+                  className="workspaceimg"
+                  alt=""
+                />
+              ) : (
+                <span className="workspaceicon">
+                  <Store size={17} />
+                </span>
+              )}
+              <div>
+                <b>{d.tenant.name}</b>
+                <small>
+                  {location.pathname === "/owner"
+                    ? "Agency workspace"
+                    : roleLabels[d.user.role]}
+                </small>
+              </div>
+              <ChevronsUpDown size={13} />
+            </button>
+            {workspace && (
+              <div className="workmenu">
+                <strong>{d.tenant.name}</strong>
+                <small>{d.tenant.plan} plan</small>
+                {available.includes("Settings") && (
+                  <button onClick={() => go("Settings")}>
+                    Workspace settings <ArrowRight size={13} />
+                  </button>
+                )}
+                {d.user.agency && (
+                  <button onClick={() => go("Agency")}>
+                    Manage clients <ArrowRight size={13} />
+                  </button>
+                )}
+                <button onClick={logout}>
+                  Switch account <LogOut size={13} />
+                </button>
+              </div>
+            )}
+          </div>
+          <nav>
+            <div className="navlabel">Workspace</div>
+            {(
+              [
+                "Overview",
+                "Point of sale",
+                "Inventory",
+                "Orders",
+                "Events",
+                "Customers",
+              ] as Page[]
+            ).map(nav)}
+            <div className="navlabel">Tools</div>
+            {(
+              [
+                "Booking office",
+                "Bill generator",
+                "Reports",
+                "Receipt studio",
+                "Scanner",
+              ] as Page[]
+            ).map(nav)}
+          </nav>
+          <div className="sidebottom">
+            <a className="navitem" href="/">
+              <ArrowUpRight size={16} />
+              Public website
+            </a>
+            {nav("Settings")}
+            {nav("Agency")}
+            <button
+              className="account"
+              onClick={() =>
+                M(
+                  <>
+                    <h2>{d.user.name}</h2>
+                    <p>
+                      {roleLabels[d.user.role]} · {d.tenant.name}
+                    </p>
+                    <button className="btn mt" onClick={logout}>
+                      <LogOut size={15} />
+                      Sign out
+                    </button>
+                  </>,
+                )
+              }
+            >
+              <span className="avatar">{initial(d.user.name)}</span>
+              <div>
+                <b>{d.user.name}</b>
+                <small>{roleLabels[d.user.role]}</small>
+              </div>
+              <MoreHorizontal size={16} />
+            </button>
+          </div>
+        </aside>
+        <div className="canvas">
+          <header className="topbar">
+            <button
+              className="icon mobilemenu"
+              aria-label="Open navigation"
+              onClick={() => B(true)}
+            >
+              <Menu size={19} />
+            </button>
+            <div className="crumb">
+              <PanelLeft size={15} />
+              <span />
+              Workspace
+              <ChevronRight size={13} />
+              <strong>{page}</strong>
+            </div>
+            <div className="headtools">
+              <button className="globalsearch" onClick={() => M(<Find />)}>
+                <Search size={15} />
+                <span>Search anything...</span>
+                <kbd>⌘ K</kbd>
+              </button>
+              <i className="separator" />
+              <button
+                className="icon theme"
+                aria-label="Toggle color theme"
+                onClick={() => Theme(theme === "light" ? "dark" : "light")}
+              >
+                {theme === "light" ? <Sun size={17} /> : <Moon size={17} />}
+              </button>
+              <button
+                className="icon notifybell"
+                aria-label="Notifications"
+                onClick={() =>
+                  M(
+                    <>
+                      <h2>Notifications</h2>
+                      <p className="muted">Inventory alerts</p>
+                      {low.length ? (
+                        low.map((p) => (
+                          <div className="listrow" key={p.id}>
+                            <div className="idcell">
+                              <Thumb p={p} />
+                              <b>{p.name}</b>
+                            </div>
+                            <span className="status amber">{p.stock} left</span>
+                          </div>
+                        ))
+                      ) : (
+                        <p>Stock levels are healthy.</p>
+                      )}
+                    </>,
+                  )
+                }
+              >
+                <Bell size={17} />
+                {low.length > 0 && <i />}
+              </button>
+            </div>
+          </header>
+          <main className="content">
+            {(!online || count > 0) && (
+              <div className="offline">
+                <WifiOff size={15} />
+                {online ? "Connected" : "Offline mode"} · {count} pending device
+                changes
+              </div>
+            )}
+            {view[page]}
+          </main>
+          <footer className="mainfooter">
+            <span>
+              <i className={online ? "" : "off"} />
+              {online ? "System online" : "Working offline"}
+            </span>
+            <span>Tillmark workspace</span>
+          </footer>
+        </div>
+      </div>
+      {dialog && <Modal close={() => M(null)}>{dialog}</Modal>}
+      {toast && (
+        <div className="toast" role="status">
+          <CheckCircle2 size={16} />
+          {toast}
+          <button aria-label="Dismiss" onClick={() => T("")}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
+    </Workspace.Provider>
+  );
+}
+const [, route, token] = location.pathname.split("/");
+createRoot(document.getElementById("root")!).render(
+  ["r", "pass", "track"].includes(route) && token ? (
+    <PublicView type={route} token={token} />
+  ) : ["owner", "staff", "workspace"].includes(route) ||
+    (!route && location.hash && location.hash !== "#programme") ? (
+    <App />
+  ) : (
+    <Programme />
+  ),
+);
+if (import.meta.env.PROD && "serviceWorker" in navigator)
+  navigator.serviceWorker.register("/sw.js").catch(console.error);
