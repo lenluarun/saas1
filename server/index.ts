@@ -621,7 +621,7 @@ if (production) {
 const port = Number(process.env.PORT || 3000);
 const host = process.env.HOST || (demo ? "127.0.0.1" : "0.0.0.0");
 app.listen(port, host, () =>
-  console.log("Tillmark is ready at http://" + host + ":" + port),
+  console.log("Lenlu BM is ready at http://" + host + ":" + port),
 );
 startWorker();
 maintainBills();

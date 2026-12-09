@@ -188,7 +188,7 @@ function Login({
       <section className="card">
         <div className="wordmark">
           <Mark />
-          Tillmark
+          Lenlu BM
         </div>
         <h1>
           {ownerPortal
@@ -673,7 +673,7 @@ function App() {
         <aside className={"sidebar " + (mobile ? "open" : "")}>
           <div className="wordmark">
             <Mark />
-            <span>Tillmark</span>
+            <span>Lenlu BM</span>
           </div>
           <div className="workspacewrap">
             <button
@@ -862,7 +862,7 @@ function App() {
               <i className={online ? "" : "off"} />
               {online ? "System online" : "Working offline"}
             </span>
-            <span>Tillmark workspace</span>
+            <span>Lenlu BM workspace</span>
             <Publisher />
           </footer>
         </div>

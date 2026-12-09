@@ -1,7 +1,7 @@
 export function Publisher() {
   return (
     <span className="product-publisher">
-      <span>A digital product by</span>
+      <span>Lenlu BM (Bill Mark)<br />A digital product by</span>
       <img
         src="/brand/lenlu-groups-lockup.svg"
         width="112"

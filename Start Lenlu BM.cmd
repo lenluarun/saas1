@@ -14,7 +14,7 @@ if not exist dist\sw.js (
   if errorlevel 1 goto :failed
 )
 if not exist ".env" if not defined ADMIN_EMAIL if not exist ".data\live\postgres\PG_VERSION" (
-  echo Set up the first owner before starting Tillmark.
+  echo Set up the first owner before starting Lenlu BM.
   echo Copy .env.example to .env, set ADMIN_EMAIL and ADMIN_PASSWORD, then run this launcher again.
   pause
   exit /b 1

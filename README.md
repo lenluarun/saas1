@@ -1,6 +1,6 @@
-# Tillmark
+# Lenlu BM
 
-Tillmark is a multi-tenant commerce workspace for an agency and its retail, e-commerce and event clients. New installations start with an empty workspace and use Indian rupees for pricing, settlement and reporting.
+Lenlu BM (Bill Mark) is a multi-tenant commerce workspace for an agency and its retail, e-commerce and event clients. New installations start with an empty workspace and use Indian rupees for pricing, settlement and reporting.
 
 ## Booking and billing portals
 
@@ -31,7 +31,7 @@ Inventory imports accept a JSON array of up to 500 items per transaction. Each r
 
 ## Start on Windows
 
-Install Node.js 22 or later with npm. Clone this repository, or extract the source archive, into `C:\Users\arune\Documents\github_f\saas` so that `package.json` is directly inside that folder. Copy `.env.example` to `.env` and fill in `ADMIN_EMAIL` and `ADMIN_PASSWORD` for the first owner. Double-click **Start Tillmark.cmd**. The launcher installs the locked dependencies on first use and starts the bundled app. Leave its terminal open and visit **http://localhost:3000**. The first install needs internet access.
+Install Node.js 22 or later with npm. Clone this repository, or extract the source archive, into `C:\Users\arune\Documents\github_f\saas` so that `package.json` is directly inside that folder. Copy `.env.example` to `.env` and fill in `ADMIN_EMAIL` and `ADMIN_PASSWORD` for the first owner. Double-click **Start Lenlu BM.cmd**. The launcher installs the locked dependencies on first use and starts the bundled app. Leave its terminal open and visit **http://localhost:3000**. The first install needs internet access.
 
 For a manual launch in PowerShell, run these commands from the extracted project.
 

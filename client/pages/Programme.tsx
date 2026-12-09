@@ -91,13 +91,13 @@ function Nav() {
   const [open, O] = useState(false);
   return (
     <header className="pressnav">
-      <a className="presslogo" href="/" aria-label="Tillmark home">
-        TILLMARK<span>.</span>
+      <a className="presslogo" href="/" aria-label="Lenlu BM home">
+        Lenlu BM<span>.</span>
       </a>
       <span className="navdescriptor">
-        Event
+        Bill
         <br />
-        bureau
+        Mark
       </span>
       <button
         className="pressmenubtn"
@@ -902,7 +902,7 @@ export function Programme() {
         )}
         <footer className="pressfoot">
           <a href="/" className="footlogo">
-            TILLMARK.
+            Lenlu BM.
           </a>
           <div>
             <a href="/business">Business desk</a>

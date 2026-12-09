@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Tillmark Commerce Workspace",
-  "short_name": "Tillmark",
-  "description": "Retail, fulfillment and event operations",
+  "name": "Lenlu BM (Bill Mark)",
+  "short_name": "Lenlu BM",
+  "description": "Bill Mark by Lenlu Groups for retail, billing and event operations",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
