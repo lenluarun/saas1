@@ -910,9 +910,9 @@ export function Programme() {
               Staff sign-in <ArrowUpRight size={13} />
             </a>
           </div>
-          <span className="lenlu-groups-endorsement" style={{ display: "inline-flex", alignItems: "center", gap: 7, borderRadius: 6, padding: "4px 8px", background: "#0b1120", color: "#fff", font: "500 12px/1.4 system-ui, sans-serif" }}>
-            <img src="/brand/lenlu-groups-mono.svg" width={14} height={16} alt="" style={{ display: "block", flex: "none", objectFit: "contain" }} />
-            <span>A digital product by Lenlu Groups</span>
+          <span className="lenlu-groups-endorsement" style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", flexWrap: "wrap", gap: 10, borderRadius: 7, padding: "6px 10px", background: "#0b1120", color: "#fff", font: "550 13px/1.4 system-ui, sans-serif" }}>
+            <span>A digital product by</span>
+            <img src="/brand/lenlu-groups-lockup-mono.svg" width={128} height={45} alt="Lenlu Groups" style={{ display: "block", flex: "none", objectFit: "contain" }} />
           </span>
         </footer>
       </div>
