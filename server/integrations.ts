@@ -1,15 +1,13 @@
 import { createHmac } from "node:crypto";
 import nodemailer from "nodemailer";
 import { query, transaction } from "./db";
-export function configFor(tenant: string): Record<string, string | undefined> {
-  const map = JSON.parse(process.env.TENANT_CONNECTIONS || "{}");
-  return tenant === "maple"
-    ? { ...process.env, ...map[tenant] }
-    : map[tenant] || {};
-}
+import { configFor } from "./provider-config";
+export { configFor } from "./provider-config";
 export function connections(tenant = "maple") {
   const c = configFor(tenant);
   return {
+    "Event tickets (Stripe)": !!(c.STRIPE_KEY && (c.STRIPE_BOOKING_SECRET || c.STRIPE_WEBHOOK_SECRET)),
+    "Digital bills (Razorpay)": !!(c.RAZORPAY_KEY && c.RAZORPAY_SECRET),
     Stripe: !!(c.STRIPE_KEY && c.STRIPE_WEBHOOK_SECRET),
     Razorpay: !!(
       c.RAZORPAY_KEY &&

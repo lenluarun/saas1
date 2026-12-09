@@ -70,6 +70,15 @@ Run the build and start commands above. Put the server behind HTTPS and forward 
 
 The bootstrap database credential needs permission to create tables, indexes, policies and the restricted `tillmark_tenant` role, and to grant membership to the service account. Tenant transactions switch to that restricted role. Keep this service credential on the server. The billing console reports contracted monthly fees and transaction totals. Collection of agency subscription fees is a separate accounting operation.
 
+### Deploy the payment service
+
+Deploy the repository's Dockerfile as a long-running web service behind a public HTTPS origin. Supply the PostgreSQL connection, owner bootstrap credentials, persistent signing secret and gateway credentials through the host's secret manager. The service binds to `PORT` (default 3000). A request to `GET /health/ready` returns 200 when the application can query its database. Keep the service running for payment reconciliation.
+
+1. Set `PUBLIC_BASE_URL` to the customer-facing HTTPS origin. Register `/webhooks/bookings/stripe` on that origin in the Stripe live dashboard for `checkout.session.completed` and `checkout.session.expired`. Store its signing secret as `STRIPE_BOOKING_SECRET` and the live account key as `STRIPE_KEY`.
+2. Enable Payment Links for the merchant's Razorpay account. Store the live key ID as `RAZORPAY_KEY` and its paired secret as `RAZORPAY_SECRET`. Digital bills reconcile directly with Razorpay.
+3. Run `npm run payments:verify` inside the deployed service. For an additional tenant, use `npm run payments:verify -- TENANT_ID`. This read-only check inspects Stripe charge eligibility and webhook registration and checks access to Razorpay Payment Links. The Stripe key used for the check needs read access to account details and webhook endpoints.
+4. In the booking office, publish an event with the actual date, ticket capacity and INR price. Open its public booking page and complete a purchase. Match the amount and paid status in Stripe to the booking and issued pass. For a bill, save it in Bill generator, open its digital link, pay and match the Razorpay payment to the paid bill. Each live checkout collects the displayed amount.
+
 ### Provider connections
 
 | Connection | Server configuration | Operation |

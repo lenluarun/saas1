@@ -1,3 +1,4 @@
+import { Publisher } from "../Publisher";
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import {
@@ -495,6 +496,7 @@ export function PublicView({ type, token }: { type: string; token: string }) {
           <button className="btn noprint" onClick={() => window.print()}>
             Print pass
           </button>
+          <Publisher />
         </div>
       </main>
     );
@@ -577,6 +579,7 @@ export function PublicView({ type, token }: { type: string; token: string }) {
           {error && <p className="error">{error}</p>}
         </>
       )}
+      <Publisher />
     </main>
   );
 }

@@ -52,6 +52,15 @@ app.use(
       process.env.NODE_ENV === "production" ? undefined : false,
   }),
 );
+app.get("/health/ready", async (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    await query("SELECT 1");
+    res.sendStatus(200);
+  } catch {
+    res.sendStatus(503);
+  }
+});
 app.post(
   "/webhooks/bookings/stripe",
   express.raw({ type: "application/json", limit: "256kb" }),

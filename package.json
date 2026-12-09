@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "payments:verify": "tsx server/verify-payments.ts",
     "dev": "tsx server/index.ts",
     "build": "tsc --noEmit && vite build && node server/build-sw.mjs",
     "start": "tsx server/index.ts --production",

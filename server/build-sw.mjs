@@ -5,6 +5,7 @@ const products = (await readdir("dist/products")).map((n) => "/products/" + n);
 const list = [
   "/",
   "/mark.svg",
+  "/brand/lenlu-groups-lockup.svg",
   "/manifest.webmanifest",
   "/icon-192.png",
   "/icon-512.png",

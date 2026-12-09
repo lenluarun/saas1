@@ -1,3 +1,4 @@
+import { Publisher } from "../Publisher";
 import { useEffect, useState } from "react";
 import {
   Plus,
@@ -131,6 +132,7 @@ function PrintBill({
       <footer>
         {tenant.brand.address}
         {tenant.brand.taxId && " · Tax ID " + tenant.brand.taxId}
+        <Publisher />
       </footer>
     </article>
   );

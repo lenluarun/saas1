@@ -1,3 +1,4 @@
+import { Publisher } from "./Publisher";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -268,6 +269,7 @@ function Login({
             </button>
           )}
         </form>
+        <Publisher />
         <a className="textbtn mt" href="/">
           Back to the public website <ArrowUpRight size={14} />
         </a>
@@ -861,10 +863,7 @@ function App() {
               {online ? "System online" : "Working offline"}
             </span>
             <span>Tillmark workspace</span>
-            <span className="lenlu-groups-endorsement" style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", flexWrap: "wrap", gap: 10, borderRadius: 7, padding: "6px 10px", background: "#0b1120", color: "#fff", font: "550 13px/1.4 system-ui, sans-serif" }}>
-              <span>A digital product by</span>
-              <img src="/brand/lenlu-groups-lockup-mono.svg" width={128} height={45} alt="Lenlu Groups" style={{ display: "block", flex: "none", objectFit: "contain" }} />
-            </span>
+            <Publisher />
           </footer>
         </div>
       </div>

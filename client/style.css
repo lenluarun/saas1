@@ -2022,3 +2022,21 @@ td small,
     margin: 8mm;
   }
 }
+
+.product-publisher {
+  display: inline-flex;
+  max-width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: .65rem;
+  padding: .4rem .65rem;
+  border: 1px solid #d0d8e2;
+  border-radius: 4px;
+  background: #fff;
+  color: #0b1120;
+  font: 550 12px/1.4 "DM Sans Variable", sans-serif;
+}
+.product-publisher img { display: block; width: 112px; height: auto; }
+.login .product-publisher, .public .product-publisher { margin-top: 1rem; }
+.billpaper footer .product-publisher { display: flex; width: fit-content; margin-top: .75rem; }
