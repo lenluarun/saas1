@@ -24,7 +24,9 @@ import {
 } from "../../shared/model";
 import { api } from "../offline";
 import { Empty, Head, Thumb, useWS } from "../ui";
-import { ReceiptView } from "./Receipts";
+import { CameraItem, itemQR } from "./RegisterTools";
+import { ProductForm } from "./Operations";
+import { QR, ReceiptView } from "./Receipts";
 function FindReceipt() {
   const { modal } = useWS(),
     [code, C] = useState(""),
@@ -56,6 +58,39 @@ function FindReceipt() {
         {error && <p className="error">{error}</p>}
         <button className="btn primary">Find receipt</button>
       </form>
+    </>
+  );
+}
+function EditRegisterItem() {
+  const { d, modal } = useWS(),
+    [term, setTerm] = useState("");
+  const items = d.products.filter((p) =>
+    [p.name, p.sku, p.barcode].some((v) =>
+      v.toLowerCase().includes(term.toLowerCase()),
+    ),
+  );
+  return (
+    <>
+      <h2>Edit inventory item</h2>
+      <label className="form">
+        Find an item
+        <input
+          autoFocus
+          value={term}
+          onChange={(e) => setTerm(e.target.value)}
+        />
+      </label>
+      <div className="findrows">
+        {items.map((p) => (
+          <button key={p.id} onClick={() => modal(<ProductForm p={p} />)}>
+            {p.name}
+            <small>
+              {p.sku} · {p.stock} {p.unit} available
+            </small>
+          </button>
+        ))}
+        {!items.length && <p>No matching items.</p>}
+      </div>
     </>
   );
 }
@@ -92,7 +127,16 @@ export function POS() {
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
   }, []);
-  const amount = lines.length ? calculate(d.products, lines, coupon) : null;
+  const amount = lines.length
+    ? calculate(
+        d.products,
+        lines,
+        coupon === d.tenant.brand.couponCode ? coupon : "",
+        d.tenant.brand.couponCode
+          ? { [d.tenant.brand.couponCode]: d.tenant.brand.couponPercent }
+          : {},
+      )
+    : null;
   function qty(p: Product, v: number) {
     if (v > p.stock) {
       notice("Only " + p.stock + " available");
@@ -166,12 +210,38 @@ export function POS() {
       />,
     );
   };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (document.querySelector('[role="dialog"]')) return;
+      if (e.key === "F8") {
+        e.preventDefault();
+        checkout();
+      }
+      if (e.key === "F4") {
+        e.preventDefault();
+        modal(<CameraItem add={add} />);
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
   return (
     <>
-      <Head
-        title="Point of sale"
-        sub="Scan a barcode or choose an item to start a sale."
-      >
+      <Head title="Point of sale" sub="F2 search · F4 scan · F8 checkout">
+        <button className="btn" onClick={() => modal(<CameraItem add={add} />)}>
+          Camera / code
+        </button>
+        {["owner", "manager"].includes(d.user.role) && (
+          <button className="btn" onClick={() => modal(<ProductForm />)}>
+            Add item
+          </button>
+        )}
+        {["owner", "manager"].includes(d.user.role) &&
+          d.products.length > 0 && (
+            <button className="btn" onClick={() => modal(<EditRegisterItem />)}>
+              Edit inventory
+            </button>
+          )}
         {d.user.role !== "floor" && (
           <button className="btn" onClick={() => modal(<FindReceipt />)}>
             <ReceiptText size={15} />
@@ -224,7 +294,7 @@ export function POS() {
             onSubmit={async (e) => {
               e.preventDefault();
               const p = d.products.find((p) =>
-                [p.sku, p.barcode].includes(term),
+                [p.sku, p.barcode, itemQR(p)].includes(term),
               );
               if (p) add(p);
               else if (term.startsWith("tm1.")) {
@@ -273,7 +343,9 @@ export function POS() {
               >
                 <Thumb p={p} />
                 <div>
-                  <small>{p.category}</small>
+                  <small>
+                    {p.category} · {p.stock} {p.unit} available
+                  </small>
                   <b>{p.name}</b>
                   <span>
                     {money(p.price)}
@@ -319,8 +391,16 @@ export function POS() {
                 <div>
                   <b>{p.name}</b>
                   <small>
-                    {money(p.price)} / {p.unit}
+                    {money(p.price)} / {p.unit} · {p.stock} available
                   </small>
+                  {["owner", "manager"].includes(d.user.role) && (
+                    <button
+                      className="textbtn"
+                      onClick={() => modal(<ProductForm p={p} />)}
+                    >
+                      Edit item
+                    </button>
+                  )}
                 </div>
                 <div className="stepper">
                   <button
@@ -408,23 +488,28 @@ export function POS() {
             </button>
           )}
           <div className="cartfoot">
-            <form
-              className="coupon"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!code || code.toUpperCase() === "WELCOME10") {
-                  U(code.toUpperCase());
-                  M("");
-                } else M("Unknown coupon code");
-              }}
-            >
-              <input
-                placeholder="Coupon code"
-                value={code}
-                onChange={(e) => Q(e.target.value)}
-              />
-              <button className="btn">Apply</button>
-            </form>
+            {d.tenant.brand.couponCode && (
+              <form
+                className="coupon"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (
+                    !code ||
+                    code.toUpperCase() === d.tenant.brand.couponCode
+                  ) {
+                    U(code.toUpperCase());
+                    M("");
+                  } else M("Unknown coupon code");
+                }}
+              >
+                <input
+                  placeholder="Coupon code"
+                  value={code}
+                  onChange={(e) => Q(e.target.value)}
+                />
+                <button className="btn">Apply</button>
+              </form>
+            )}
             {message && <small className="error">{message}</small>}
             {[
               ["Subtotal", amount?.subtotal],
@@ -493,6 +578,14 @@ function Checkout({
     [first, F] = useState(""),
     [busy, Y] = useState(false),
     [err, E] = useState("");
+  const upi =
+    a === "UPI"
+      ? split
+        ? Math.round(Number(first) * 100)
+        : total
+      : split && b === "UPI"
+        ? total - Math.round(Number(first) * 100)
+        : 0;
   return (
     <>
       <h2>Take payment</h2>
@@ -542,7 +635,7 @@ function Checkout({
         {split && (
           <>
             <label>
-              First payment ({d.tenant.brand.currency || "USD"})
+              First payment ({d.tenant.brand.currency || "INR"})
               <input
                 required
                 type="number"
@@ -562,13 +655,43 @@ function Checkout({
             </label>
           </>
         )}
+        {upi > 0 && (
+          <div className="pad">
+            {d.tenant.brand.upi ? (
+              <>
+                <QR
+                  value={
+                    "upi://pay?" +
+                    new URLSearchParams({
+                      pa: d.tenant.brand.upi,
+                      pn: d.tenant.name,
+                      cu: "INR",
+                      am: (upi / 100).toFixed(2),
+                    }).toString()
+                  }
+                />
+                <label key={upi} className="check">
+                  <input type="checkbox" required />I verified receipt of{" "}
+                  {money(upi)} in the merchant account.
+                </label>
+              </>
+            ) : (
+              <p className="error">
+                Set the merchant UPI ID in workspace settings.
+              </p>
+            )}
+          </div>
+        )}
         {a !== "Cash" && (
           <small>
             Record payment after collection on your terminal or wallet.
           </small>
         )}
         {err && <p className="error">{err}</p>}
-        <button className="btn primary" disabled={busy}>
+        <button
+          className="btn primary"
+          disabled={busy || (upi > 0 && !d.tenant.brand.upi)}
+        >
           <Check size={15} />
           {busy ? "Completing…" : "Complete sale"}
         </button>

@@ -58,13 +58,19 @@ type Booking = {
   venue: string;
   starts_at: string;
   expires_at: string;
-  passes: { id: string; token: string; admit: number; assigned?: boolean }[];
+  passes: {
+    id: string;
+    token: string;
+    admit: number;
+    holder?: string;
+    assigned?: boolean;
+  }[];
   receipt: string;
   checkout_url?: string;
   received?: boolean;
 };
 const cash = (c: number, cur: string) =>
-  new Intl.NumberFormat("en-US", {
+  new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency: cur,
     maximumFractionDigits: c % 100 ? 2 : 0,
@@ -76,7 +82,10 @@ const eventLink = (e: Show) =>
   "/event/" + encodeURIComponent(e.tenant_id) + "/" + encodeURIComponent(e.id);
 const buyerHome = (a: Buyer) =>
   a.role === "business" ? "/business" : "/tickets";
-const cover = (e: Show) => "/programme/" + e.cover + ".jpg";
+const cover = (e: Show) =>
+  /^(https:\/\/|data:image\/)/.test(e.cover)
+    ? e.cover
+    : "/programme/" + e.cover + ".jpg";
 function Nav() {
   const [open, O] = useState(false);
   return (
@@ -101,9 +110,6 @@ function Nav() {
         <a href="/#programme">Programme</a>
         <a href="/business">Business desk</a>
         <a href="/tickets">My tickets</a>
-        <a className="navowner" href="/owner">
-          Owner portal <ArrowUpRight size={18} />
-        </a>
       </nav>
     </header>
   );
@@ -348,6 +354,7 @@ function Detail({
 }) {
   const [name, T] = useState(e.tiers[0].name),
     [qty, Q] = useState(1),
+    [names, Names] = useState<string[]>([]),
     [role, R] = useState<Buyer["role"]>("attendee"),
     [busy, B] = useState(false),
     [error, E] = useState(""),
@@ -368,6 +375,10 @@ function Detail({
         event: e.id,
         tier: tier.name,
         quantity: qty,
+        names: Array.from(
+          { length: qty },
+          (_, i) => names[i] ?? (i === 0 ? account.name : ""),
+        ),
       });
       sessionStorage.removeItem(key);
       location.assign(v.url || buyerHome(account) + "?booking=" + v.id);
@@ -430,7 +441,7 @@ function Detail({
                   ))}
                 </select>
               </label>
-              {account.role === "business" && (
+              {
                 <label>
                   Number of passes
                   <input
@@ -441,6 +452,25 @@ function Detail({
                     onChange={(v) => Q(Number(v.target.value))}
                   />
                 </label>
+              }
+              {Array.from(
+                { length: Math.min(20, Math.max(0, qty)) },
+                (_, i) => (
+                  <label key={i}>
+                    Ticket holder {i + 1}
+                    <input
+                      maxLength={100}
+                      value={names[i] ?? (i === 0 ? account.name : "")}
+                      onChange={(e) =>
+                        Names((old) => {
+                          const n = [...old];
+                          n[i] = e.target.value;
+                          return n;
+                        })
+                      }
+                    />
+                  </label>
+                ),
               )}
               <div className="booktotal">
                 <span>
@@ -644,7 +674,9 @@ function Wallet({
                                 <b>
                                   Pass {i + 1} <ArrowUpRight size={14} />
                                 </b>
-                                <small>Admit {p.admit}</small>
+                                <small>
+                                  {p.holder} · Admit {p.admit}
+                                </small>
                               </a>
                               {business && (
                                 <button
@@ -822,6 +854,14 @@ export function Programme() {
     if (loaded && location.hash === "#programme")
       document.getElementById("programme")?.scrollIntoView();
   }, [loaded]);
+  useEffect(() => {
+    if (!account) return;
+    const beat = () =>
+      navigator.onLine && api("/portal/presence", {}).catch(() => {});
+    beat();
+    const t = setInterval(beat, 20000);
+    return () => clearInterval(t);
+  }, [account?.id]);
   const [, route, tenant, id] = location.pathname.split("/"),
     event = events.find((e) => e.tenant_id === tenant && e.id === id);
   return (

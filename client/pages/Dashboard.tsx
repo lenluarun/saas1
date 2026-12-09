@@ -666,7 +666,7 @@ export function Reports() {
                 "Channel",
                 "Customer",
                 "Status",
-                "Total (" + (d.tenant.brand.currency || "USD") + ")",
+                "Total (" + (d.tenant.brand.currency || "INR") + ")",
               ],
               ...found.map((s) => [
                 s.reference,
@@ -808,7 +808,7 @@ function ZReport({ rows }: { rows: Sale[] }) {
       ))}
       <div className="form pad">
         <label>
-          Counted cash ({d.tenant.brand.currency || "USD"})
+          Counted cash ({d.tenant.brand.currency || "INR"})
           <input
             type="number"
             min="0"

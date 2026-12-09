@@ -26,7 +26,8 @@ CREATE TABLE IF NOT EXISTS lots(tenant_id text NOT NULL,id text NOT NULL,product
 CREATE INDEX IF NOT EXISTS lots_expiry ON lots(tenant_id,product_id,expiry);
 CREATE TABLE IF NOT EXISTS stock_movements(tenant_id text NOT NULL,id text NOT NULL,source text NOT NULL,lot_id text NOT NULL,quantity numeric(15,3) NOT NULL CHECK(quantity>0),PRIMARY KEY(tenant_id,id),FOREIGN KEY(tenant_id,lot_id) REFERENCES lots);
 CREATE INDEX IF NOT EXISTS stock_source ON stock_movements(tenant_id,source);
-ALTER TABLE tenants ADD COLUMN IF NOT EXISTS monthly_fee int NOT NULL DEFAULT 7900 CHECK(monthly_fee>=0);
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS monthly_fee int NOT NULL DEFAULT 0 CHECK(monthly_fee>=0);
+ALTER TABLE tenants ALTER COLUMN monthly_fee SET DEFAULT 0;
 CREATE TABLE IF NOT EXISTS portal_accounts(
  id text PRIMARY KEY, role text NOT NULL CHECK(role IN ('business','attendee')),
  email text NOT NULL, name text NOT NULL, company text NOT NULL DEFAULT '', password text NOT NULL,
@@ -72,3 +73,18 @@ IF NOT EXISTS (SELECT FROM pg_policies WHERE tablename=t AND policyname='workspa
 EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON %I TO tillmark_tenant',t);
 END LOOP; END $$;
 GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO tillmark_tenant;
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS paid_at timestamptz;
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS gateway_id text;
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS gateway_url text;
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS checked_at timestamptz;
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS department text NOT NULL DEFAULT 'all';
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS last_login timestamptz;
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS last_seen timestamptz;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS seen timestamptz DEFAULT now();
+
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS holder text NOT NULL DEFAULT '';
+ALTER TABLE portal_accounts ADD COLUMN IF NOT EXISTS last_login timestamptz;
+ALTER TABLE portal_accounts ADD COLUMN IF NOT EXISTS last_seen timestamptz;
+ALTER TABLE portal_sessions ADD COLUMN IF NOT EXISTS seen timestamptz DEFAULT now();
+CREATE INDEX IF NOT EXISTS bill_retention ON bills(paid_at) WHERE paid_at IS NOT NULL;
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS department text NOT NULL DEFAULT 'all';

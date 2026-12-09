@@ -27,6 +27,8 @@ type BillDoc = {
   payment: string;
 };
 type Bill = {
+  token?: string;
+  paid_at?: string;
   id: string;
   reference: string;
   version: number;
@@ -45,7 +47,7 @@ const totals = (lines: Line[]) =>
     { net: 0, tax: 0 },
   );
 const format = (v: number, c: string) =>
-  new Intl.NumberFormat(undefined, { style: "currency", currency: c }).format(
+  new Intl.NumberFormat("en-IN", { style: "currency", currency: c }).format(
     v / 100,
   );
 function PrintBill({
@@ -159,7 +161,7 @@ export function Billing() {
             address: "",
             date: today(),
             due: today(),
-            currency: d.tenant.brand.currency || "USD",
+            currency: d.tenant.brand.currency || "INR",
             template: "Grid",
             items: [{ label: "", quantity: 1, price: 0, tax: 0 }],
             notes: d.tenant.brand.footer || "",
@@ -231,12 +233,20 @@ export function Billing() {
                     <tr key={b.id}>
                       <td>
                         <b>{b.reference}</b>
+                        <small>
+                          {b.paid_at ? "Paid" : "Unpaid"} ·{" "}
+                          <a href={"/bill/" + b.token}>Digital bill ↗</a>
+                        </small>
                       </td>
                       <td>{b.document.customer}</td>
                       <td>{b.document.template}</td>
                       <td>{format(b.total, b.document.currency)}</td>
                       <td>
-                        <button className="btn mini" onClick={() => edit(b)}>
+                        <button
+                          className="btn mini"
+                          disabled={!!b.paid_at}
+                          onClick={() => edit(b)}
+                        >
                           Edit bill <ArrowUpRight size={13} />
                         </button>
                       </td>
@@ -356,7 +366,7 @@ export function Billing() {
               value={doc.currency}
               onChange={(e) => update("currency", e.target.value)}
             >
-              {["USD", "EUR", "GBP", "INR"].map((s) => (
+              {["INR"].map((s) => (
                 <option key={s}>{s}</option>
               ))}
             </select>
@@ -450,7 +460,10 @@ export function Billing() {
               value={doc.payment}
               onChange={(e) => update("payment", e.target.value)}
             />
-            <small>Use your merchant payment link or UPI pay URI.</small>
+            <small>
+              Leave blank to print the digital bill QR after saving. A custom QR
+              sends payment directly to the destination entered here.
+            </small>
           </label>
           <label>
             Notes
@@ -467,7 +480,14 @@ export function Billing() {
         </form>
         <div className="billpreview">
           <PrintBill
-            doc={doc}
+            doc={{
+              ...doc,
+              payment:
+                doc.payment ||
+                (selected?.token
+                  ? location.origin + "/bill/" + selected.token
+                  : ""),
+            }}
             refno={selected?.reference || "DRAFT"}
             tenant={d.tenant}
           />
@@ -486,6 +506,7 @@ type Listing = {
   cover: string;
 };
 function ListingEditor({ r, done }: { r: Listing; done: () => Promise<void> }) {
+  const [poster, Poster] = useState(r.cover || "hall");
   const [err, E] = useState(""),
     { close, notice } = useWS();
   return (
@@ -500,7 +521,7 @@ function ListingEditor({ r, done }: { r: Listing; done: () => Promise<void> }) {
             await api("/studio/listings", {
               id: r.id,
               category: f.get("category"),
-              cover: f.get("cover"),
+              cover: poster,
               description: f.get("description"),
               published: f.has("published"),
             });
@@ -525,12 +546,28 @@ function ListingEditor({ r, done }: { r: Listing; done: () => Promise<void> }) {
           <textarea name="description" defaultValue={r.description || ""} />
         </label>
         <label>
-          Cover photograph
-          <select name="cover" defaultValue={r.cover || "hall"}>
-            {["hall", "music", "market", "design"].map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </select>
+          Event poster (PNG, JPEG or WebP, up to 650 KB)
+          <input
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            onChange={async (e) => {
+              const f = e.target.files?.[0];
+              if (!f) return;
+              if (f.size > 650000) {
+                E("Choose an image under 650 KB");
+                return;
+              }
+              const reader = new FileReader();
+              reader.onload = () => {
+                Poster(String(reader.result));
+                E("");
+              };
+              reader.readAsDataURL(f);
+            }}
+          />
+          {poster.startsWith("data:") && (
+            <img width="180" src={poster} alt="Poster preview" />
+          )}
         </label>
         <label className="check">
           <input
@@ -642,5 +679,76 @@ export function BookingOffice() {
         )}
       </section>
     </>
+  );
+}
+
+export function DigitalBill({ token }: { token: string }) {
+  const [data, D] = useState<any>(),
+    [err, E] = useState(""),
+    [busy, B] = useState(false);
+  useEffect(() => {
+    let mounted = true;
+    const load = async () => {
+      try {
+        const b = await api("/public/bill/" + token);
+        if (mounted) {
+          D(b);
+          E("");
+        }
+      } catch (e) {
+        if (mounted) {
+          if ((e as any).status === 410) D(null);
+          E((e as Error).message);
+        }
+      }
+    };
+    void load();
+    const timer = setInterval(load, 15000);
+    return () => {
+      mounted = false;
+      clearInterval(timer);
+    };
+  }, [token]);
+  return (
+    <main className="public">
+      {data && (
+        <>
+          <PrintBill
+            doc={{
+              ...data.document,
+              payment: data.paid_at ? "" : location.origin + "/bill/" + token,
+            }}
+            refno={data.reference}
+            tenant={data.tenant}
+          />
+          <strong role="status">
+            {data.paid_at ? "Paid" : "Awaiting payment"}
+          </strong>
+          {!data.paid_at && (
+            <button
+              className="btn primary"
+              disabled={busy}
+              onClick={async () => {
+                B(true);
+                try {
+                  const r = await api("/public/bill/" + token + "/pay", {});
+                  location.assign(r.url);
+                } catch (e) {
+                  E((e as Error).message);
+                  B(false);
+                }
+              }}
+            >
+              Pay {format(data.total, data.document.currency)}
+            </button>
+          )}
+          <button className="btn" onClick={() => print()}>
+            Print / PDF
+          </button>
+        </>
+      )}
+      {!data && !err && <p>Loading bill…</p>}
+      {err && <p role="alert">{err}</p>}
+    </main>
   );
 }

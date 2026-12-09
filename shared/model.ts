@@ -63,6 +63,7 @@ export const roleLabels: Record<Role, string> = {
   floor: "Floor associate",
 };
 export type User = {
+  department?: string;
   id: string;
   name: string;
   role: Role;
@@ -168,12 +169,12 @@ export type Data = {
   integrations: Record<string, boolean>;
   sync: string;
 };
-let displayCurrency = "USD";
+let displayCurrency = "INR";
 export const setCurrency = (c: string) => {
-  displayCurrency = ["USD", "EUR", "GBP", "INR"].includes(c) ? c : "USD";
+  displayCurrency = ["INR"].includes(c) ? c : "INR";
 };
 export const money = (cents: number, digits = 2, currency = displayCurrency) =>
-  new Intl.NumberFormat("en-US", {
+  new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency,
     minimumFractionDigits: digits,
@@ -184,10 +185,10 @@ export function calculate(
   products: Product[],
   lines: Line[],
   coupon = "",
-  coupons: Record<string, number> = { WELCOME10: 10 },
+  coupons: Record<string, number> = {},
 ) {
   if (!lines.length) throw Error("Add at least one item");
-  if (coupon && !(coupon.toUpperCase() in coupons))
+  if (coupon && !Object.hasOwn(coupons, coupon.toUpperCase()))
     throw Error("Unknown coupon code");
   const seen = new Set<string>();
   const items: SoldLine[] = lines.map((l) => {

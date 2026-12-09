@@ -13,13 +13,21 @@ import bwipjs from "bwip-js/node";
 import { query, transaction, audit } from "./db";
 import { seed, createTenant, demo } from "./seed";
 import { hashPassword, checkPassword, digest, open, seal } from "./crypto";
-import { perform, snapshot, readSales, allow, base } from "./operations";
+import {
+  perform,
+  snapshot,
+  salesChannels,
+  readSales,
+  allow,
+  base,
+} from "./operations";
 import { startWorker, connections } from "./integrations";
 import type { Tenant, User } from "../shared/model";
 import { notify, stream, listenDatabase } from "./live";
 import { orderPayment, gatewayWebhook } from "./gateways";
 import { bookingRoutes, bookingWebhook, seedProgramme } from "./bookings";
 import { studioRoutes } from "./studio";
+import { digitalRoutes, maintainBills } from "./digital";
 await seed();
 await seedProgramme();
 await query(
@@ -54,7 +62,7 @@ app.post(
   express.raw({ type: "application/json", limit: "256kb" }),
   gatewayWebhook,
 );
-app.use(express.json({ limit: "400kb" }));
+app.use(express.json({ limit: "2mb" }));
 let calls = 0;
 app.use("/api", (req, res, next) => {
   calls++;
@@ -68,6 +76,7 @@ app.use("/api", (req, res, next) => {
     return res.status(415).json({ error: "JSON required" });
   next();
 });
+app.use("/api/public/bill", digitalRoutes());
 app.use("/api/portal", bookingRoutes());
 type Context = { user: User; tenant: Tenant };
 const ctx = (r: Response) => r.locals as Context;
@@ -76,8 +85,12 @@ const tokenOf = (req: Request) =>
 async function session(res: Response, row: any) {
   const token = randomBytes(32).toString("hex");
   await query(
-    "insert into sessions values($1,$2,$3,now()+interval '12 hours')",
+    "insert into sessions(token,tenant_id,staff_id,expires_at) values($1,$2,$3,now()+interval '12 hours')",
     [digest(token), row.tenant_id, row.id],
+  );
+  await query(
+    "update staff set last_login=now(),last_seen=now() where tenant_id=$1 and id=$2",
+    [row.tenant_id, row.id],
   );
   res.cookie("tm_session", token, {
     maxAge: 43200000,
@@ -151,7 +164,9 @@ app.post("/api/logout", async (req, res) => {
 app.get("/api/public/receipt/:token", async (req, res) => {
   const v = open(req.params.token, "receipt");
   const [t] = await query("select name,brand from tenants where id=$1", [v.t]);
-  const [sale] = await transaction(v.t, (q) => readSales(q, "id=$1", [v.id]));
+  const [sale] = await transaction(v.t, (q) =>
+    readSales(q, "id=$1 AND created_at>now()-interval '60 days'", [v.id]),
+  );
   if (!sale) throw Error("Receipt unavailable");
   const seller = sale.seller || t;
   res.json({
@@ -163,7 +178,10 @@ app.get("/api/public/receipt/:token", async (req, res) => {
 app.post("/api/public/receipt/:token", async (req, res) => {
   const v = open(req.params.token, "receipt");
   await transaction(v.t, async (q) => {
-    const [s] = await q("select * from sales where id=$1 for update", [v.id]);
+    const [s] = await q(
+      "select * from sales where id=$1 and created_at>now()-interval '60 days' for update",
+      [v.id],
+    );
     if (!s || s.status === "Refunded") throw Error("Receipt unavailable");
     if (req.body.action === "return") {
       const reason = z.string().trim().min(3).max(600).parse(req.body.reason);
@@ -201,13 +219,51 @@ app.get("/api/public/order/:token", async (req, res) => {
 });
 app.use("/api", async (req, res, next) => {
   const [u] = await query(
-    "select u.id,u.tenant_id,u.role,u.name,u.agency from sessions s join staff u on u.tenant_id=s.tenant_id and u.id=s.staff_id where s.token=$1 and s.expires_at>now()",
+    "select u.id,u.tenant_id,u.role,u.name,u.agency,u.department from sessions s join staff u on u.tenant_id=s.tenant_id and u.id=s.staff_id where s.token=$1 and s.expires_at>now()",
     [digest(tokenOf(req))],
   );
   if (!u) return res.status(401).json({ error: "Sign in to your workspace" });
   const [t] = await query("select * from tenants where id=$1", [u.tenant_id]);
+  if (u.department && u.department !== "all")
+    t.features = {
+      ...t.features,
+      retail: t.features.retail && u.department === "grocery",
+      events: t.features.events && u.department === "events",
+      commerce: t.features.commerce && u.department === "business",
+    };
   Object.assign(res.locals, { user: u, tenant: t });
   next();
+});
+app.post("/api/presence", async (req, res) => {
+  const { user } = ctx(res);
+  await query("update sessions set seen=now() where token=$1", [
+    digest(tokenOf(req)),
+  ]);
+  await query("update staff set last_seen=now() where tenant_id=$1 and id=$2", [
+    user.tenant_id,
+    user.id,
+  ]);
+  res.json({ ok: true });
+});
+app.get("/api/presence", async (_req, res) => {
+  const { user, tenant } = ctx(res);
+  allow(user, ["owner", "manager"]);
+  const rows = await query(
+    `select * from (
+ select 'staff/' || u.id id,u.name,u.role,u.last_seen,u.last_login,exists(select 1 from sessions s where s.tenant_id=u.tenant_id and s.staff_id=u.id and expires_at>now() and seen>now()-interval '65 seconds') online
+ from staff u where u.tenant_id=$1 and ($2='all' or u.department=$2 or u.id=$3)
+ union all
+ select 'portal/' || a.id,a.name,a.role,a.last_seen,a.last_login,exists(select 1 from portal_sessions s where s.account_id=a.id and expires_at>now() and seen>now()-interval '65 seconds')
+ from portal_accounts a where $4 and exists(select 1 from bookings b where b.tenant_id=$1 and b.account_id=a.id)
+ ) roster order by online desc,last_seen desc nulls last,name`,
+    [
+      user.tenant_id,
+      user.department || "all",
+      user.id,
+      !!tenant.features.events,
+    ],
+  );
+  res.json(rows);
 });
 app.use("/api/studio", studioRoutes());
 app.get("/api/live", stream);
@@ -249,7 +305,10 @@ app.post("/api/register/receipt", async (req, res) => {
     value = claim.id;
   }
   const [sale] = await transaction(tenant.id, (q) =>
-    readSales(q, field + "=$1", [value]),
+    readSales(q, field + "=$1 and channel=any($2::text[])", [
+      value,
+      salesChannels(tenant),
+    ]),
   );
   if (!sale) throw Error("Receipt unavailable");
   res.json(sale);
@@ -277,7 +336,7 @@ app.get("/api/passlist/:event", async (req, res) => {
   if (!tenant.features.events) throw Error("Feature disabled");
   const rows = await transaction(tenant.id, (q) =>
     q(
-      "select t.digest,t.tier,t.admit,t.used_at,t.gate,e.starts_at,e.ends_at from tickets t join events e on e.id=t.event_id and e.tenant_id=t.tenant_id where e.id=$1",
+      "select t.holder,t.digest,t.tier,t.admit,t.used_at,t.gate,e.starts_at,e.ends_at from tickets t join events e on e.id=t.event_id and e.tenant_id=t.tenant_id where e.id=$1",
       [req.params.event],
     ),
   );
@@ -294,13 +353,23 @@ app.get("/api/tokens/:type/:id", async (req, res) => {
         ? ["owner", "manager", "packer"]
         : ["owner", "manager", "cashier", "floor"],
   );
+  if (
+    (type === "order" && !tenant.features.commerce) ||
+    (type === "loyalty" && !tenant.features.retail)
+  )
+    throw Error("Feature disabled");
   const table = { receipt: "sales", order: "orders", loyalty: "customers" }[
     type
   ];
   if (
     !(
       await transaction(tenant.id, (q) =>
-        q("select id from " + table + " where id=$1", [req.params.id]),
+        type === "receipt"
+          ? q("select id from sales where id=$1 and channel=any($2::text[])", [
+              req.params.id,
+              salesChannels(tenant),
+            ])
+          : q("select id from " + table + " where id=$1", [req.params.id]),
       )
     ).length
   )
@@ -317,6 +386,7 @@ app.get("/api/tokens/:type/:id", async (req, res) => {
 app.post("/api/loyalty", async (req, res) => {
   const { user, tenant } = ctx(res);
   allow(user, ["owner", "manager", "cashier", "floor"]);
+  if (!tenant.features.retail) throw Error("Feature disabled");
   const v = open(z.string().max(3000).parse(req.body.token), "loyalty");
   if (v.t !== tenant.id) throw Error("Invalid loyalty card");
   res.json({ id: v.id });
@@ -328,9 +398,20 @@ app.post("/api/settings", async (req, res) => {
   const schema = z.object({
     name: z.string().trim().min(1).max(80),
     brand: z.object({
+      couponCode: z
+        .string()
+        .trim()
+        .toUpperCase()
+        .regex(/^[A-Z0-9_-]{0,32}$/)
+        .optional(),
+      couponPercent: z.coerce.number().min(0).max(100).optional(),
+      upi: z
+        .string()
+        .regex(/^$|^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+$/)
+        .optional(),
       primary: colors,
       secondary: colors,
-      currency: z.enum(["USD", "EUR", "GBP", "INR"]).optional(),
+      currency: z.enum(["INR"]).optional(),
       taxSystem: z
         .enum([
           "Sales tax",
@@ -373,7 +454,7 @@ app.post("/api/settings", async (req, res) => {
     throw Error("Permission denied");
   await transaction(null, async (q) => {
     if (
-      (a.brand.currency || "USD") !== (tenant.brand.currency || "USD") &&
+      (a.brand.currency || "INR") !== (tenant.brand.currency || "INR") &&
       (await q("select 1 from sales where tenant_id=$1 limit 1", [tenant.id]))
         .length
     )
@@ -483,6 +564,7 @@ app.post("/api/payment-link", async (req, res) => {
 app.get("/api/lots/:id", async (req, res) => {
   const { user, tenant } = ctx(res);
   allow(user, ["owner", "manager", "floor"]);
+  if (!tenant.features.retail) throw Error("Feature disabled");
   res.json(
     await transaction(tenant.id, (q) =>
       q(
@@ -533,4 +615,5 @@ app.listen(port, host, () =>
   console.log("Tillmark is ready at http://" + host + ":" + port),
 );
 startWorker();
+maintainBills();
 listenDatabase();

@@ -1,3 +1,4 @@
+import { billToken } from "./digital";
 import express from "express";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
@@ -17,7 +18,7 @@ const document = z.object({
   address: z.string().max(500),
   date: z.string().date(),
   due: z.string().date(),
-  currency: z.enum(["USD", "EUR", "GBP", "INR"]),
+  currency: z.enum(["INR"]),
   template: z.enum(["Grid", "Ledger", "Minimal"]),
   items: z.array(item).min(1).max(80),
   notes: z.string().max(900),
@@ -49,7 +50,13 @@ export function studioRoutes() {
     res.json(
       await transaction(res.locals.tenant.id, (q) =>
         q(
-          "select id,reference,version,document,total,updated_at from bills order by updated_at desc",
+          "select id,reference,version,document,total,updated_at,paid_at from bills where $1='all' or department=$1 order by updated_at desc",
+          [res.locals.user.department || "all"],
+        ).then((rows) =>
+          rows.map((b) => ({
+            ...b,
+            token: billToken(res.locals.tenant.id, b.id),
+          })),
         ),
       ),
     ),
@@ -76,16 +83,23 @@ export function studioRoutes() {
       let bill;
       if (a.id) {
         [bill] = await q(
-          "update bills set document=$2,total=$3,version=version+1,updated_at=now() where id=$1 and version=$4 returning *",
-          [a.id, JSON.stringify(d), total, a.version],
+          "update bills set document=$2,total=$3,version=version+1,updated_at=now() where id=$1 and version=$4 and ($5='all' or department=$5) and paid_at is null and gateway_id is null returning *",
+          [a.id, JSON.stringify(d), total, a.version, user.department || "all"],
         );
         if (!bill) throw Error("This bill changed. Reopen it before saving.");
       } else {
         const id = randomUUID(),
           ref = await invoiceNumber(q, tenant.id);
         [bill] = await q(
-          "insert into bills(tenant_id,id,reference,version,document,total) values($1,$2,$3,1,$4,$5) returning *",
-          [tenant.id, id, ref, JSON.stringify(d), total],
+          "insert into bills(tenant_id,id,reference,version,document,total,department) values($1,$2,$3,1,$4,$5,$6) returning *",
+          [
+            tenant.id,
+            id,
+            ref,
+            JSON.stringify(d),
+            total,
+            user.department || "all",
+          ],
         );
       }
       await audit(
@@ -97,7 +111,12 @@ export function studioRoutes() {
       );
       return bill;
     });
-    res.json(row);
+    res.json({ ...row, token: billToken(tenant.id, row.id) });
+  });
+  r.use(["/listings", "/bookings"], (_req, res, next) => {
+    if (!res.locals.tenant.features.events)
+      return res.status(403).json({ error: "Ticketing is unavailable" });
+    next();
   });
   r.get("/listings", async (_req, res) =>
     res.json(
@@ -117,7 +136,16 @@ export function studioRoutes() {
         published: z.boolean(),
         category: small,
         description: z.string().max(900),
-        cover: z.enum(["hall", "market", "design", "music"]),
+        cover: z
+          .string()
+          .max(950000)
+          .refine(
+            (v) =>
+              ["hall", "market", "design", "music"].includes(v) ||
+              /^https:\/\//.test(v) ||
+              /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v),
+            "Invalid event poster",
+          ),
       })
       .parse(req.body);
     await transaction(tenant.id, async (q) => {

@@ -39,8 +39,12 @@ async function account(req: Request) {
 async function signIn(res: Response, id: string) {
   const token = randomBytes(32).toString("hex");
   await query(
-    "insert into portal_sessions values($1,$2,now()+interval '12 hours')",
+    "insert into portal_sessions(token,account_id,expires_at) values($1,$2,now()+interval '12 hours')",
     [digest(token), id],
+  );
+  await query(
+    "update portal_accounts set last_login=now(),last_seen=now() where id=$1",
+    [id],
   );
   res.cookie(cookieName, token, {
     httpOnly: true,
@@ -79,10 +83,24 @@ export async function settleBooking(
     const passId = randomUUID(),
       token = seal({ p: "entry", t, id: passId, exp: +new Date(e.ends_at) });
     await q(
-      "insert into tickets(tenant_id,event_id,id,tier,admit,recipient,digest) values($1,$2,$3,$4,$5,$6,$7)",
-      [t, e.id, passId, b.tier, b.admit, buyer.email, digest(token)],
+      "insert into tickets(tenant_id,event_id,id,tier,admit,recipient,digest,holder) values($1,$2,$3,$4,$5,$6,$7,$8)",
+      [
+        t,
+        e.id,
+        passId,
+        b.tier,
+        b.admit,
+        buyer.email,
+        digest(token),
+        buyer.names?.[i] || buyer.name,
+      ],
     );
-    passes.push({ id: passId, token, admit: b.admit });
+    passes.push({
+      id: passId,
+      token,
+      admit: b.admit,
+      holder: b.buyer.names?.[i] || b.buyer.name,
+    });
   }
   const price = b.unit_price,
     total = price * b.quantity,
@@ -287,13 +305,24 @@ export function bookingRoutes() {
     attempts = new Map<string, { n: number; end: number }>();
   r.get("/programme", async (_req, res) => {
     const events = await query(
-      `select e.id,e.tenant_id,e.name,e.venue,e.starts_at,e.ends_at,e.tiers,l.category,l.description,l.cover,t.name organizer,coalesce(t.brand->>'currency','USD') currency from events e join event_listings l on (e.tenant_id,e.id)=(l.tenant_id,l.event_id) join tenants t on t.id=e.tenant_id where l.published and (t.features->>'events')::boolean and e.ends_at>now() order by e.starts_at,e.name`,
+      `select e.id,e.tenant_id,e.name,e.venue,e.starts_at,e.ends_at,e.tiers,l.category,l.description,l.cover,t.name organizer,coalesce(t.brand->>'currency','INR') currency from events e join event_listings l on (e.tenant_id,e.id)=(l.tenant_id,l.event_id) join tenants t on t.id=e.tenant_id where l.published and (t.features->>'events')::boolean and e.ends_at>now() order by e.starts_at,e.name`,
     );
     res.json({ events, demo });
   });
   r.get("/account", async (req, res) =>
     res.json({ account: (await account(req)) || null, demo }),
   );
+  r.post("/presence", async (req, res) => {
+    const rows = await query(
+      "update portal_sessions set seen=now() where token=$1 and expires_at>now() returning account_id",
+      [digest(cookie(req))],
+    );
+    if (!rows.length) return res.sendStatus(401);
+    await query("update portal_accounts set last_seen=now() where id=$1", [
+      rows[0].account_id,
+    ]);
+    res.json({ ok: true });
+  });
   r.post("/logout", async (req, res) => {
     await query("delete from portal_sessions where token=$1", [
       digest(cookie(req)),
@@ -389,7 +418,9 @@ export function bookingRoutes() {
           ? "expired"
           : b.state,
       passes: b.passes.map((p: any) =>
-        p.claimedBy ? { id: p.id, admit: p.admit, assigned: true } : p,
+        p.claimedBy
+          ? { id: p.id, admit: p.admit, holder: p.holder, assigned: true }
+          : p,
       ),
       receipt: b.invoice_id
         ? seal({
@@ -403,7 +434,12 @@ export function bookingRoutes() {
     for (const b of new Map(received.map((b) => [b.id, b])).values()) {
       const passes = b.passes
         .filter((p: any) => p.claimedBy === buyer.id)
-        .map((p: any) => ({ id: p.id, token: p.token, admit: p.admit }));
+        .map((p: any) => ({
+          id: p.id,
+          token: p.token,
+          admit: p.admit,
+          holder: p.holder,
+        }));
       booked.push({
         ...b,
         quantity: passes.length,
@@ -480,11 +516,11 @@ export function bookingRoutes() {
         exp: +new Date(ticket.ends_at),
       });
       pass.claimedBy = buyer.id;
-      await q("update tickets set digest=$2,recipient=$3 where id=$1", [
-        pass.id,
-        digest(pass.token),
-        buyer.email,
-      ]);
+      pass.holder = buyer.name;
+      await q(
+        "update tickets set digest=$2,recipient=$3,holder=$4 where id=$1",
+        [pass.id, digest(pass.token), buyer.email, buyer.name],
+      );
       await q("update bookings set passes=$2 where id=$1", [
         b.id,
         JSON.stringify(b.passes),
@@ -505,13 +541,13 @@ export function bookingRoutes() {
           tenant: z.string().max(100),
           event: z.string().max(100),
           tier: z.string().max(250),
-          quantity: z
-            .number()
-            .int()
-            .min(1)
-            .max(a.role === "business" ? 20 : 1),
+          quantity: z.number().int().min(1).max(20),
+          names: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
         })
         .parse(req.body);
+    const names = v.names || (v.quantity === 1 ? [a.name] : []);
+    if (names.length !== v.quantity)
+      throw Error("Enter a name for every ticket");
     const [tenant] = await query(
       "select name,brand,features from tenants where id=$1",
       [v.tenant],
@@ -532,7 +568,9 @@ export function bookingRoutes() {
           old.account_id !== a.id ||
           old.tier !== tier.name ||
           old.event_id !== v.event ||
-          old.quantity !== v.quantity
+          old.quantity !== v.quantity ||
+          JSON.stringify(old.buyer.names || [old.buyer.name]) !==
+            JSON.stringify(names)
         )
           throw Error("Booking reference is in use");
         return old;
@@ -567,9 +605,9 @@ export function bookingRoutes() {
           v.quantity,
           tier.group,
           tier.price,
-          tenant.brand.currency || "USD",
+          tenant.brand.currency || "INR",
           provider,
-          JSON.stringify(a),
+          JSON.stringify({ ...a, names }),
           JSON.stringify({ name: tenant.name, brand: tenant.brand }),
         ],
       );

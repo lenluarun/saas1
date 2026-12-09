@@ -3,7 +3,16 @@ import { PGlite } from "@electric-sql/pglite";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 export type Query = <T = any>(sql: string, params?: any[]) => Promise<T[]>;
-export const dataDir = path.resolve(process.env.DATA_DIR || ".data");
+if (process.env.NODE_ENV === "production") {
+  if (!process.env.DATABASE_URL)
+    throw Error("Set DATABASE_URL to the production PostgreSQL database");
+  if (
+    !process.env.PUBLIC_BASE_URL ||
+    new URL(process.env.PUBLIC_BASE_URL).protocol !== "https:"
+  )
+    throw Error("Set PUBLIC_BASE_URL to the HTTPS application origin");
+}
+export const dataDir = path.resolve(process.env.DATA_DIR || ".data/live");
 await mkdir(dataDir, { recursive: true });
 const pool = process.env.DATABASE_URL
   ? new pg.Pool({ connectionString: process.env.DATABASE_URL })

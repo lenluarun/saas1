@@ -49,16 +49,27 @@ export async function readSales(q: Query, condition: string, args: any[] = []) {
     args,
   );
 }
+export function salesChannels(tenant: Tenant) {
+  return [
+    tenant.features.retail && "Retail POS",
+    tenant.features.events && "Events",
+    tenant.features.commerce && "E-commerce",
+  ].filter(Boolean);
+}
 export async function snapshot(user: User, tenant: Tenant) {
   return transaction(tenant.id, async (q) => {
     const { role } = user,
-      inventory = ["owner", "manager", "cashier", "floor", "packer"].includes(
-        role,
-      );
+      inventory =
+        (tenant.features.retail || tenant.features.commerce) &&
+        ["owner", "manager", "cashier", "floor", "packer"].includes(role);
     const sales =
       role === "owner"
-        ? await readSales(q, "created_at>=CURRENT_DATE - interval '61 days'")
-        : role === "cashier"
+        ? await readSales(
+            q,
+            "channel=any($1::text[]) AND created_at>=CURRENT_DATE - interval '61 days'",
+            [salesChannels(tenant)],
+          )
+        : role === "cashier" && tenant.features.retail
           ? await readSales(q, "cashier=$1 AND created_at>=CURRENT_DATE", [
               user.name,
             ])
@@ -72,9 +83,10 @@ export async function snapshot(user: User, tenant: Tenant) {
           )
         : [],
       sales,
-      customers: ["owner", "manager", "cashier", "floor"].includes(role)
-        ? await q("select * from customers order by name")
-        : [],
+      customers:
+        inventory && ["owner", "manager", "cashier", "floor"].includes(role)
+          ? await q("select * from customers order by name")
+          : [],
       events:
         ["owner", "manager", "gate"].includes(role) && tenant.features.events
           ? await q(
@@ -90,17 +102,21 @@ export async function snapshot(user: User, tenant: Tenant) {
           : [],
       staff: ["owner", "manager"].includes(role)
         ? await q(
-            "select id,name,email,role,agency,tenant_id from staff order by name",
+            "select id,name,email,role,agency,tenant_id,department from staff where $1='all' or department=$1 or id=$2 order by name",
+            [user.department || "all", user.id],
           )
         : [],
-      holds: ["owner", "manager", "cashier", "floor"].includes(role)
-        ? await q("select id,name,items from holds")
-        : [],
-      attendance: ["owner", "manager"].includes(role)
-        ? await q(
-            "select gate,used_at time,admit from tickets where used_at is not null order by used_at desc limit 2000",
-          )
-        : [],
+      holds:
+        tenant.features.retail &&
+        ["owner", "manager", "cashier", "floor"].includes(role)
+          ? await q("select id,name,items from holds")
+          : [],
+      attendance:
+        tenant.features.events && ["owner", "manager"].includes(role)
+          ? await q(
+              "select gate,used_at time,admit from tickets where used_at is not null order by used_at desc limit 2000",
+            )
+          : [],
       template: tenant.brand.template || [
         "Brand",
         "Items",
@@ -145,7 +161,7 @@ export async function perform(
         throw Error("Operation conflict");
       return old.result;
     }
-    if (["hold", "resume", "product", "receive"].includes(kind))
+    if (["hold", "resume", "product", "receive", "refund"].includes(kind))
       roleFeature(t, "retail");
     const id = randomUUID();
     let result: any = { ok: true };
@@ -165,7 +181,14 @@ export async function perform(
           "select * from products where catalog_kind='retail' and id=any($1::text[]) order by id for update",
           [a.items.map((l) => l.product_id)],
         );
-        const amount = calculate(products, a.items, a.coupon);
+        const amount = calculate(
+          products,
+          a.items,
+          a.coupon,
+          t.brand.couponCode
+            ? { [t.brand.couponCode]: t.brand.couponPercent }
+            : {},
+        );
         if (
           a.payments.reduce((s, p) => s + p.amount, 0) !== amount.total ||
           new Set(a.payments.map((p) => p.method)).size !== a.payments.length
@@ -275,7 +298,12 @@ export async function perform(
         result = h;
         break;
       }
+      case "importProducts":
       case "product": {
+        if (kind === "importProducts") {
+          allow(user, ["owner", "manager"]);
+          roleFeature(t, "retail");
+        }
         allow(user, ["owner", "manager", "floor"]);
         if (user.role === "floor") {
           const changed = await q(
@@ -288,89 +316,129 @@ export async function perform(
           if (!changed.length) throw Error("Product unavailable");
           break;
         }
-        const a = z
-          .object({
-            id: z.string().optional(),
-            name: text,
-            sku: text,
-            barcode: text,
-            symbology: z.enum(["ean13", "upca", "code128"]),
-            category: text,
-            price: z.number().int().nonnegative(),
-            stock: z.number().nonnegative(),
-            reorder: z.number().nonnegative(),
-            unit: z.enum(["ea", "kg"]),
-            tax: z.number().int().min(0).max(10000),
-            batch: z.string().default(""),
-            expiry: z.string().nullable().optional(),
-            promo: z
-              .union([
-                z.object({ type: z.literal("bogo") }),
-                z.object({
-                  type: z.literal("bundle"),
-                  count: z.number().int().min(2),
-                  price: z.number().int().nonnegative(),
-                }),
-                z.object({}).strict(),
-              ])
-              .default({}),
-          })
-          .parse(input);
-        if (a.symbology !== "code128") {
-          const size = a.symbology === "ean13" ? 13 : 12;
-          const s = a.barcode;
+        const rows =
+          kind === "importProducts"
+            ? z
+                .array(
+                  z.object({
+                    name: text,
+                    sku: text,
+                    barcode: text,
+                    price: z.number().nonnegative(),
+                    stock: z.number().nonnegative(),
+                    category: text.default("General"),
+                    symbology: z
+                      .enum(["code128", "ean13", "upca"])
+                      .default("code128"),
+                    tax: z.number().min(0).max(100).default(0),
+                    unit: z.enum(["ea", "kg"]).default("ea"),
+                    reorder: z.number().nonnegative().default(0),
+                  }),
+                )
+                .min(1)
+                .max(500)
+                .parse(input.rows)
+                .map((r) => ({
+                  ...r,
+                  price: Math.round(r.price * 100),
+                  tax: Math.round(r.tax * 100),
+                }))
+            : [input];
+        for (const entry of rows) {
+          const productId = kind === "importProducts" ? randomUUID() : id;
+          const a = z
+            .object({
+              id: z.string().optional(),
+              name: text,
+              sku: text,
+              barcode: text,
+              symbology: z.enum(["ean13", "upca", "code128"]),
+              category: text,
+              price: z.number().int().nonnegative(),
+              stock: z.number().nonnegative(),
+              reorder: z.number().nonnegative(),
+              unit: z.enum(["ea", "kg"]),
+              tax: z.number().int().min(0).max(10000),
+              batch: z.string().default(""),
+              expiry: z.string().nullable().optional(),
+              promo: z
+                .union([
+                  z.object({ type: z.literal("bogo") }),
+                  z.object({
+                    type: z.literal("bundle"),
+                    count: z.number().int().min(2),
+                    price: z.number().int().nonnegative(),
+                  }),
+                  z.object({}).strict(),
+                ])
+                .default({}),
+            })
+            .parse(entry);
+          if (a.unit === "ea" && !Number.isInteger(a.stock))
+            throw Error("Unit stock must be a whole number");
+          if (a.symbology !== "code128") {
+            const size = a.symbology === "ean13" ? 13 : 12;
+            const s = a.barcode;
+            if (
+              s.length !== size ||
+              !/^[0-9]+$/.test(s) ||
+              [...s]
+                .reverse()
+                .reduce((n, c, i) => n + Number(c) * (i % 2 ? 3 : 1), 0) % 10
+            )
+              throw Error("Barcode length or check digit is invalid");
+          }
+          const existing = a.id
+            ? (
+                await q("select * from products where id=$1 for update", [a.id])
+              )[0]
+            : null;
+          if (a.id && !existing) throw Error("Product unavailable");
           if (
-            s.length !== size ||
-            !/^[0-9]+$/.test(s) ||
-            [...s]
-              .reverse()
-              .reduce((n, c, i) => n + Number(c) * (i % 2 ? 3 : 1), 0) % 10
+            existing &&
+            Number.isFinite(entry.previous_stock) &&
+            Math.abs(existing.stock - entry.previous_stock) > 0.0001
           )
-            throw Error("Barcode length or check digit is invalid");
-        }
-        const existing = a.id
-          ? (
-              await q("select * from products where id=$1 for update", [a.id])
-            )[0]
-          : null;
-        if (a.id && !existing) throw Error("Product unavailable");
-        if (
-          existing &&
-          Number.isFinite(input.previous_stock) &&
-          Math.abs(existing.stock - input.previous_stock) > 0.0001
-        )
-          throw Error("Stock changed. Reopen the product and try again.");
-        await q(
-          "insert into products(tenant_id,id,name,sku,barcode,symbology,category,price,tax,stock,reorder,unit,batch,expiry,promo) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) on conflict(tenant_id,id) do update set name=excluded.name,sku=excluded.sku,barcode=excluded.barcode,symbology=excluded.symbology,category=excluded.category,price=excluded.price,tax=excluded.tax,stock=excluded.stock,reorder=excluded.reorder,unit=excluded.unit,batch=excluded.batch,expiry=excluded.expiry,promo=excluded.promo",
-          [
-            t.id,
-            a.id || id,
-            a.name,
-            a.sku,
-            a.barcode,
-            a.symbology,
-            a.category,
-            a.price,
-            a.tax,
-            a.stock,
-            a.reorder,
-            a.unit,
-            a.batch,
-            a.expiry || null,
-            JSON.stringify(a.promo),
-          ],
-        );
-        const delta =
-          Math.round((a.stock - (existing?.stock || 0)) * 1000) / 1000;
-        if (delta > 0)
-          await receive(q, t.id, a.id || id, a.batch, a.expiry || null, delta);
-        if (delta < 0)
-          await consume(q, t.id, a.id!, -delta, "adjustment/" + id, true);
-        if (existing && existing.batch === a.batch)
+            throw Error("Stock changed. Reopen the product and try again.");
           await q(
-            "update lots set expiry=$1 where product_id=$2 and batch=$3",
-            [a.expiry || null, a.id, a.batch || "OPEN"],
+            "insert into products(tenant_id,id,name,sku,barcode,symbology,category,price,tax,stock,reorder,unit,batch,expiry,promo) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) on conflict(tenant_id,id) do update set name=excluded.name,sku=excluded.sku,barcode=excluded.barcode,symbology=excluded.symbology,category=excluded.category,price=excluded.price,tax=excluded.tax,stock=excluded.stock,reorder=excluded.reorder,unit=excluded.unit,batch=excluded.batch,expiry=excluded.expiry,promo=excluded.promo",
+            [
+              t.id,
+              a.id || productId,
+              a.name,
+              a.sku,
+              a.barcode,
+              a.symbology,
+              a.category,
+              a.price,
+              a.tax,
+              a.stock,
+              a.reorder,
+              a.unit,
+              a.batch,
+              a.expiry || null,
+              JSON.stringify(a.promo),
+            ],
           );
+          const delta =
+            Math.round((a.stock - (existing?.stock || 0)) * 1000) / 1000;
+          if (delta > 0)
+            await receive(
+              q,
+              t.id,
+              a.id || productId,
+              a.batch,
+              a.expiry || null,
+              delta,
+            );
+          if (delta < 0)
+            await consume(q, t.id, a.id!, -delta, "adjustment/" + id, true);
+          if (existing && existing.batch === a.batch)
+            await q(
+              "update lots set expiry=$1 where product_id=$2 and batch=$3",
+              [a.expiry || null, a.id, a.batch || "OPEN"],
+            );
+        }
         break;
       }
       case "receive": {
@@ -662,7 +730,12 @@ export async function perform(
           text.parse(input.gate),
           v.id,
         ]);
-        result = { status: "valid", tier: pass.tier, admit: pass.admit };
+        result = {
+          status: "valid",
+          ...(pass.holder ? { holder: pass.holder } : {}),
+          tier: pass.tier,
+          admit: pass.admit,
+        };
         break;
       }
       case "staff": {
@@ -670,10 +743,27 @@ export async function perform(
         const role = z
           .enum(["owner", "manager", "cashier", "gate", "packer", "floor"])
           .parse(input.role);
+        const department =
+          user.department && user.department !== "all"
+            ? user.department
+            : z
+                .enum(["all", "grocery", "events", "business"])
+                .default("all")
+                .parse(input.department);
+        const required = (
+          {
+            gate: "events",
+            cashier: "grocery",
+            floor: "grocery",
+            packer: "business",
+          } as Record<string, string>
+        )[role];
+        if (required && department !== "all" && department !== required)
+          throw Error("Choose the " + required + " workspace for this role");
         if (user.role === "manager" && ["owner", "manager"].includes(role))
           throw Error("Permission denied");
         await q(
-          "insert into staff(tenant_id,id,email,password,name,role) values($1,$2,$3,$4,$5,$6)",
+          "insert into staff(tenant_id,id,email,password,name,role,department) values($1,$2,$3,$4,$5,$6,$7)",
           [
             t.id,
             id,
@@ -683,6 +773,7 @@ export async function perform(
             ),
             text.parse(input.name),
             role,
+            department,
           ],
         );
         break;

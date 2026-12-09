@@ -50,7 +50,7 @@ export function Paper({
   blocks: string[];
 }) {
   tenant = sale.seller || tenant;
-  const currency = tenant.brand.currency || "USD",
+  const currency = tenant.brand.currency || "INR",
     format = (n: number) => money(n, 2, currency),
     regime = tenant.brand.taxSystem || "Sales tax";
   const slabs = new Map<number, number>();
@@ -156,7 +156,7 @@ function escpos(sale: Sale, t: any, token: string, width: string) {
   const seller = sale.seller || t,
     brand = seller.brand,
     enc = new TextEncoder();
-  const format = (value: number) => money(value, 2, brand.currency || "USD");
+  const format = (value: number) => money(value, 2, brand.currency || "INR");
   const url = enc.encode(location.origin + "/r/" + token),
     length = url.length + 3;
   const bytes: number[] = [27, 64];
@@ -365,21 +365,7 @@ export function ReceiptStudio() {
     [drag, D] = useState(""),
     [width, W] = useState("80mm"),
     [token, T] = useState("");
-  const sale =
-    d.sales[0] ||
-    ({
-      reference: "PREVIEW",
-      customer: "Walk-in customer",
-      created_at: new Date().toISOString(),
-      subtotal: 1000,
-      tax: 80,
-      total: 1080,
-      discount: 0,
-      items: [
-        { name: "Sample item", product_id: "x", price: 1000, tax: 800, qty: 1 },
-      ],
-      payments: [{ method: "Cash", amount: 1080 }],
-    } as Sale);
+  const sale = d.sales[0];
   useEffect(() => {
     if (d.sales[0])
       api("/tokens/receipt/" + d.sales[0].id)
@@ -468,12 +454,18 @@ export function ReceiptStudio() {
               margin: "auto",
             }}
           >
-            <Paper
-              sale={sale}
-              tenant={d.tenant}
-              blocks={blocks}
-              token={token}
-            />
+            {sale ? (
+              <Paper
+                sale={sale}
+                tenant={d.tenant}
+                blocks={blocks}
+                token={token}
+              />
+            ) : (
+              <p className="muted">
+                Complete a sale to preview its receipt here.
+              </p>
+            )}
           </div>
         </section>
       </div>
@@ -537,6 +529,7 @@ export function PublicView({ type, token }: { type: string; token: string }) {
               <Printer size={14} />
               Print / PDF
             </button>
+            <b>{data.sale.status === "Refunded" ? "Refunded" : "Paid"}</b>
             <button className="btn" onClick={() => M("claim")}>
               Claim points
             </button>

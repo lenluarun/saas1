@@ -1,3 +1,4 @@
+import { CameraItem, Codes, ImportItems } from "./RegisterTools";
 import { useEffect, useState } from "react";
 import {
   ArrowRight,
@@ -58,7 +59,7 @@ export function SearchBox({
     </label>
   );
 }
-export function ProductForm({ p }: { p?: Product }) {
+export function ProductForm({ p, code }: { p?: Product; code?: string }) {
   const { act, d } = useWS();
   return (
     <Form
@@ -67,7 +68,11 @@ export function ProductForm({ p }: { p?: Product }) {
       fields={[
         { name: "name", label: "Product name", value: p?.name },
         { name: "sku", label: "SKU", value: p?.sku },
-        { name: "barcode", label: "Barcode", value: p?.barcode },
+        {
+          name: "barcode",
+          label: "Barcode / QR value",
+          value: p?.barcode || code,
+        },
         {
           name: "symbology",
           label: "Barcode type",
@@ -77,7 +82,7 @@ export function ProductForm({ p }: { p?: Product }) {
         { name: "category", label: "Category", value: p?.category || "Pantry" },
         {
           name: "price",
-          label: "Unit price (" + (d.tenant.brand.currency || "USD") + ")",
+          label: "Unit price (" + (d.tenant.brand.currency || "INR") + ")",
           type: "number",
           step: ".01",
           min: 0,
@@ -140,7 +145,7 @@ export function ProductForm({ p }: { p?: Product }) {
         },
         {
           name: "bundlePrice",
-          label: "Bundle price (" + (d.tenant.brand.currency || "USD") + ")",
+          label: "Bundle price (" + (d.tenant.brand.currency || "INR") + ")",
           type: "number",
           step: ".01",
           min: 0,
@@ -189,6 +194,7 @@ export function BarcodeLabel({ p }: { p: Product }) {
             encodeURIComponent(p.barcode)
           }
         />
+        <QR value={"item:" + p.barcode} size={86} />
         <small>
           {p.sku} · {p.batch}
         </small>
@@ -305,6 +311,32 @@ export function Inventory() {
       >
         {edit && (
           <button
+            className="btn"
+            onClick={() =>
+              modal(
+                <CameraItem
+                  onCode={(value) =>
+                    modal(
+                      <ProductForm
+                        p={d.products.find((p) => p.barcode === value)}
+                        code={value}
+                      />,
+                    )
+                  }
+                />,
+              )
+            }
+          >
+            Scan to add or edit
+          </button>
+        )}
+        {edit && (
+          <button className="btn" onClick={() => modal(<ImportItems />)}>
+            Import JSON
+          </button>
+        )}
+        {edit && (
+          <button
             className="btn primary"
             onClick={() => modal(<ProductForm />)}
           >
@@ -359,6 +391,12 @@ export function Inventory() {
                   <td>
                     {p.sku}
                     <small>{p.barcode}</small>
+                    <button
+                      className="textbtn"
+                      onClick={() => modal(<Codes p={p} />)}
+                    >
+                      QR / copy codes
+                    </button>
                   </td>
                   <td>{money(p.price)}</td>
                   <td>
@@ -884,7 +922,7 @@ function NewEvent() {
                 {
                   [
                     "Pass name",
-                    "Price (" + (d.tenant.brand.currency || "USD") + ")",
+                    "Price (" + (d.tenant.brand.currency || "INR") + ")",
                     "Capacity (people)",
                     "People per pass",
                   ][n]

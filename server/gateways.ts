@@ -54,7 +54,7 @@ export async function orderPayment(
         JSON.stringify({
           ...bill,
           seller,
-          currency: seller.brand.currency || "USD",
+          currency: seller.brand.currency || "INR",
         }),
         user.name,
       ],
@@ -75,7 +75,7 @@ export async function orderPayment(
       client_reference_id: link.id,
       "metadata[tillmark_id]": link.id,
       "line_items[0][price_data][currency]": (
-        link.bill.currency || "USD"
+        link.bill.currency || "INR"
       ).toLowerCase(),
       "line_items[0][price_data][product_data][name]": "Order payment",
       "line_items[0][price_data][unit_amount]": String(link.bill.total),
@@ -105,7 +105,7 @@ export async function orderPayment(
     };
     const payload = {
       amount: link.bill.total,
-      currency: link.bill.currency || "USD",
+      currency: link.bill.currency || "INR",
       reference_id: link.id,
       description: "Order payment",
       callback_url: track,
@@ -209,7 +209,7 @@ export async function gatewayWebhook(req: Request, res: Response) {
       return res.sendStatus(204);
     if (
       object.amount_total !== draft.bill.total ||
-      object.currency !== (draft.bill.currency || "USD").toLowerCase()
+      object.currency !== (draft.bill.currency || "INR").toLowerCase()
     )
       return res.sendStatus(409);
   } else {
@@ -226,7 +226,7 @@ export async function gatewayWebhook(req: Request, res: Response) {
     if (event.event !== "payment_link.paid") return res.sendStatus(204);
     if (
       object.amount_paid !== draft.bill.total ||
-      object.currency !== (draft.bill.currency || "USD")
+      object.currency !== (draft.bill.currency || "INR")
     )
       return res.sendStatus(409);
   }

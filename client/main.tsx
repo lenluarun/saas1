@@ -65,12 +65,13 @@ import { Dashboard, Reports } from "./pages/Dashboard";
 import { POS } from "./pages/POS";
 import { PublicView, ReceiptStudio, ReceiptView } from "./pages/Receipts";
 import { Inventory, Customers, Orders, Events } from "./pages/Operations";
+import { Presence } from "./pages/RegisterTools";
 import { Scanner } from "./pages/Scanner";
 import { Agency, Settings } from "./pages/Settings";
 import "@fontsource-variable/dm-sans";
 import "./style.css";
 import { Programme } from "./pages/Programme";
-import { Billing, BookingOffice } from "./pages/Billing";
+import { DigitalBill, Billing, BookingOffice } from "./pages/Billing";
 import "./workspace-print.css";
 const icons: Record<Page, any> = {
   "Bill generator": ReceiptText,
@@ -95,24 +96,76 @@ const features: Partial<Record<Page, string>> = {
   Events: "events",
   "Booking office": "events",
 };
+function ticketAccess(d: Data) {
+  return (
+    d.tenant.features.events &&
+    ["owner", "manager", "gate"].includes(d.user.role)
+  );
+}
+function scannerAccess(d: Data) {
+  return (
+    ticketAccess(d) ||
+    (d.tenant.features.retail &&
+      ["owner", "manager", "cashier", "floor"].includes(d.user.role)) ||
+    (d.tenant.features.commerce &&
+      ["owner", "manager", "packer"].includes(d.user.role))
+  );
+}
+const routes: Partial<Record<Page, string>> = {
+  "Point of sale": "/pos",
+  Inventory: "/grocery/inventory",
+  Events: "/events/manage",
+  "Booking office": "/events/bookings",
+  Orders: "/fulfilment/orders",
+  "Bill generator": "/workspace/bills",
+  Agency: "/owner",
+};
+function pageUrl(p: Page, d: Data) {
+  if (p === "Scanner")
+    return ticketAccess(d) &&
+      (d.user.role === "gate" ||
+        d.user.department === "events" ||
+        sessionStorage.getItem("scan.mode") === "Event entry")
+      ? "/ticket-scanner"
+      : "/scanner";
+  return routes[p] || "/staff/" + d.user.role + "#" + pagePath(p);
+}
 function pages(d: Data) {
   return access[d.user.role].filter(
     (p) =>
       (p !== "Agency" || d.user.agency) &&
+      (p !== "Scanner" || scannerAccess(d)) &&
+      (p !== "Customers" ||
+        d.tenant.features.retail ||
+        d.tenant.features.commerce) &&
       (!features[p] || d.tenant.features[features[p]!] !== false),
   );
 }
-function landing(d: Data) {
-  const p = pages(d),
-    direct = p.find((s) => pagePath(s) === location.hash.slice(1));
-  if (direct) return direct;
-  if (location.pathname === "/owner" && d.user.agency) return "Agency";
-  if (
-    matchMedia("(max-width:760px)").matches &&
-    ["gate", "packer", "floor"].includes(d.user.role)
-  )
+function landing(d: Data): Page {
+  const allowed = pages(d);
+  if (location.pathname === "/ticket-scanner" && ticketAccess(d))
     return "Scanner";
-  return p[0];
+  if (location.pathname === "/scanner" && scannerAccess(d)) return "Scanner";
+  const direct = allowed.find(
+    (p) =>
+      routes[p] === location.pathname ||
+      (location.pathname.startsWith("/staff") &&
+        pagePath(p) === location.hash.slice(1)),
+  );
+  if (direct) return direct;
+  const home: Page =
+    d.user.role === "gate"
+      ? "Scanner"
+      : d.user.role === "cashier"
+        ? "Point of sale"
+        : d.user.department === "events"
+          ? "Events"
+          : d.user.department === "business"
+            ? "Orders"
+            : d.user.department === "grocery"
+              ? "Inventory"
+              : allowed[0];
+  return allowed.includes(home) ? home : allowed[0];
 }
 function Login({
   demo,
@@ -136,7 +189,15 @@ function Login({
           <Mark />
           Tillmark
         </div>
-        <h1>{ownerPortal ? "Owner sign-in" : "Staff sign-in"}</h1>
+        <h1>
+          {ownerPortal
+            ? "Owner sign-in"
+            : location.pathname === "/pos"
+              ? "Point of sale sign-in"
+              : location.pathname === "/ticket-scanner"
+                ? "Ticket scanner sign-in"
+                : "Staff sign-in"}
+        </h1>
         <p className="muted">{brand?.name || "Your commerce workspace"}</p>
         <form
           className="form"
@@ -315,14 +376,19 @@ function App() {
   const install = useCallback(async (data: Data, initial = false) => {
     const old = current.current;
     if (initial) {
-      const home =
-        data.user.agency && location.pathname === "/owner"
-          ? "/owner"
-          : "/staff/" + data.user.role;
-      if (location.pathname !== home)
-        history.replaceState(null, "", home + location.hash);
+      const selected = landing(data);
+      if (selected) {
+        const home =
+          selected === "Scanner" &&
+          location.pathname === "/ticket-scanner" &&
+          ticketAccess(data)
+            ? "/ticket-scanner"
+            : pageUrl(selected, data);
+        if (location.pathname + location.hash !== home)
+          history.replaceState(null, "", home);
+      }
     }
-    setCurrency(data.tenant.brand.currency || "USD");
+    setCurrency(data.tenant.brand.currency || "INR");
     current.current = data;
     D(data);
     if (
@@ -348,7 +414,7 @@ function App() {
           const cache = await recalled();
           if (!cache)
             throw Error("Connect once to open this workspace offline");
-          setCurrency(cache.tenant.brand.currency || "USD");
+          setCurrency(cache.tenant.brand.currency || "INR");
           current.current = cache;
           D(cache);
           P(landing(cache));
@@ -454,17 +520,22 @@ function App() {
       }
     };
     window.addEventListener("hashchange", route);
+    window.addEventListener("popstate", route);
     window.addEventListener("keydown", key);
     return () => {
       window.removeEventListener("online", up);
       window.removeEventListener("offline", down);
       window.removeEventListener("keydown", key);
       window.removeEventListener("hashchange", route);
+      window.removeEventListener("popstate", route);
       clearInterval(tick);
     };
   }, [refresh, notice]);
   useEffect(() => {
     if (!d || !online) return;
+    const beat = () => api("/presence", {}).catch(() => {});
+    void beat();
+    const interval = window.setInterval(beat, 20000);
     const source = new EventSource("/api/live");
     let timeout = 0;
     source.onmessage = () => {
@@ -472,6 +543,7 @@ function App() {
       timeout = window.setTimeout(() => refresh().catch(() => {}), 400);
     };
     return () => {
+      clearInterval(interval);
       source.close();
       clearTimeout(timeout);
     };
@@ -482,7 +554,7 @@ function App() {
   function go(p: Page) {
     if (d && !pages(d).includes(p)) return;
     P(p);
-    location.hash = pagePath(p);
+    if (d) history.pushState(null, "", pageUrl(p, d));
     B(false);
     W(false);
     M(null);
@@ -554,7 +626,7 @@ function App() {
     Settings: <Settings />,
     Agency: <Agency />,
     "Point of sale": <POS />,
-    Scanner: <Scanner />,
+    Scanner: <Scanner key={location.pathname} />,
   };
   const nav = (s: Page) => {
     const I = icons[s];
@@ -772,7 +844,16 @@ function App() {
                 changes
               </div>
             )}
-            {view[page]}
+            {available.length ? (
+              view[page]
+            ) : (
+              <p>
+                Your account has no enabled workspace. Contact your
+                administrator.
+              </p>
+            )}
+            {["owner", "manager"].includes(d.user.role) &&
+              ["Overview", "Settings", "Agency"].includes(page) && <Presence />}
           </main>
           <footer className="mainfooter">
             <span>
@@ -798,9 +879,21 @@ function App() {
 }
 const [, route, token] = location.pathname.split("/");
 createRoot(document.getElementById("root")!).render(
-  ["r", "pass", "track"].includes(route) && token ? (
+  route === "bill" && token ? (
+    <DigitalBill token={token} />
+  ) : ["r", "pass", "track"].includes(route) && token ? (
     <PublicView type={route} token={token} />
-  ) : ["owner", "staff", "workspace"].includes(route) ||
+  ) : [
+      "owner",
+      "staff",
+      "workspace",
+      "pos",
+      "ticket-scanner",
+      "scanner",
+      "grocery",
+      "events",
+      "fulfilment",
+    ].includes(route) ||
     (!route && location.hash && location.hash !== "#programme") ? (
     <App />
   ) : (

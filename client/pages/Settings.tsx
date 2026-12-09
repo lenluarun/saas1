@@ -72,6 +72,19 @@ export function Settings() {
             }}
           >
             {[
+              [
+                "couponCode",
+                "Register coupon code",
+                d.tenant.brand.couponCode || "",
+                "text",
+              ],
+              [
+                "couponPercent",
+                "Coupon discount (%)",
+                d.tenant.brand.couponPercent || 0,
+                "number",
+              ],
+              ["upi", "Merchant UPI ID", d.tenant.brand.upi || "", "text"],
               ["name", "Business name", d.tenant.name, "text"],
               ["domain", "Custom domain", d.tenant.brand.domain || "", "text"],
               ["logo", "Logo URL", d.tenant.brand.logo || "", "url"],
@@ -105,9 +118,9 @@ export function Settings() {
               Currency
               <select
                 name="currency"
-                defaultValue={d.tenant.brand.currency || "USD"}
+                defaultValue={d.tenant.brand.currency || "INR"}
               >
-                {["USD", "EUR", "GBP", "INR"].map((c) => (
+                {["INR"].map((c) => (
                   <option key={c}>{c}</option>
                 ))}
               </select>
@@ -155,6 +168,11 @@ export function Settings() {
                         type: "password",
                       },
                       {
+                        name: "department",
+                        label: "Workspace",
+                        options: ["all", "grocery", "events", "business"],
+                      },
+                      {
                         name: "role",
                         label: "Role",
                         options: Object.entries(roleLabels)
@@ -184,7 +202,9 @@ export function Settings() {
                   <small>{(u as any).email}</small>
                 </div>
               </div>
-              <span>{roleLabels[u.role]}</span>
+              <span>
+                {roleLabels[u.role]} · {u.department || "all"}
+              </span>
             </div>
           ))}
         </section>
@@ -342,7 +362,7 @@ export function Agency() {
                       <small>
                         {t.slug} · {t.transactions.toLocaleString()}{" "}
                         transactions ·{" "}
-                        {money(t.volume, 2, t.brand.currency || "USD")}
+                        {money(t.volume, 2, t.brand.currency || "INR")}
                       </small>
                     </div>
                   </div>
@@ -411,7 +431,7 @@ function TenantForm({ t, done }: { t: Tenant; done: () => Promise<void> }) {
           </select>
         </label>
         <label>
-          Monthly subscription (USD)
+          Monthly subscription (INR)
           <input
             name="monthly_fee"
             type="number"

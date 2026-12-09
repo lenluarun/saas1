@@ -173,23 +173,27 @@ export async function checkOffline(
   pass.gate = gate;
   const id = crypto.randomUUID();
   await m.put(list, key);
-  await tx
-    .objectStore("queue")
-    .add(
-      {
-        id,
-        scope: scope(d),
-        kind: "checkin",
-        body: {
-          id,
-          tenant: d.tenant.id,
-          actor: d.user.id,
-          input: { token, gate, event_id: event },
-        },
-        time: Date.now(),
-      },
+  await tx.objectStore("queue").add(
+    {
       id,
-    );
+      scope: scope(d),
+      kind: "checkin",
+      body: {
+        id,
+        tenant: d.tenant.id,
+        actor: d.user.id,
+        input: { token, gate, event_id: event },
+      },
+      time: Date.now(),
+    },
+    id,
+  );
   await tx.done;
-  return { status: "valid", tier: pass.tier, admit: pass.admit, offline: true };
+  return {
+    status: "valid",
+    holder: pass.holder,
+    tier: pass.tier,
+    admit: pass.admit,
+    offline: true,
+  };
 }

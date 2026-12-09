@@ -41,7 +41,7 @@ export const digest = (s: string) =>
 export type Pass = {
   t: string;
   id: string;
-  p: "entry" | "receipt" | "order" | "loyalty";
+  p: "entry" | "receipt" | "order" | "loyalty" | "bill";
   exp: number;
 };
 export function seal(value: Pass) {

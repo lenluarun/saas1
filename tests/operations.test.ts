@@ -76,6 +76,7 @@ test("pricing applies BOGO, bundle and coupon before tax", async () => {
       { product_id: "p3", qty: 3 },
     ],
     "WELCOME10",
+    { WELCOME10: 10 },
   );
   assert.equal(bill.subtotal, 2835);
   assert.equal(bill.discount, 1143);
@@ -280,5 +281,38 @@ test("simultaneous issuance respects remaining group capacity", async () => {
         .reason,
     ),
     /capacity/,
+  );
+});
+test("inventory import uses rupees and rolls back the entire batch on duplicate codes", async () => {
+  const row = {
+    name: "Import test",
+    sku: "IMPORT-A",
+    barcode: "IMPORT-CODE",
+    price: 81.5,
+    stock: 7,
+    tax: 5,
+  };
+  await assert.rejects(
+    run("importProducts", { rows: [row, { ...row, sku: "IMPORT-B" }] }),
+  );
+  assert.equal(
+    (await query("select id from products where sku='IMPORT-A'")).length,
+    0,
+  );
+  const id = randomUUID();
+  await run("importProducts", { rows: [row] }, id);
+  await run("importProducts", { rows: [row] }, id);
+  const [product] = await query(
+    "select p.price,p.tax,p.stock,(select sum(quantity) from lots where tenant_id=p.tenant_id and product_id=p.id) quantity from products p where sku='IMPORT-A'",
+  );
+  assert.deepEqual(
+    [product.price, product.tax, product.stock, Number(product.quantity)],
+    [8150, 500, 7, 7],
+  );
+  await assert.rejects(
+    run("importProducts", { rows: [row] }, randomUUID(), {
+      ...owner,
+      role: "cashier",
+    }),
   );
 });

@@ -17,6 +17,7 @@ const { seed } = await import("../server/seed"),
     "../server/bookings"
   ),
   { studioRoutes } = await import("../server/studio");
+const { digitalRoutes, expirePaidBills } = await import("../server/digital");
 let server: Server, base: string;
 const nativeFetch = globalThis.fetch;
 const call = (url: string, body?: unknown, cookie = "") =>
@@ -41,6 +42,7 @@ before(async () => {
   );
   app.use(express.json());
   app.use("/p", bookingRoutes());
+  app.use("/b", digitalRoutes());
   app.use(
     "/studio",
     (_req, res, next) => {
@@ -92,9 +94,13 @@ test("verified Stripe payment turns a team reservation into two single-use passe
     event: "design-week",
     tier: "General Admission",
     quantity: 2,
+    names: ["Holder One", "Holder Two"],
   };
   assert.equal((await call("/p/bookings", payload)).status, 401);
-  assert.equal((await call("/p/bookings", payload, attendee)).status, 400);
+  assert.equal(
+    (await call("/p/bookings", { ...payload, names: [] }, attendee)).status,
+    400,
+  );
   const checkout = await call("/p/bookings", payload, business);
   assert.equal(checkout.status, 200, await checkout.clone().text());
   assert.ok(checkoutRequest);
@@ -111,7 +117,7 @@ test("verified Stripe payment turns a team reservation into two single-use passe
         client_reference_id: id,
         payment_status: "paid",
         amount_total: 6400,
-        currency: "usd",
+        currency: "inr",
       },
     },
   };
@@ -141,6 +147,10 @@ test("verified Stripe payment turns a team reservation into two single-use passe
     [204, 204],
   );
   const [paid] = await (await call("/p/bookings", undefined, business)).json();
+  assert.deepEqual(
+    paid.passes.map((p: any) => p.holder),
+    ["Holder One", "Holder Two"],
+  );
   assert.equal(paid.passes.length, 2);
   assert.notEqual(paid.passes[0].token, paid.passes[1].token);
   assert.ok(paid.receipt);
@@ -180,7 +190,7 @@ test("bill editing keeps the reference, updates amounts and rejects stale versio
     address: "",
     date: "2026-01-01",
     due: "2026-01-30",
-    currency: "USD",
+    currency: "INR",
     template: "Grid",
     items: [{ label: "Venue", quantity: 2, price: 5000, tax: 10 }],
     notes: "",
@@ -236,4 +246,79 @@ test("a business invitation grants one attendee a fresh pass and keeps the compa
   const [team] = await (await call("/p/bookings", undefined, business)).json();
   assert.equal(team.passes[0].assigned, true);
   assert.equal(team.passes[0].token, undefined);
+});
+test("digital bill verifies the amount, reuses checkout, and expires 60 days after payment", async () => {
+  process.env.RAZORPAY_KEY = "test";
+  process.env.RAZORPAY_SECRET = "test";
+  const doc = {
+    title: "Invoice",
+    customer: "Buyer",
+    address: "",
+    date: "2026-12-09",
+    due: "2026-12-15",
+    currency: "INR",
+    template: "Grid",
+    items: [{ label: "Admission", quantity: 1, price: 11200, tax: 0 }],
+    notes: "",
+    payment: "",
+  };
+  const bill = await (
+    await call("/studio/bills", { version: 0, document: doc })
+  ).json();
+  let creates = 0,
+    remote: any = {};
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).startsWith("https://api.razorpay.com/"))
+      return nativeFetch(url, init);
+    if (init?.method === "POST") {
+      creates++;
+      remote = {
+        ...JSON.parse(String(init.body)),
+        id: "plink_test",
+        short_url: "https://rzp.io/test",
+        status: "created",
+      };
+    }
+    return Response.json(remote);
+  };
+  try {
+    const path = "/b/" + bill.token;
+    for (let i = 0; i < 2; i++)
+      assert.equal(
+        (await (await call(path + "/pay", {})).json()).url,
+        "https://rzp.io/test",
+      );
+    assert.equal(creates, 1);
+    assert.equal(
+      (await call("/studio/bills", { id: bill.id, version: 1, document: doc }))
+        .status,
+      400,
+    );
+    remote.status = "paid";
+    remote.amount_paid = 11199;
+    assert.equal((await (await call(path)).json()).paid_at, null);
+    remote.amount_paid = 11200;
+    assert.ok((await (await call(path)).json()).paid_at);
+    assert.equal((await call(path + "/pay", {})).status, 400);
+    await query(
+      "update bills set paid_at=now()-interval '59 days' where id=$1",
+      [bill.id],
+    );
+    await expirePaidBills();
+    assert.equal((await call(path)).status, 200);
+    await query(
+      "update bills set paid_at=now()-interval '60 days' where id=$1",
+      [bill.id],
+    );
+    await expirePaidBills();
+    assert.equal((await call(path)).status, 410);
+    assert.equal(
+      (await query("select id from bills where id=$1", [bill.id])).length,
+      0,
+    );
+  } finally {
+    globalThis.fetch = nativeFetch;
+    delete process.env.RAZORPAY_KEY;
+    delete process.env.RAZORPAY_SECRET;
+  }
 });

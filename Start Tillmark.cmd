@@ -13,6 +13,12 @@ if not exist dist\sw.js (
   call npm.cmd run build
   if errorlevel 1 goto :failed
 )
+if not exist ".env" if not defined ADMIN_EMAIL if not exist ".data\live\postgres\PG_VERSION" (
+  echo Set up the first owner before starting Tillmark.
+  echo Copy .env.example to .env, set ADMIN_EMAIL and ADMIN_PASSWORD, then run this launcher again.
+  pause
+  exit /b 1
+)
 echo Open http://localhost:3000 once the server is ready.
 call npm.cmd start
 if errorlevel 1 goto :failed

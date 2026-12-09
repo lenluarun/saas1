@@ -4,14 +4,14 @@ import { hashPassword } from "./crypto";
 import { randomBytes } from "node:crypto";
 import { calculate, type Product } from "../shared/model";
 export const demo =
-  !process.env.DATABASE_URL &&
-  process.env.NODE_ENV !== "production" &&
-  process.env.DEMO_MODE !== "false";
+  process.env.NODE_ENV === "test" && process.env.DEMO_MODE === "true";
 const brand = {
   footer: "Thank you for shopping local.",
   primary: "#da633b",
   secondary: "#283e31",
-  address: "138 Orchard Street, New York, NY",
+  address: "",
+  currency: "INR",
+  taxSystem: "GST",
   taxId: "",
   template: ["Brand", "Items", "Tax summary", "QR code", "Footer"],
 };
@@ -94,7 +94,7 @@ export async function seed() {
       q,
       "maple",
       demo ? "Maple & Main" : "My workspace",
-      "maple-main",
+      demo ? "maple-main" : "workspace",
       demo ? "Alex Morgan" : "Administrator",
       process.env.ADMIN_EMAIL || "owner@tillmark.local",
       process.env.ADMIN_PASSWORD || randomBytes(24).toString("hex"),

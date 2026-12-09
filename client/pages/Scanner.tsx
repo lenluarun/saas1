@@ -50,7 +50,9 @@ export function Scanner() {
     d.tenant.features.retail
       ? ["Shelf check"]
       : []),
-  ];
+  ].filter(
+    (m) => location.pathname !== "/ticket-scanner" || m === "Event entry",
+  );
   const [mode, M] = useState(
       modes.includes(sessionStorage.getItem("scan.mode") || "")
         ? sessionStorage.getItem("scan.mode")!
@@ -242,7 +244,10 @@ export function Scanner() {
   const message =
     result?.message ||
     (result?.status === "valid"
-      ? "Admit " + result.admit + (result.offline ? " · Offline check-in" : "")
+      ? (result.holder ? result.holder + " · " : "") +
+        "Admit " +
+        result.admit +
+        (result.offline ? " · Offline check-in" : "")
       : result?.status === "duplicate"
         ? "Checked in at " +
           new Date(result.time).toLocaleTimeString() +
@@ -251,7 +256,12 @@ export function Scanner() {
         : "Entry denied");
   return (
     <div className={"scanner " + (full ? "fullscreen" : "")} ref={shell}>
-      <Head title="Scanner" sub="Camera, USB and Bluetooth input.">
+      <Head
+        title={
+          location.pathname === "/ticket-scanner" ? "Ticket scanner" : "Scanner"
+        }
+        sub="Camera, USB and Bluetooth input."
+      >
         <button className="btn" onClick={() => F(!full)}>
           <Maximize2 size={15} />
           {full ? "Exit full screen" : "Full screen"}

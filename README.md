@@ -1,6 +1,6 @@
 # Tillmark
 
-Tillmark is a multi-tenant commerce workspace for an agency and its retail, e-commerce and event clients. The local demo opens on the public event programme. The owner workspace includes a sample catalog, receipts, customers, orders and events. Its records live on your computer.
+Tillmark is a multi-tenant commerce workspace for an agency and its retail, e-commerce and event clients. New installations start with an empty workspace and use Indian rupees for pricing, settlement and reporting.
 
 ## Booking and billing portals
 
@@ -11,15 +11,27 @@ Tillmark is a multi-tenant commerce workspace for an agency and its retail, e-co
 | `/tickets` | Sign in as an attendee, view purchases and claimed tickets, and open the entry QR. |
 | `/owner` | Open the SaaS owner dashboard, manage subscriptions and feature flags, and use the booking office to publish events. |
 | `/staff` | Sign in to the workspace for the authenticated role. |
+| `/pos` | Staff sign-in for the register, camera or handheld scanning, item editing and stock availability. |
+| `/ticket-scanner` | Event gate, event manager and owner sign-in for ticket admission. |
+| `/events/manage` and `/events/bookings` | Event management, poster upload and booking status. |
+| `/grocery/inventory` | Manage stock, scan new product codes, copy item codes or import JSON. |
+| `/fulfilment/orders` | Business order packing and payment status. |
+| `/bill/:token` | Customer invoice, verified Razorpay payment and paid status. |
 | **Bill generator** | Create a bill, set items and taxes, select Grid, Ledger or Minimal, and add an HTTPS payment link or UPI QR. Reopen a saved bill to edit it or print a PDF. |
 
-For live website bookings, set the tenant's `STRIPE_KEY`, its booking webhook signing secret `STRIPE_BOOKING_SECRET`, and the application's `PUBLIC_BASE_URL`. Register the Stripe endpoint `/webhooks/bookings/stripe` for `checkout.session.completed` and `checkout.session.expired`. The booking flow reserves capacity and issues passes and a receipt when it receives a signed confirmation for the correct amount and currency. Demo checkout clearly labels simulated payments. Personal and business accounts have separate wallets. A claimed team pass receives a fresh entry code.
+For live website bookings, set the tenant's `STRIPE_KEY`, its booking webhook signing secret `STRIPE_BOOKING_SECRET`, and the application's `PUBLIC_BASE_URL`. Register the Stripe endpoint `/webhooks/bookings/stripe` for `checkout.session.completed` and `checkout.session.expired`. The booking flow reserves capacity and issues passes and a receipt when it receives a signed confirmation for the correct amount and currency. The buyer enters a name for each ticket on orders of up to 20 tickets. Personal and business accounts have separate wallets. A claimed team pass receives a fresh entry code.
 
-Bill payment QRs point to the merchant destination entered in the editor. Saving or scanning a bill leaves its financial settlement to that destination.
+Digital bills use Razorpay Payment Links with the merchant's `RAZORPAY_KEY` and `RAZORPAY_SECRET`. The server checks the provider's reference, amount, currency and settlement status before marking a bill paid. The service deletes paid bill documents 60 days after verification. Digital sale receipts expire after 60 days while the accounting ledger remains available. An optional custom destination on a printed invoice is external to this verification flow.
+
+Owners assign a role and department under Settings → Team. Workspace pages follow those permissions. Active users shows login and last-seen times, with offline users last. Signing out closes the session immediately. An interrupted connection times out after 65 seconds.
+
+Register shortcuts are F2 for search, F4 for barcode or QR scanning, and F8 for checkout. Configure the merchant UPI ID in Settings → Branding. Selecting UPI displays an amount-specific QR, including split tenders. The cashier checks the merchant account before completing the sale.
+
+Inventory imports accept a JSON array of up to 500 items per transaction. Each row requires `name`, `sku`, `barcode`, numeric `price` in rupees and numeric `stock`. Optional fields include `category`, `tax` as a percentage, `unit` (ea or kg), `symbology` (code128, ean13 or upca), and `reorder`. A duplicate SKU, invalid barcode or invalid row rolls back the whole import.
 
 ## Start on Windows
 
-Install Node.js 22 or later with npm. Clone this repository, or extract the source archive, into `C:\Users\arune\Documents\github_f\saas` so that `package.json` is directly inside that folder. Double-click **Start Tillmark.cmd**. The launcher installs the locked dependencies on first use and starts the bundled app. Leave its terminal open and visit **http://localhost:3000**. The first install needs internet access.
+Install Node.js 22 or later with npm. Clone this repository, or extract the source archive, into `C:\Users\arune\Documents\github_f\saas` so that `package.json` is directly inside that folder. Copy `.env.example` to `.env` and fill in `ADMIN_EMAIL` and `ADMIN_PASSWORD` for the first owner. Double-click **Start Tillmark.cmd**. The launcher installs the locked dependencies on first use and starts the bundled app. Leave its terminal open and visit **http://localhost:3000**. The first install needs internet access.
 
 For a manual launch in PowerShell, run these commands from the extracted project.
 
@@ -29,13 +41,13 @@ npm.cmd run build
 npm.cmd start
 ```
 
-Run `npm.cmd run dev` for live frontend development. Run `npm.cmd test` for isolated regression tests. The local database and generated demo QR secret are stored under `.data`. Restarting preserves them. The browser’s Install app command is available on the built app in a supported browser.
+Run `npm.cmd run dev` for live frontend development. Run `npm.cmd test` for isolated regression tests. The embedded database and its signing secret are stored under `.data/live`. Older local installations using `.data` are preserved. Set `DATA_DIR` to the existing directory to continue using genuine historical records. Fresh databases contain no sample transactions or products. The browser’s Install app command is available on the built app in a supported browser.
 
 ## Try the main workflows
 
 | Task | Where to start | What to try |
 | --- | --- | --- |
-| Sell at the counter | Point of sale | Scan a product or enter its SKU, hold and resume the cart, split the tender, then open the receipt. `WELCOME10` applies the example coupon. |
+| Sell at the counter | Point of sale | Scan a product or enter its SKU, hold and resume the cart, split the tender, then open the receipt. Coupons can be configured in Settings → Branding. |
 | Receive stock | Inventory → Batches | Receive a lot with a quantity and expiry. Sales draw from the earliest unexpired lots. Refunds restore the sale’s stock movements. |
 | Pack an order | Orders → Print label | Open the packing scanner, scan the label’s tracking barcode, then scan each requested unit. The final item marks the order ready for dispatch. |
 | Admit an attendee | Events → Issue ticket | Issue a pass, open the gate scanner, select the event and gate, and scan. A repeat scan shows the first admission time and gate. |
@@ -54,7 +66,7 @@ The print dialog handles 58 mm, 80 mm and A4 layouts and provides the browser’
 
 Create a fresh PostgreSQL database, copy `.env.example` to `.env`, and configure `DATABASE_URL`, `NODE_ENV=production`, `PUBLIC_BASE_URL`, `QR_SECRET`, `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Generate the persistent QR secret with `node -e "console.log(require('node:crypto').randomBytes(48).toString('hex'))"`. The first startup creates the schema and agency owner. Keep the secret with database backups so previously issued documents can still be verified.
 
-Run the build and start commands above. Put the server behind HTTPS and forward the tenant hostnames to it. Production sessions use secure cookies. Configure DNS and TLS at the reverse proxy when assigning a custom domain. A tenant’s domain selects the sign-in branding. The authenticated staff record determines access to business data. The local demo defaults to loopback. `HOST` and `PORT` set the listener explicitly.
+Run the build and start commands above. Put the server behind HTTPS and forward the tenant hostnames to it. Production sessions use secure cookies. Configure DNS and TLS at the reverse proxy when assigning a custom domain. A tenant’s domain selects the sign-in branding. The authenticated staff record determines access to business data. Set `HOST=127.0.0.1` to bind to loopback. `HOST` and `PORT` set the listener explicitly.
 
 The bootstrap database credential needs permission to create tables, indexes, policies and the restricted `tillmark_tenant` role, and to grant membership to the service account. Tenant transactions switch to that restricted role. Keep this service credential on the server. The billing console reports contracted monthly fees and transaction totals. Collection of agency subscription fees is a separate accounting operation.
 
@@ -78,7 +90,7 @@ Accounting and dispatch receivers verify `X-Tillmark-Signature` as HMAC-SHA256 o
 
 ## Architecture and data model
 
-The client uses React, TypeScript, Tailwind CSS and Vite. Express serves the API and the built PWA from one origin. The same PostgreSQL schema runs in embedded PGlite for the single-process demo and in PostgreSQL through a connection pool for deployment. Live updates use server-sent events and PostgreSQL notifications. The dashboard also refreshes periodically.
+The client uses React, TypeScript, Tailwind CSS and Vite. Express serves the API and the built PWA from one origin. The same PostgreSQL schema runs in embedded PGlite for the single-process local installation and in PostgreSQL through a connection pool for deployment. Live updates use server-sent events and PostgreSQL notifications. The dashboard also refreshes periodically.
 
 | Source | Responsibility |
 | --- | --- |
