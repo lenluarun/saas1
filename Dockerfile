@@ -4,6 +4,7 @@ COPY package.json package-lock.json ./
 RUN --mount=type=cache,id=tillmark-npm,target=/root/.npm npm ci --prefer-offline --no-audit --no-fund
 COPY . .
 RUN npm run build && npm prune --omit=dev --offline --no-audit --no-fund
+RUN chmod -R a+rX package.json dist server shared
 
 FROM node:22-bookworm-slim
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 DATA_DIR=/app/data
