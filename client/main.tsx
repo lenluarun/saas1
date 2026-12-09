@@ -60,7 +60,7 @@ import {
   remember,
   sync,
 } from "./offline";
-import { Workspace, initial, Loading, Modal, Thumb, useWS } from "./ui";
+import { Workspace, initial, Loading, Mark, Modal, Thumb, useWS } from "./ui";
 import { Dashboard, Reports } from "./pages/Dashboard";
 import { POS } from "./pages/POS";
 import { PublicView, ReceiptStudio, ReceiptView } from "./pages/Receipts";
@@ -186,7 +186,7 @@ function Login({
     <main className="login">
       <section className="card">
         <div className="wordmark">
-          <img src="/brand/lenlu-groups.svg" width={27} height={31} alt="Lenlu Groups" style={{ flexShrink: 0, objectFit: "contain" }} />
+          <Mark />
           Tillmark
         </div>
         <h1>
@@ -670,7 +670,7 @@ function App() {
         {mobile && <div className="scrim" onClick={() => B(false)} />}
         <aside className={"sidebar " + (mobile ? "open" : "")}>
           <div className="wordmark">
-            <img src="/brand/lenlu-groups.svg" width={27} height={31} alt="Lenlu Groups" style={{ flexShrink: 0, objectFit: "contain" }} />
+            <Mark />
             <span>Tillmark</span>
           </div>
           <div className="workspacewrap">
@@ -861,6 +861,10 @@ function App() {
               {online ? "System online" : "Working offline"}
             </span>
             <span>Tillmark workspace</span>
+            <span className="lenlu-groups-endorsement" style={{ display: "inline-flex", alignItems: "center", gap: 7, borderRadius: 6, padding: "4px 8px", background: "#0b1120", color: "#fff", font: "500 12px/1.4 system-ui, sans-serif" }}>
+              <img src="/brand/lenlu-groups-mono.svg" width={14} height={16} alt="" style={{ display: "block", flex: "none", objectFit: "contain" }} />
+              <span>A digital product by Lenlu Groups</span>
+            </span>
           </footer>
         </div>
       </div>

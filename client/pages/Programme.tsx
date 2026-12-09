@@ -91,7 +91,6 @@ function Nav() {
   return (
     <header className="pressnav">
       <a className="presslogo" href="/" aria-label="Tillmark home">
-        <img src="/brand/lenlu-groups.svg" width={27} height={31} alt="Lenlu Groups" style={{ flexShrink: 0, objectFit: "contain" }} />
         TILLMARK<span>.</span>
       </a>
       <span className="navdescriptor">
@@ -911,6 +910,10 @@ export function Programme() {
               Staff sign-in <ArrowUpRight size={13} />
             </a>
           </div>
+          <span className="lenlu-groups-endorsement" style={{ display: "inline-flex", alignItems: "center", gap: 7, borderRadius: 6, padding: "4px 8px", background: "#0b1120", color: "#fff", font: "500 12px/1.4 system-ui, sans-serif" }}>
+            <img src="/brand/lenlu-groups-mono.svg" width={14} height={16} alt="" style={{ display: "block", flex: "none", objectFit: "contain" }} />
+            <span>A digital product by Lenlu Groups</span>
+          </span>
         </footer>
       </div>
     </main>

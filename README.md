@@ -1,7 +1,5 @@
 # Tillmark
 
-<p align="center"><img src="public/brand/lenlu-groups.svg" width="92" height="106" alt="Lenlu Groups"></p>
-
 Tillmark is a multi-tenant commerce workspace for an agency and its retail, e-commerce and event clients. New installations start with an empty workspace and use Indian rupees for pricing, settlement and reporting.
 
 ## Booking and billing portals
@@ -123,3 +121,7 @@ Two disconnected gates can admit the same pass before either receives the other�
 The automated tests use temporary databases. Browser verification covered the built service worker, offline cash checkout, offline gate duplicate detection, reconnect sync, receipt QR generation, printing views, inventory batches, the agency console and a mobile viewport. A separate PostgreSQL run verified schema bootstrap, authentication and a concurrent sale retry with one stock deduction.
 
 Live provider accounts and physical tills, printers, scales and scanners require commissioning with the merchant’s credentials and equipment. Configure the merchant’s tax registration, invoice fields, currency, rates and jurisdictional rules before issuing statutory invoices. The implementation supports tax-exclusive item slabs, including VAT, sales tax, CGST/SGST and IGST presentation. Country-specific e-invoicing submissions require a local integration.
+
+---
+
+<p><img src="public/brand/lenlu-groups.svg" width="25" height="29" alt="" valign="middle"> <a href="https://lenlu-groups-digital-products.lenlu-arun-9783.chatgpt.site/projects/tillmark/">A digital product by Lenlu Groups</a></p>
