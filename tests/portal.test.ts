@@ -14,9 +14,8 @@ delete process.env.DATABASE_URL;
 delete process.env.MONGODB_URI;
 const { seed } = await import("../server/seed"),
   { query, transaction } = await import("../server/db"),
-  { bookingRoutes, bookingWebhook, seedProgramme } = await import(
-    "../server/bookings"
-  ),
+  { bookingRoutes, bookingWebhook, seedProgramme } =
+    await import("../server/bookings"),
   { studioRoutes } = await import("../server/studio");
 const { digitalRoutes, expirePaidBills } = await import("../server/digital");
 let server: Server, base: string;
@@ -69,6 +68,9 @@ before(async () => {
   base = "http://127.0.0.1:" + (server.address() as any).port;
 });
 after(async () => {
+  const { db, client } = await import("../server/db");
+  await db.dropDatabase();
+  await client.close();
   globalThis.fetch = nativeFetch;
   await new Promise<void>((r) => server.close(() => r()));
   await rm(dir, { recursive: true, force: true });
@@ -156,11 +158,7 @@ test("verified Stripe payment turns a team reservation into two single-use passe
   assert.notEqual(paid.passes[0].token, paid.passes[1].token);
   assert.ok(paid.receipt);
   assert.equal(
-    (
-      await transaction("maple", (q) =>
-        q("select * from sales where id=$1", [id]),
-      )
-    ).length,
+    (await transaction("maple", (q) => q.find("sales", { id: id }))).length,
     1,
   );
   assert.deepEqual(
@@ -307,25 +305,48 @@ test("digital bill verifies the amount, reuses checkout, and expires 60 days aft
     assert.ok(paid.paid_at);
     assert.equal(paid.canPay, false);
     assert.equal((await call(path + "/pay", {})).status, 400);
-    await query(
-      "update bills set paid_at=now()-interval '59 days' where id=$1",
-      [bill.id],
+    await query.change(
+      "bills",
+      { id: bill.id },
+      { $set: { paid_at: new Date(Date.now() - 59 * 86400000) } },
     );
     await expirePaidBills();
     assert.equal((await call(path)).status, 200);
-    await query(
-      "update bills set paid_at=now()-interval '60 days' where id=$1",
-      [bill.id],
+    await query.change(
+      "bills",
+      { id: bill.id },
+      { $set: { paid_at: new Date(Date.now() - 60 * 86400000) } },
     );
     await expirePaidBills();
     assert.equal((await call(path)).status, 410);
-    assert.equal(
-      (await query("select id from bills where id=$1", [bill.id])).length,
-      0,
-    );
+    assert.equal((await query.find("bills", { id: bill.id })).length, 0);
   } finally {
     globalThis.fetch = nativeFetch;
     delete process.env.RAZORPAY_KEY;
     delete process.env.RAZORPAY_SECRET;
   }
+});
+
+test("poster validator rejects disguised uploads and writes a new object", async () => {
+  const { storePoster } = await import("../server/studio");
+  await assert.rejects(
+    storePoster(
+      "data:image/png;base64," +
+        Buffer.from("<html>not an image</html>").toString("base64"),
+    ),
+    /valid/,
+  );
+  const bytes = await (
+    await import("node:fs/promises")
+  ).readFile("public/icon-192.png");
+  const path = await storePoster(
+    "data:image/png;base64," + bytes.toString("base64"),
+    {
+      async put(key, body) {
+        assert.ok(key.endsWith(".png"));
+        assert.deepEqual(body, bytes);
+      },
+    },
+  );
+  assert.match(path, /^\/media\/.+\.png$/);
 });

@@ -1,0 +1,349 @@
+.bm-owner {
+  --line: #e3e5ea;
+  --bg: #f7f8fa;
+  --text: #171923;
+  --sub: #606578;
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100dvh;
+  font-size: 14px;
+  display: grid;
+  grid-template-columns: 226px minmax(0, 1fr);
+}
+[data-theme="dark"] .bm-owner {
+  --panel: #1b1d23;
+  --bg: #101114;
+  --line: #33363e;
+  --text: #f6f7fa;
+  --sub: #b5bdca;
+  --soft: #25272d;
+}
+.bm-owner aside {
+  background: #101114;
+  color: #d8dae2;
+  padding: 22px 14px;
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  overflow: auto;
+  scrollbar-width: thin;
+  z-index: 20;
+}
+.bm-owner aside a,
+.bm-owner aside button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 13px;
+  font-weight: 500;
+  color: inherit;
+  text-decoration: none;
+  border: none;
+  background: none;
+  border-radius: 8px;
+}
+.bm-owner aside .bm-logo {
+  font-size: 22px;
+  font-weight: 750;
+  letter-spacing: -0.8px;
+  color: white;
+}
+.bm-logo img {
+  filter: grayscale(1) brightness(1.15);
+}
+.bm-owner aside > span,
+.bm-owner aside b {
+  display: block;
+  padding: 0 13px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.4px;
+  text-transform: uppercase;
+  color: #ffda24;
+}
+.bm-owner aside b {
+  margin: 25px 0 7px;
+  color: #999fad;
+}
+.bm-owner aside a:hover,
+.bm-owner aside button:hover {
+  background: #22242a;
+}
+.bm-owner aside a[aria-current] {
+  background: #ffda24;
+  color: #101114;
+  font-weight: 700;
+}
+.bm-owner main {
+  min-width: 0;
+}
+.bm-owner header,
+.bm-owner .bm-row,
+.bm-entry,
+.bm-metrics span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.bm-owner header {
+  min-height: 66px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  padding: 12px 4%;
+  color: var(--sub);
+}
+.bm-owner header a,
+.bm-owner button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+.bm-owner header span {
+  margin-right: auto;
+}
+.bm-owner article {
+  padding: 32px 4%;
+  max-width: 1500px;
+  margin: auto;
+}
+.bm-owner h1 {
+  font-size: 30px;
+  font-weight: 720;
+  letter-spacing: -1.1px;
+  margin: 0;
+}
+.bm-owner h2,
+.bm-security h2 {
+  font-size: 21px;
+  font-weight: 700;
+}
+.bm-owner h3,
+.bm-security h3 {
+  font-size: 16px;
+  font-weight: 660;
+  margin: 0;
+}
+.bm-owner button,
+.bm-owner input:not([type="checkbox"]),
+.bm-owner select {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  min-height: 38px;
+  padding: 8px 12px;
+  font-size: 13px;
+  max-width: 100%;
+  width: auto;
+}
+.bm-owner button:hover {
+  background: var(--soft);
+}
+.bm-owner button.gold {
+  background: #ffda24;
+  color: #101114;
+  font-weight: 700;
+}
+.bm-owner button:disabled {
+  opacity: 0.5;
+}
+.bm-owner article > .bm-row {
+  margin-bottom: 24px;
+}
+.bm-metrics,
+.bm-grid {
+  display: grid;
+  gap: 16px;
+  margin: 16px 0 25px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.bm-grid {
+  grid-template-columns: 1.35fr 1fr;
+}
+.bm-metrics a,
+.bm-box,
+.bm-security section {
+  display: block;
+  background: var(--panel);
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  padding: 20px;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+  box-shadow: 0 3px 8px #20253603;
+}
+.bm-metrics a:hover {
+  border-color: #b0a34b;
+}
+.bm-owner small,
+.bm-metrics span,
+.bm-owner p,
+.bm-security p {
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.bm-owner strong {
+  display: block;
+  font-size: 27px;
+  letter-spacing: -0.85px;
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+}
+.bm-entry {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.bm-entry:last-child {
+  border: 0;
+}
+.bm-owner .form {
+  display: grid;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+.bm-owner .form label {
+  text-transform: capitalize;
+}
+.bm-owner .form input:not([type="checkbox"]),
+.bm-owner .form select {
+  width: 100%;
+}
+.bm-owner .form input[type="checkbox"] {
+  accent-color: #b28800;
+}
+.bm-empty,
+.bm-chart {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 180px;
+  margin: 16px 0;
+  background: repeating-linear-gradient(
+    0deg,
+    var(--line) 0 1px,
+    transparent 1px 44px
+  );
+  color: var(--sub);
+}
+.bm-chart button {
+  background: none;
+  padding: 0;
+  border: none;
+  height: 180px;
+  gap: 1px;
+  align-items: end;
+  flex: 1;
+}
+.bm-chart i {
+  flex: 1;
+  background: #e5b400;
+  border-radius: 4px 4px 0 0;
+}
+.bm-chart i + i {
+  background: #8991a2;
+}
+.bm-table {
+  overflow: auto;
+  max-height: 68vh;
+  margin: 18px 0;
+}
+.bm-table table {
+  width: 100%;
+  white-space: nowrap;
+}
+.bm-table td,
+.bm-table th {
+  padding: 11px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+.bm-table th button {
+  border: 0;
+  padding: 0;
+  text-transform: capitalize;
+}
+.bm-security {
+  width: min(600px, 94%);
+  margin: 35px auto;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+.bm-security section,
+.bm-security h3 {
+  margin: 16px 0;
+}
+.bm-security pre {
+  white-space: pre-line;
+}
+@media (min-width: 901px) {
+  .bm-owner.expanded {
+    grid-template-columns: 0 minmax(0, 1fr);
+  }
+  .bm-owner.expanded aside {
+    visibility: hidden;
+  }
+}
+@media (max-width: 1100px) {
+  .bm-metrics {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media (max-width: 900px) {
+  .bm-owner {
+    display: block;
+  }
+  .bm-owner aside {
+    display: none;
+    position: fixed;
+    top: 66px;
+    height: calc(100dvh - 66px);
+    width: 234px;
+  }
+  .bm-owner.expanded aside {
+    display: block;
+  }
+  .bm-owner header {
+    position: sticky;
+    top: 0;
+    z-index: 25;
+  }
+  .bm-owner header span {
+    display: none;
+  }
+  .bm-owner header a:last-child {
+    max-width: 100px;
+    overflow: hidden;
+  }
+  .bm-owner .bm-grid {
+    grid-template-columns: 1fr;
+  }
+  .bm-owner header a {
+    font-size: 12px;
+  }
+  .bm-owner button {
+    min-height: 42px;
+  }
+  .bm-owner h1 {
+    font-size: 24px;
+  }
+  .bm-box,
+  .bm-metrics a {
+    padding: 14px;
+  }
+  .bm-metrics {
+    gap: 10px;
+  }
+  .bm-metrics span {
+    flex-wrap: nowrap;
+    gap: 2px;
+    font-size: 12px;
+  }
+  .bm-owner strong {
+    font-size: 21px;
+  }
+}

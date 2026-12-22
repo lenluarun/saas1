@@ -1,3 +1,4 @@
+import { ip, limited } from "./security";
 import {
   randomUUID,
   randomBytes,
@@ -19,7 +20,7 @@ import {
   sessionLifetime,
 } from "./sessions";
 const role = z.enum(["attendee", "business"]);
-const accountFields = "a.id,a.name,a.email,a.company,a.role";
+
 const cookieName = "tm_portal";
 const day = 86400000;
 const site = () =>
@@ -36,17 +37,20 @@ async function account(req: Request) {
   const identity = await readSession("portal", cookie(req));
   if (!identity) return null;
   return (
-    await query(
-      "select " + accountFields + " from portal_accounts a where a.id=$1",
-      [identity.user],
+    await query.find(
+      "portal_accounts",
+      { id: identity.user },
+      {},
+      "id name email company role",
     )
   )[0];
 }
 async function signIn(res: Response, id: string) {
   const token = await createSession({ kind: "portal", tenant: null, user: id });
-  await query(
-    "update portal_accounts set last_login=now(),last_seen=now() where id=$1",
-    [id],
+  await query.change(
+    "portal_accounts",
+    { id: id },
+    { $set: { last_login: new Date(), last_seen: new Date() } },
   );
   res.cookie(cookieName, token, {
     httpOnly: true,
@@ -57,16 +61,13 @@ async function signIn(res: Response, id: string) {
   });
   res.json({ ok: true });
 }
-export const reservedCount =
-  "select coalesce(sum(quantity*admit),0)::int n from bookings where event_id=$1 and tier=$2 and state='reserved' and (provider='stripe' or expires_at>now())";
-const details = `select b.id,b.tenant_id,b.event_id,b.tier,b.quantity,b.unit_price,b.currency,b.state,b.provider,b.passes,b.created_at,b.checkout_url,b.invoice_id,e.name,e.venue,e.starts_at,e.ends_at,b.expires_at from bookings b join events e on e.tenant_id=b.tenant_id and e.id=b.event_id`;
 export async function settleBooking(
   q: Query,
   t: string,
   id: string,
   provider: string,
 ) {
-  const [b] = await q("select * from bookings where id=$1 for update", [id]);
+  const [b] = await q.find("bookings", { id: id });
   if (!b || b.provider !== provider)
     throw Error("Payment does not match the reservation");
   if (b.state === "paid") return;
@@ -75,28 +76,23 @@ export async function settleBooking(
     (provider === "demo" && +new Date(b.expires_at) <= Date.now())
   )
     throw Error("Reservation expired");
-  const [e] = await q("select * from events where id=$1 for update", [
-    b.event_id,
-  ]);
+  const [e] = await q.find("events", { id: b.event_id });
   const seller = b.seller,
     buyer = b.buyer;
   const passes = [];
   for (let i = 0; i < b.quantity; i++) {
     const passId = randomUUID(),
       token = seal({ p: "entry", t, id: passId, exp: +new Date(e.ends_at) });
-    await q(
-      "insert into tickets(tenant_id,event_id,id,tier,admit,recipient,digest,holder) values($1,$2,$3,$4,$5,$6,$7,$8)",
-      [
-        t,
-        e.id,
-        passId,
-        b.tier,
-        b.admit,
-        buyer.email,
-        digest(token),
-        buyer.names?.[i] || buyer.name,
-      ],
-    );
+    await q.insert("tickets", {
+      tenant_id: t,
+      event_id: e.id,
+      id: passId,
+      tier: b.tier,
+      admit: b.admit,
+      recipient: buyer.email,
+      digest: digest(token),
+      holder: buyer.names?.[i] || buyer.name,
+    });
     passes.push({
       id: passId,
       token,
@@ -109,63 +105,83 @@ export async function settleBooking(
     sku = "pass-" + digest(e.id + "/" + b.tier).slice(0, 20),
     item = e.name + " · " + b.tier,
     ref = await invoiceNumber(q, t);
-  await q(
-    "insert into products(tenant_id,id,name,sku,barcode,symbology,category,price,stock,reorder,catalog_kind) values($1,$2,$3,$2,$2,'code128','Event pass',$4,0,0,'ticket') on conflict(tenant_id,id) do nothing",
-    [t, sku, item, price],
+  await q.ensureTicketProduct("products", {
+    tenant_id: t,
+    id: sku,
+    name: item,
+    sku: sku,
+    barcode: sku,
+    symbology: "code128",
+    category: "Event pass",
+    price: price,
+    stock: 0,
+    reorder: 0,
+    catalog_kind: "ticket",
+  });
+  await q.insert("sales", {
+    tenant_id: t,
+    id: id,
+    reference: ref,
+    customer: buyer.company || buyer.name,
+    channel: "Events",
+    subtotal: total,
+    discount: 0,
+    tax: 0,
+    total: total,
+    cashier: "Online booking",
+    seller: seller,
+    loyalty_claimed: true,
+  });
+  await q.insert("sale_lines", {
+    tenant_id: t,
+    sale_id: id,
+    product_id: sku,
+    qty: b.quantity,
+    name: item,
+    price: price,
+    tax: 0,
+    discount: 0,
+    tax_amount: 0,
+    total: total,
+  });
+  await q.insert("payments", {
+    tenant_id: t,
+    sale_id: id,
+    method:
+      provider === "demo"
+        ? "Demo payment"
+        : provider === "free"
+          ? "Complimentary"
+          : "Card",
+    amount: total,
+  });
+  await q.change(
+    "bookings",
+    { id: id },
+    { $set: { state: "paid", passes: passes, invoice_id: id } },
   );
-  await q(
-    "insert into sales(tenant_id,id,reference,customer,channel,subtotal,discount,tax,total,cashier,seller,loyalty_claimed) values($1,$2,$3,$4,'Events',$5,0,0,$5,'Online booking',$6,true)",
-    [t, id, ref, buyer.company || buyer.name, total, JSON.stringify(seller)],
-  );
-  await q("insert into sale_lines values($1,$2,$3,$4,$5,$6,0,0,0,$7)", [
-    t,
-    id,
-    sku,
-    b.quantity,
-    item,
-    price,
-    total,
-  ]);
-  await q("insert into payments values($1,$2,$3,$4)", [
-    t,
-    id,
-    provider === "demo"
-      ? "Demo payment"
-      : provider === "free"
-        ? "Complimentary"
-        : "Card",
-    total,
-  ]);
-  await q(
-    "update bookings set state='paid',passes=$2,invoice_id=$1 where id=$1",
-    [id, JSON.stringify(passes)],
-  );
-  if (connections(t).Email && !buyer.email.endsWith("@demo.invalid"))
-    await q(
-      "insert into outbox(tenant_id,id,kind,payload) values($1,$2,'Email',$3)",
-      [
-        t,
-        randomUUID(),
-        JSON.stringify({
-          to: buyer.email,
-          subject: e.name + " · Your tickets",
-          message: passes
-            .map(
-              (p, i) => "Pass " + (i + 1) + " — " + site() + "/pass/" + p.token,
-            )
-            .join("\n"),
-        }),
-      ],
-    );
-  if (connections(t).Accounting)
-    await q(
-      "insert into outbox(tenant_id,id,kind,payload) values($1,$2,'Accounting',$3)",
-      [
-        t,
-        randomUUID(),
-        JSON.stringify({ type: "ticket.sale", id, ref, total }),
-      ],
-    );
+  if ((await connections(t)).Email && !buyer.email.endsWith("@demo.invalid"))
+    await q.insert("outbox", {
+      tenant_id: t,
+      id: randomUUID(),
+      kind: "Email",
+      payload: {
+        to: buyer.email,
+        subject: e.name + " · Your tickets",
+        message: passes
+          .map(
+            (p, i) => "Pass " + (i + 1) + " — " + site() + "/pass/" + p.token,
+          )
+          .join("\n"),
+      },
+    });
+  if ((await connections(t)).Accounting)
+    await q.insert("outbox", {
+      tenant_id: t,
+      id: randomUUID(),
+      kind: "Accounting",
+      payload: { type: "ticket.sale", id, ref, total },
+    });
   await audit(q, t, b.account_id, "booking.paid", id);
 }
 export async function bookingWebhook(req: Request, res: Response) {
@@ -179,14 +195,11 @@ export async function bookingWebhook(req: Request, res: Response) {
   const session = event.data?.object,
     id = session?.client_reference_id;
   if (typeof id !== "string" || id.length > 64) return res.sendStatus(204);
-  const [b] = await query(
-    "select * from bookings where id=$1 and provider='stripe'",
-    [id],
-  );
+  const [b] = await query.find("bookings", { id: id, provider: "stripe" });
   if (!b) return res.sendStatus(204);
   const secret =
-    configFor(b.tenant_id).STRIPE_BOOKING_SECRET ||
-    configFor(b.tenant_id).STRIPE_WEBHOOK_SECRET;
+    (await configFor(b.tenant_id)).STRIPE_BOOKING_SECRET ||
+    (await configFor(b.tenant_id)).STRIPE_WEBHOOK_SECRET;
   const h = (req.get("stripe-signature") || "").split(","),
     ts = h.find((x) => x.startsWith("t="))?.slice(2) || "";
   if (
@@ -213,9 +226,10 @@ export async function bookingWebhook(req: Request, res: Response) {
   if (b.checkout_id && session.id !== b.checkout_id) return res.sendStatus(409);
   if (event.type === "checkout.session.expired") {
     await transaction(b.tenant_id, (q) =>
-      q(
-        "update bookings set state='expired' where id=$1 and state='reserved'",
-        [id],
+      q.change(
+        "bookings",
+        { id: id, state: "reserved" },
+        { $set: { state: "expired" } },
       ),
     );
     return res.sendStatus(204);
@@ -239,9 +253,7 @@ export async function bookingWebhook(req: Request, res: Response) {
 export async function seedProgramme() {
   if (!demo) return;
   await transaction(null, async (q) => {
-    const [record] = await q(
-      "select 1 from event_listings where tenant_id='maple' limit 1",
-    );
+    const [record] = await q.find("event_listings", { tenant_id: "maple" });
     if (record) return;
     const rows = [
       [
@@ -271,44 +283,43 @@ export async function seedProgramme() {
     ];
     for (const [i, r] of rows.entries()) {
       if (i)
-        await q(
-          "insert into events(tenant_id,id,name,venue,starts_at,ends_at,tiers) values('maple',$1,$2,$3,$4,$5,$6) on conflict do nothing",
-          [
-            r[0],
-            r[1],
-            r[2],
-            new Date(Date.now() + i * 8 * day),
-            new Date(Date.now() + (i * 8 + 1) * day),
-            JSON.stringify([
-              {
-                name: "General Admission",
-                price: i === 1 ? 3200 : 2400,
-                capacity: 120,
-                group: 1,
-              },
-              {
-                name: "Studio Pass",
-                price: i === 1 ? 7500 : 5800,
-                capacity: 40,
-                group: 1,
-              },
-            ]),
+        await q.insert("events", {
+          tenant_id: "maple",
+          id: r[0],
+          name: r[1],
+          venue: r[2],
+          starts_at: new Date(Date.now() + i * 8 * day),
+          ends_at: new Date(Date.now() + (i * 8 + 1) * day),
+          tiers: [
+            {
+              name: "General Admission",
+              price: i === 1 ? 3200 : 2400,
+              capacity: 120,
+              group: 1,
+            },
+            {
+              name: "Studio Pass",
+              price: i === 1 ? 7500 : 5800,
+              capacity: 40,
+              group: 1,
+            },
           ],
-        );
-      await q(
-        "insert into event_listings(tenant_id,event_id,category,description,cover,published) select 'maple',id,$2,$3,$4,true from events where tenant_id='maple' and id=$1 on conflict do nothing",
-        [r[0], r[3], r[4], r[5]],
-      );
+        });
+      await q.insert("event_listings", {
+        tenant_id: "maple",
+        event_id: r[0],
+        category: r[3],
+        description: r[4],
+        cover: r[5],
+        published: true,
+      });
     }
   });
 }
 export function bookingRoutes() {
-  const r = express.Router(),
-    attempts = new Map<string, { n: number; end: number }>();
+  const r = express.Router();
   r.get("/programme", async (_req, res) => {
-    const events = await query(
-      `select e.id,e.tenant_id,e.name,e.venue,e.starts_at,e.ends_at,e.tiers,l.category,l.description,l.cover,t.name organizer,coalesce(t.brand->>'currency','INR') currency from events e join event_listings l on (e.tenant_id,e.id)=(l.tenant_id,l.event_id) join tenants t on t.id=e.tenant_id where l.published and (t.features->>'events')::boolean and e.ends_at>now() order by e.starts_at,e.name`,
-    );
+    const events = await query.programme();
     res.json({ events, demo });
   });
   r.get("/account", async (req, res) =>
@@ -318,9 +329,11 @@ export function bookingRoutes() {
     const identity = await readSession("portal", cookie(req), true);
     if (!identity)
       return res.status(401).json({ error: "Sign in to continue" });
-    await query("update portal_accounts set last_seen=now() where id=$1", [
-      identity.user,
-    ]);
+    await query.change(
+      "portal_accounts",
+      { id: identity.user },
+      { $set: { last_seen: new Date() } },
+    );
     res.json({ ok: true });
   });
   r.post("/logout", async (req, res) => {
@@ -339,26 +352,19 @@ export function bookingRoutes() {
         password: z.string().max(128).optional(),
       })
       .parse(req.body);
-    const key = req.ip || "",
-      now = Date.now();
-    if (attempts.size > 1000)
-      for (const [k, v] of attempts) if (v.end <= now) attempts.delete(k);
-    const prev = attempts.get(key);
-    const rate = prev && prev.end > now ? prev : { end: now + 900000, n: 0 };
-    if (++rate.n > 35)
+    if (await limited("portal/" + ip(req), 35))
       return res.status(429).json({ error: "Try again in 15 minutes" });
-    attempts.set(key, rate);
     if (a.mode === "demo") {
       if (!demo) return res.status(403).json({ error: "Demo disabled" });
       const id = randomUUID();
-      await query("insert into portal_accounts values($1,$2,$3,$4,$5,$6)", [
-        id,
-        a.role,
-        id + "@demo.invalid",
-        a.role === "business" ? "Jordan Lee" : "Alex Park",
-        a.role === "business" ? "Field Studio" : "",
-        await hashPassword(randomUUID() + randomUUID()),
-      ]);
+      await query.insert("portal_accounts", {
+        id: id,
+        role: a.role,
+        email: id + "@demo.invalid",
+        name: a.role === "business" ? "Jordan Lee" : "Alex Park",
+        company: a.role === "business" ? "Field Studio" : "",
+        password: await hashPassword(randomUUID() + randomUUID()),
+      });
       return signIn(res, id);
     }
     if (!a.email || !a.password) throw Error("Enter an email and password");
@@ -372,20 +378,20 @@ export function bookingRoutes() {
           "Enter your details and a password of at least 12 characters",
         );
       const id = randomUUID();
-      await query("insert into portal_accounts values($1,$2,$3,$4,$5,$6)", [
-        id,
-        a.role,
-        a.email.toLowerCase(),
-        a.name,
-        a.company || "",
-        await hashPassword(a.password),
-      ]);
+      await query.insert("portal_accounts", {
+        id: id,
+        role: a.role,
+        email: a.email.toLowerCase(),
+        name: a.name,
+        company: a.company || "",
+        password: await hashPassword(a.password),
+      });
       return signIn(res, id);
     }
-    const [row] = await query(
-      "select id,password from portal_accounts where role=$1 and email=$2",
-      [a.role, a.email.toLowerCase()],
-    );
+    const [row] = await query.find("portal_accounts", {
+      role: a.role,
+      email: a.email.toLowerCase(),
+    });
     if (!row || !(await checkPassword(a.password, row.password)))
       return res.status(401).json({ error: "Email or password is incorrect" });
     return signIn(res, row.id);
@@ -398,15 +404,8 @@ export function bookingRoutes() {
   });
   r.get("/bookings", async (_req, res) => {
     const buyer = res.locals.buyer,
-      rows = await query(
-        details + " where b.account_id=$1 order by b.created_at desc",
-        [buyer.id],
-      );
-    const received = await query(
-      details +
-        " join pass_claims pc on pc.booking_id=b.id and pc.tenant_id=b.tenant_id where pc.claimed_by=$1 order by b.created_at desc",
-      [buyer.id],
-    );
+      rows = await query.bookings(buyer.id, false);
+    const received = await query.bookings(buyer.id, true);
     const booked = rows.map((b) => ({
       ...b,
       state:
@@ -456,24 +455,24 @@ export function bookingRoutes() {
     const v = z
         .object({ id: z.string().uuid(), ticket: z.string().uuid() })
         .parse(req.body),
-      [booking] = await query(
-        "select tenant_id from bookings where id=$1 and account_id=$2 and state='paid'",
-        [v.id, a.id],
-      );
+      [booking] = await query.find("bookings", {
+        id: v.id,
+        account_id: a.id,
+        state: "paid",
+      });
     if (!booking) throw Error("Booking unavailable");
     const token = randomBytes(32).toString("base64url");
     await transaction(booking.tenant_id, async (q) => {
-      const [b] = await q(
-          "select passes from bookings where id=$1 for update",
-          [v.id],
-        ),
+      const [b] = await q.find("bookings", { id: v.id }),
         p = b.passes.find((p: any) => p.id === v.ticket);
       if (!p || p.claimedBy) throw Error("Pass is unavailable for transfer");
-      const [t] = await q("select used_at from tickets where id=$1", [p.id]);
+      const [t] = await q.find("tickets", { id: p.id });
       if (t.used_at) throw Error("Pass is already used");
-      await q(
-        "insert into pass_claims(tenant_id,ticket_id,booking_id,digest) values($1,$2,$3,$4) on conflict(tenant_id,ticket_id) do update set digest=excluded.digest",
-        [booking.tenant_id, p.id, v.id, digest(token)],
+      await q.change(
+        "pass_claims",
+        { tenant_id: booking.tenant_id, ticket_id: p.id },
+        { $set: { booking_id: v.id, digest: digest(token) } },
+        true,
       );
     });
     res.json({ path: "/claim/" + token });
@@ -484,26 +483,15 @@ export function bookingRoutes() {
       throw Error("Sign in with an attendee account");
     const token = z.string().min(32).max(100).parse(req.body.token),
       hash = digest(token),
-      [v] = await query(
-        "select tenant_id,booking_id,ticket_id from pass_claims where digest=$1",
-        [hash],
-      );
+      [v] = await query.find("pass_claims", { digest: hash });
     if (!v) throw Error("This invitation is unavailable");
     await transaction(v.tenant_id, async (q) => {
-      const [b] = await q("select * from bookings where id=$1 for update", [
-          v.booking_id,
-        ]),
-        [claim] = await q(
-          "select * from pass_claims where digest=$1 for update",
-          [hash],
-        );
+      const [b] = await q.find("bookings", { id: v.booking_id }),
+        [claim] = await q.find("pass_claims", { digest: hash });
       if (!claim) throw Error("Invitation was replaced");
       if (claim.claimed_by === buyer.id) return;
       if (claim.claimed_by) throw Error("Invitation was already claimed");
-      const [ticket] = await q(
-        "select t.used_at,e.ends_at from tickets t join events e on (e.tenant_id,e.id)=(t.tenant_id,t.event_id) where t.id=$1 for update of t",
-        [v.ticket_id],
-      );
+      const [ticket] = await q.ticket({ id: v.ticket_id });
       if (ticket.used_at || +new Date(ticket.ends_at) <= Date.now())
         throw Error("This pass can no longer be transferred");
       const pass = b.passes.find((p: any) => p.id === v.ticket_id);
@@ -515,18 +503,23 @@ export function bookingRoutes() {
       });
       pass.claimedBy = buyer.id;
       pass.holder = buyer.name;
-      await q(
-        "update tickets set digest=$2,recipient=$3,holder=$4 where id=$1",
-        [pass.id, digest(pass.token), buyer.email, buyer.name],
+      await q.change(
+        "tickets",
+        { id: pass.id },
+        {
+          $set: {
+            digest: digest(pass.token),
+            recipient: buyer.email,
+            holder: buyer.name,
+          },
+        },
       );
-      await q("update bookings set passes=$2 where id=$1", [
-        b.id,
-        JSON.stringify(b.passes),
-      ]);
-      await q("update pass_claims set claimed_by=$2 where digest=$1", [
-        hash,
-        buyer.id,
-      ]);
+      await q.change("bookings", { id: b.id }, { $set: { passes: b.passes } });
+      await q.change(
+        "pass_claims",
+        { digest: hash },
+        { $set: { claimed_by: buyer.id } },
+      );
       await audit(q, v.tenant_id, buyer.id, "pass.claimed", pass.id);
     });
     res.json({ ok: true });
@@ -546,21 +539,22 @@ export function bookingRoutes() {
     const names = v.names || (v.quantity === 1 ? [a.name] : []);
     if (names.length !== v.quantity)
       throw Error("Enter a name for every ticket");
-    const [tenant] = await query(
-      "select name,brand,features from tenants where id=$1",
-      [v.tenant],
-    );
-    if (!tenant?.features.events) throw Error("Ticketing is unavailable");
+    const [tenant] = await query.find("tenants", { id: v.tenant });
+    if (
+      !tenant?.features.events ||
+      tenant.status !== "active" ||
+      (tenant.expires && tenant.expires <= new Date()) ||
+      (await query.find("plans", { name: tenant.plan }))[0]?.features.events ===
+        false
+    )
+      throw Error("Ticketing is unavailable");
     const b = await transaction(v.tenant, async (q) => {
-      const [event] = await q(
-        "select e.*,l.published from events e join event_listings l on l.event_id=e.id and l.tenant_id=e.tenant_id where e.id=$1 for update of e",
-        [v.event],
-      );
+      const [event] = await q.lockEvent(v.event, true);
       if (!event || !event.published || +new Date(event.ends_at) <= Date.now())
         throw Error("Event is unavailable");
       const tier = event.tiers.find((x: any) => x.name === v.tier);
       if (!tier) throw Error("Unknown pass type");
-      const [old] = await q("select * from bookings where id=$1", [v.id]);
+      const [old] = await q.find("bookings", { id: v.id });
       if (old) {
         if (
           old.account_id !== a.id ||
@@ -573,14 +567,11 @@ export function bookingRoutes() {
           throw Error("Booking reference is in use");
         return old;
       }
-      const [used] = await q(
-          "select coalesce(sum(admit),0)::int n from tickets where event_id=$1 and tier=$2",
-          [v.event, tier.name],
-        ),
-        [held] = await q(reservedCount, [v.event, tier.name]);
+      const [used] = await q.capacity(v.event, tier.name, false),
+        [held] = await q.capacity(v.event, tier.name, true);
       if (used.n + held.n + v.quantity * tier.group > tier.capacity)
         throw Error("Not enough places remain for this booking");
-      const cfg = configFor(v.tenant),
+      const cfg = await configFor(v.tenant),
         provider =
           tier.price === 0
             ? "free"
@@ -592,23 +583,22 @@ export function bookingRoutes() {
                 : null;
       if (!provider)
         throw Error("The organizer has not connected event payments");
-      const [row] = await q(
-        "insert into bookings(tenant_id,id,account_id,event_id,tier,quantity,admit,unit_price,currency,state,provider,expires_at,buyer,seller) values($1,$2,$3,$4,$5,$6,$7,$8,$9,'reserved',$10,now()+interval '45 minutes',$11,$12) returning *",
-        [
-          v.tenant,
-          v.id,
-          a.id,
-          v.event,
-          v.tier,
-          v.quantity,
-          tier.group,
-          tier.price,
-          tenant.brand.currency || "INR",
-          provider,
-          JSON.stringify({ ...a, names }),
-          JSON.stringify({ name: tenant.name, brand: tenant.brand }),
-        ],
-      );
+      const [row] = await q.insert("bookings", {
+        tenant_id: v.tenant,
+        id: v.id,
+        account_id: a.id,
+        event_id: v.event,
+        tier: v.tier,
+        quantity: v.quantity,
+        admit: tier.group,
+        unit_price: tier.price,
+        currency: tenant.brand.currency || "INR",
+        state: "reserved",
+        provider: provider,
+        expires_at: new Date(Date.now() + 45 * 60000),
+        buyer: { ...a, names },
+        seller: { name: tenant.name, brand: tenant.brand },
+      });
       if (provider === "free") {
         await settleBooking(q, v.tenant, row.id, "free");
         row.state = "paid";
@@ -644,7 +634,7 @@ export function bookingRoutes() {
       {
         method: "POST",
         headers: {
-          Authorization: "Bearer " + configFor(b.tenant_id).STRIPE_KEY,
+          Authorization: "Bearer " + (await configFor(b.tenant_id)).STRIPE_KEY,
           "Idempotency-Key": b.id,
         },
         body: form,
@@ -654,20 +644,21 @@ export function bookingRoutes() {
     if (!response.ok) {
       if (response.status === 400)
         await transaction(b.tenant_id, (q) =>
-          q(
-            "update bookings set state='expired' where id=$1 and state='reserved' and checkout_id is null",
-            [b.id],
+          q.change(
+            "bookings",
+            { id: b.id, state: "reserved", checkout_id: null },
+            { $set: { state: "expired" } },
           ),
         );
       throw Error("Checkout could not start. Please try again.");
     }
     const result: any = await response.json();
     await transaction(b.tenant_id, (q) =>
-      q("update bookings set checkout_id=$2,checkout_url=$3 where id=$1", [
-        b.id,
-        result.id,
-        result.url,
-      ]),
+      q.change(
+        "bookings",
+        { id: b.id },
+        { $set: { checkout_id: result.id, checkout_url: result.url } },
+      ),
     );
     res.json({
       id: b.id,
@@ -678,10 +669,11 @@ export function bookingRoutes() {
   });
   r.post("/demo-payment", async (req, res) => {
     if (!demo) return res.status(403).json({ error: "Demo disabled" });
-    const [b] = await query(
-      "select tenant_id,id from bookings where id=$1 and account_id=$2 and provider='demo'",
-      [z.string().uuid().parse(req.body.id), res.locals.buyer.id],
-    );
+    const [b] = await query.find("bookings", {
+      id: z.string().uuid().parse(req.body.id),
+      account_id: res.locals.buyer.id,
+      provider: "demo",
+    });
     if (!b) throw Error("Booking unavailable");
     await transaction(b.tenant_id, (q) =>
       settleBooking(q, b.tenant_id, b.id, "demo"),

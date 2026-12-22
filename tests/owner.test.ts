@@ -1,0 +1,162 @@
+import test from "node:test";
+import { randomUUID, randomBytes } from "node:crypto";
+import { once } from "node:events";
+import assert from "node:assert/strict";
+test("owner console, enforced quotas, support, revocation, suspension and recovery codes", async (t) => {
+  const password = randomBytes(24).toString("hex");
+  const email = "primary@example.invalid";
+  Object.assign(process.env, {
+    NODE_ENV: "test",
+    DEMO_MODE: "false",
+    ADMIN_EMAIL: email,
+    ADMIN_PASSWORD: password,
+    QR_SECRET: randomBytes(32).toString("hex"),
+  });
+  delete process.env.SETUP_TOKEN;
+  const { app } = await import("../server/index");
+  const { db, client } = await import("../server/db");
+  const { otp } = await import("../server/security");
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    server.close();
+    await db.dropDatabase();
+    await client.close();
+  });
+  const base = "http://127.0.0.1:" + (server.address() as any).port + "/api/";
+  async function call(
+    path: string,
+    body?: object,
+    cookie = "",
+    origin = "same-origin",
+  ) {
+    return fetch(base + path, {
+      method: body ? "POST" : "GET",
+      body: body && JSON.stringify(body),
+      headers: {
+        "content-type": "application/json",
+        cookie,
+        "sec-fetch-site": origin,
+      },
+    });
+  }
+  const login = async (email: string, code = "") => {
+    const res = await call("login", { email, password, code });
+    assert.equal(res.status, 200);
+    return res.headers.get("set-cookie")!.split(";")[0];
+  };
+  const admin = await login(email);
+  const agency = (path: string, body?: object) => call(path, body, admin);
+  const secret = "sk_test_" + randomUUID();
+  assert.equal(
+    (
+      await agency("owner/gateways", {
+        id: "maple",
+        password,
+        keys: { STRIPE_KEY: secret },
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (await db.collection("integrations").findOne({}))?.encrypted.includes(
+      secret,
+    ),
+    false,
+  );
+  assert.equal(
+    (await (await agency("owner/overview")).text()).includes(secret),
+    false,
+  );
+  const shop = "owner@example.invalid";
+  assert.equal((await call("owner/overview")).status, 401);
+  assert.equal(
+    (
+      await agency("agency", {
+        create: true,
+        name: "Counter",
+        slug: "counter",
+        owner: "Cashier",
+        email: shop,
+        password,
+      })
+    ).status,
+    200,
+  );
+  const { tenants } = await (await agency("owner/overview")).json();
+  const tenant = tenants.find((v: any) => v.slug === "counter");
+  const staff = await login(shop);
+  assert.equal((await call("owner/overview", undefined, staff)).status, 403);
+  assert.equal((await call("agency", undefined, staff)).status, 403);
+  const roster = await (
+    await agency("owner/records/staff?search=Counter")
+  ).json();
+  assert.ok(!roster.fields.includes("password"));
+  const plan = {
+    name: "Custom",
+    monthly: 100,
+    annual: 1000,
+    trialDays: 7,
+    features: tenant.features,
+    limits: {
+      staff: null,
+      branches: 1,
+      tickets: null,
+      products: null,
+      events: 0,
+      invoices: null,
+    },
+  };
+  assert.equal((await agency("owner/plan", plan)).status, 200);
+  const update = { ...tenant, plan: "Custom", expires: null };
+  assert.equal((await agency("owner/business", update)).status, 200);
+  const branch = { tenant_id: tenant.id, name: "Branch", address: "India" };
+  const attempts = await Promise.all(
+    ["North", "East"].map((name) =>
+      agency("owner/branch", { ...branch, name }),
+    ),
+  );
+  assert.equal(attempts.filter((r) => r.ok).length, 1);
+  assert.equal((await agency("owner/support", { id: tenant.id })).status, 200);
+  assert.equal((await (await agency("data")).json()).tenant.id, tenant.id);
+  assert.equal((await agency("owner/overview")).status, 403);
+  assert.equal(
+    (await agency("action/event", { tenant: tenant.id })).status,
+    403,
+  );
+  assert.equal((await agency("support/exit", {})).status, 200);
+  assert.equal(
+    (await agency("owner/business", { ...update, status: "suspended" })).status,
+    200,
+  );
+  assert.equal((await call("data", undefined, staff)).status, 401);
+  assert.equal((await call("login", { email: shop, password })).status, 403);
+  assert.equal((await agency("owner/business", update)).status, 200);
+  assert.ok(await login(shop));
+  const enroll = await (
+    await agency("security/enroll", { current: password })
+  ).json();
+  const { codes } = await (
+    await agency("security/verify", {
+      current: password,
+      code: otp(enroll.key).generate(),
+    })
+  ).json();
+  assert.equal(codes.length, 8);
+  assert.equal((await agency("data")).status, 401);
+  assert.equal((await call("login", { email, password })).status, 401);
+  const fresh = await login(email, codes[0]);
+  assert.equal(
+    (await call("login", { email, password, code: codes[0] })).status,
+    401,
+  );
+  assert.equal(
+    (await call("security/revoke", { device: "all" }, fresh)).status,
+    200,
+  );
+  assert.equal((await call("data", undefined, fresh)).status, 401);
+  assert.equal(
+    (await call("auth/reset", { token: randomUUID(), password })).status,
+    400,
+  );
+});

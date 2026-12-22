@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { configFor } from "./provider-config";
 
-const config = configFor(process.argv[2] || "maple");
+const config = await configFor(process.argv[2] || "maple");
 const origin = process.env.PUBLIC_BASE_URL;
 let webhook: string | undefined;
 if (origin) {
@@ -110,3 +110,5 @@ for (const [name, check] of [
     process.exitCode = 1;
   }
 }
+
+await (await import("./db")).client.close();

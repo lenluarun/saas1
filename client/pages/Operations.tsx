@@ -288,7 +288,7 @@ function StockLots({ p }: { p: Product }) {
   );
 }
 export function Inventory() {
-  const { d, modal } = useWS(),
+  const { d, modal, notice } = useWS(),
     [search, S] = useState(() => {
       const s = sessionStorage.getItem("inventory.search") || "";
       sessionStorage.removeItem("inventory.search");
@@ -332,8 +332,32 @@ export function Inventory() {
         )}
         {edit && (
           <button className="btn" onClick={() => modal(<ImportItems />)}>
-            Import JSON
+            Import items
           </button>
+        )}
+        {edit && (
+          <select
+            aria-label="Export inventory"
+            value=""
+            style={{ width: "auto" }}
+            onChange={async (e) => {
+              const type = e.target.value;
+              try {
+                await (
+                  await import("../inventoryFiles")
+                ).exportItems(found, type);
+              } catch (e: any) {
+                notice(e.message);
+              }
+            }}
+          >
+            <option value="" disabled>
+              Export items
+            </option>
+            <option value="csv">CSV</option>
+            <option value="xlsx">Excel</option>
+            <option value="json">JSON</option>
+          </select>
         )}
         {edit && (
           <button

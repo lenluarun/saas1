@@ -26,13 +26,16 @@ const run = (
 ) => perform(user, t, kind, input, op);
 before(async () => {
   await seed();
-  [tenant] = await query("select * from tenants");
-  [owner] = await query("select * from staff where agency=true");
+  [tenant] = await query.find("tenants");
+  [owner] = await query.find("staff", { agency: true });
 });
 after(async () => {
+  const { db, client } = await import("../server/db");
+  await db.dropDatabase();
+  await client.close();
   await rm(dir, { recursive: true, force: true });
 });
-test("row policies isolate identical product keys and reject foreign-tenant writes", async () => {
+test("database scopes isolate identical product keys and reject foreign-tenant writes", async () => {
   await transaction(null, (q) =>
     createTenant(
       q,
@@ -45,31 +48,42 @@ test("row policies isolate identical product keys and reject foreign-tenant writ
     ),
   );
   await transaction("other", async (q) => {
-    assert.deepEqual(await q("select * from products"), []);
-    await q(
-      "insert into products(tenant_id,id,name,sku,barcode,symbology,category,price,stock,reorder) values('other','p0','Other coffee','MM-1001','0000000000000','ean13','Pantry',900,20,5)",
-    );
+    assert.deepEqual(await q.find("products"), []);
+    await q.insert("products", {
+      tenant_id: "other",
+      id: "p0",
+      name: "Other coffee",
+      sku: "MM-1001",
+      barcode: "0000000000000",
+      symbology: "ean13",
+      category: "Pantry",
+      price: 900,
+      stock: 20,
+      reorder: 5,
+    });
   });
   assert.equal(
-    (
-      await transaction("maple", (q) =>
-        q("select name from products where id='p0'"),
-      )
-    )[0].name,
+    (await transaction("maple", (q) => q.find("products", { id: "p0" })))[0]
+      .name,
     "House Blend Coffee",
   );
   await assert.rejects(
     transaction("other", (q) =>
-      q("insert into holds values('maple','x','bad','[]')"),
+      q.insert("holds", {
+        tenant_id: "maple",
+        id: "x",
+        name: "bad",
+        items: [],
+      }),
     ),
-    /row-level security/,
+    /Tenant scope/,
   );
-  const [other] = await query("select * from tenants where id='other'");
-  const [staff] = await query("select * from staff where tenant_id='other'");
+  const [other] = await query.find("tenants", { id: "other" });
+  const [staff] = await query.find("staff", { tenant_id: "other" });
   assert.equal((await snapshot(staff, other)).sales.length, 0);
 });
 test("pricing applies BOGO, bundle and coupon before tax", async () => {
-  const p = await query("select * from products where tenant_id='maple'");
+  const p = await query.find("products", { tenant_id: "maple" });
   const bill = calculate(
     p,
     [
@@ -89,9 +103,7 @@ test("pricing applies BOGO, bundle and coupon before tax", async () => {
   );
 });
 test("split sale commits once, rejects overselling, refunds stock and credit once", async () => {
-  const products = await transaction("maple", (q) =>
-      q("select * from products"),
-    ),
+  const products = await transaction("maple", (q) => q.find("products")),
     p = products.find((x) => x.id === "p0");
   const bill = calculate(products, [{ product_id: p.id, qty: 1 }]);
   const input = {
@@ -110,11 +122,8 @@ test("split sale commits once, rejects overselling, refunds stock and credit onc
   assert.equal(a.id, b.id);
   assert.equal(open(a.token, "receipt").id, a.id);
   const stock = async () =>
-    (
-      await transaction("maple", (q) =>
-        q("select stock from products where id='p0'"),
-      )
-    )[0].stock;
+    (await transaction("maple", (q) => q.find("products", { id: "p0" })))[0]
+      .stock;
   assert.equal(await stock(), p.stock - 1);
   await assert.rejects(
     run("sale", {
@@ -182,10 +191,7 @@ test("packing rejects wrong or excess items and emits one dispatch event", async
     (await run("pack", { tracking: "TM100000", code: "MM-1009" })).done,
     true,
   );
-  assert.equal(
-    (await query("select * from outbox where kind='Dispatch'")).length,
-    1,
-  );
+  assert.equal((await query.find("outbox", { kind: "Dispatch" })).length, 1);
 });
 test("roles and plan flags restrict operations on the server", async () => {
   await assert.rejects(
@@ -224,7 +230,7 @@ test("stock consumes the earliest available batch and restores its origin on ref
     quantity: 3,
   });
   const [p] = await transaction("maple", (q) =>
-    q("select * from products where id='p0'"),
+    q.find("products", { id: "p0" }),
   );
   const bill = calculate([p], [{ product_id: p.id, qty: 2 }]);
   const s = await run("sale", {
@@ -233,9 +239,7 @@ test("stock consumes the earliest available batch and restores its origin on ref
   });
   const lot = async () =>
     (
-      await transaction("maple", (q) =>
-        q("select quantity from lots where batch='TEST-FEFO'"),
-      )
+      await transaction("maple", (q) => q.find("lots", { batch: "TEST-FEFO" }))
     )[0].quantity;
   assert.equal(Number(await lot()), 1);
   await run("refund", { id: s.id });
@@ -250,7 +254,7 @@ test("paid ticket is in event revenue and its catalog item is hidden from retail
   });
   const claims = open(s.token, "entry");
   const [sale] = await transaction("maple", (q) =>
-    q("select * from sales where id=$1", [claims.id]),
+    q.find("sales", { id: claims.id }),
   );
   assert.equal(sale.channel, "Events");
   assert.equal(sale.total, 4000);
@@ -269,7 +273,7 @@ test("simultaneous issuance respects remaining group capacity", async () => {
     tiers: [{ name: "Group", group: 4, capacity: 4, price: 0 }],
   });
   const [ev] = await transaction("maple", (q) =>
-    q("select id from events where name='Test capacity'"),
+    q.find("events", { name: "Test capacity" }),
   );
   const results = await Promise.allSettled([
     run("issue", { event_id: ev.id, tier: "Group" }),
@@ -296,16 +300,11 @@ test("inventory import uses rupees and rolls back the entire batch on duplicate 
   await assert.rejects(
     run("importProducts", { rows: [row, { ...row, sku: "IMPORT-B" }] }),
   );
-  assert.equal(
-    (await query("select id from products where sku='IMPORT-A'")).length,
-    0,
-  );
+  assert.equal((await query.find("products", { sku: "IMPORT-A" })).length, 0);
   const id = randomUUID();
   await run("importProducts", { rows: [row] }, id);
   await run("importProducts", { rows: [row] }, id);
-  const [product] = await query(
-    "select p.price,p.tax,p.stock,(select sum(quantity) from lots where tenant_id=p.tenant_id and product_id=p.id) quantity from products p where sku='IMPORT-A'",
-  );
+  const [product] = await query.productBalance("IMPORT-A");
   assert.deepEqual(
     [product.price, product.tax, product.stock, Number(product.quantity)],
     [8150, 500, 7, 7],

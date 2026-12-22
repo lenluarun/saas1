@@ -5,13 +5,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
-import { MongoClient } from "mongodb";
 
 test("first owner, staff and buyer sessions, presence, expiry and logout", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "lenlu-deployment-"));
   const code = randomUUID();
-  const dbName = "lenlu_test_" + randomUUID().replaceAll("-", "");
-  const uri = process.env.MONGODB_TEST_URI;
   process.env.DOTENV_CONFIG_PATH = join(dir, ".env");
   process.env.DATA_DIR = dir;
   process.env.NODE_ENV = "test";
@@ -21,25 +18,17 @@ test("first owner, staff and buyer sessions, presence, expiry and logout", async
   delete process.env.ADMIN_PASSWORD;
   delete process.env.DATABASE_URL;
   delete process.env.MONGODB_URI;
-  if (uri) {
-    process.env.MONGODB_URI = uri;
-    process.env.MONGODB_DB = dbName;
-  }
   const { app } = await import("../server/index");
-  const { closeSessions, onlineUsers, readSession } = await import(
-    "../server/sessions"
-  );
+  const { closeSessions, onlineUsers, readSession } =
+    await import("../server/sessions");
   const { digest } = await import("../server/crypto");
-  const { query } = await import("../server/db");
+  const { db } = await import("../server/db");
   const server = app.listen(0, "127.0.0.1");
-  const client = uri ? new MongoClient(uri) : null;
+
   t.after(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    await db.dropDatabase();
     await closeSessions();
-    if (client) {
-      await client.db(dbName).dropDatabase();
-      await client.close();
-    }
     await rm(dir, { recursive: true, force: true });
   });
   await once(server, "listening");
@@ -71,7 +60,7 @@ test("first owner, staff and buyer sessions, presence, expiry and logout", async
   assert.equal((await (await call("/api/mode")).json()).setup, false);
   assert.equal((await call("/api/setup", owner)).status, 400);
   const dashboard = await (await call("/api/agency", undefined, staff)).json();
-  assert.equal(dashboard.sessions, uri ? "MongoDB" : "PostgreSQL");
+  assert.equal(dashboard.sessions, "MongoDB");
   assert.equal(dashboard.tenants.length, 1);
   assert.equal((await call("/api/presence", {}, staff)).status, 200);
   const roster = await (await call("/api/presence", undefined, staff)).json();
@@ -108,10 +97,8 @@ test("first owner, staff and buyer sessions, presence, expiry and logout", async
   assert.equal(login.status, 200);
   const token = cookie(login).split("=")[1];
   assert.equal((await readSession("staff", token))?.tenant, "maple");
-  if (client) {
-    const sessions = client
-      .db(dbName)
-      .collection<{ _id: string; expires: Date }>("sessions");
+  {
+    const sessions = db.collection<{ _id: string; expires: Date }>("sessions");
     assert.equal(await sessions.countDocuments(), 1);
     assert.ok(
       (await sessions.indexes()).some(
@@ -123,12 +110,6 @@ test("first owner, staff and buyer sessions, presence, expiry and logout", async
       { $set: { expires: new Date(0) } },
     );
     assert.equal(result.matchedCount, 1);
-    assert.equal((await query("select * from sessions")).length, 0);
-  } else {
-    await query(
-      "update sessions set expires_at=now()-interval '1 minute' where token=$1",
-      [digest(token)],
-    );
   }
   assert.equal(await readSession("staff", token, true), null);
   assert.equal((await call("/api/data", undefined, cookie(login))).status, 401);

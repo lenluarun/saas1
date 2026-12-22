@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "types": ["node", "vite/client"]
   },
-  "include": ["client", "server", "shared", "tests", "vite.config.ts"]
+  "include": ["client", "server", "shared", "tests", "deploy", "vite.config.ts", "cloudflare.config.ts"]
 }

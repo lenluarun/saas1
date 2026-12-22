@@ -1,4 +1,7 @@
-import "dotenv/config";
+import { owner, plans } from "./owner";
+import { sessions } from "./sessions";
+import { security, resets, verifyFactor, limited, ip } from "./security";
+
 import express, {
   type Request,
   type Response,
@@ -15,36 +18,29 @@ import {
   sessionLifetime,
 } from "./sessions";
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
-import { existsSync } from "node:fs";
+
 import { z, ZodError } from "zod";
 import bwipjs from "bwip-js/node";
-import { query, transaction, audit } from "./db";
+import { db, query, transaction, audit } from "./db";
 import { seed, createTenant, demo, needsSetup } from "./seed";
 import { hashPassword, checkPassword, digest, open, seal } from "./crypto";
-import {
-  perform,
-  snapshot,
-  salesChannels,
-  readSales,
-  allow,
-  base,
-} from "./operations";
-import { startWorker, connections } from "./integrations";
+import { perform, snapshot, salesChannels, allow, base } from "./operations";
+
 import type { Tenant, User } from "../shared/model";
-import { notify, stream, listenDatabase } from "./live";
+import { notify, stream } from "./live";
 import { orderPayment, gatewayWebhook } from "./gateways";
 import { bookingRoutes, bookingWebhook, seedProgramme } from "./bookings";
 import { studioRoutes } from "./studio";
-import { digitalRoutes, maintainBills } from "./digital";
-await seed();
-await seedProgramme();
-await query(
-  "insert into lots(tenant_id,id,product_id,batch,expiry,quantity) select p.tenant_id,p.id,p.id,coalesce(nullif(p.batch,''),'OPEN'),p.expiry,p.stock from products p where not exists(select from lots l where l.tenant_id=p.tenant_id and l.product_id=p.id) on conflict do nothing",
-);
+import { digitalRoutes } from "./digital";
+if (process.env.NODE_ENV === "test") {
+  await seed();
+  await seedProgramme();
+}
+
 export const app = express();
-const production = process.argv.includes("--production");
+const production =
+  process.env.NODE_ENV === "production" ||
+  process.argv.includes("--production");
 app.disable("x-powered-by");
 app.use(
   helmet({
@@ -65,7 +61,20 @@ app.use(
 app.get("/health/ready", async (_req, res) => {
   res.set("Cache-Control", "no-store");
   try {
-    await Promise.all([query("SELECT 1"), checkSessions()]);
+    await Promise.all([query.ping(), checkSessions()]);
+    if (
+      process.env.NODE_ENV === "production" &&
+      process.env.EDGE_LOCAL !== "1"
+    ) {
+      if (!(await db.collection("migration").findOne({ state: "verified" })))
+        return res.sendStatus(503);
+      if (
+        !(await db
+          .collection("staff")
+          .findOne({ agency: true, role: "owner" }, { projection: { _id: 1 } }))
+      )
+        return res.sendStatus(503);
+    }
     res.sendStatus(200);
   } catch {
     res.sendStatus(503);
@@ -88,7 +97,10 @@ app.use("/api", (req, res, next) => {
   res.set("Cache-Control", "no-store");
   if (
     !["GET", "HEAD"].includes(req.method) &&
-    req.get("sec-fetch-site") === "cross-site"
+    (req.get("sec-fetch-site") === "cross-site" ||
+      (req.get("origin") &&
+        process.env.NODE_ENV === "production" &&
+        req.get("origin") !== process.env.PUBLIC_BASE_URL))
   )
     return res.status(403).json({ error: "Cross-site request rejected" });
   if (req.method === "POST" && !req.is("application/json"))
@@ -101,18 +113,22 @@ type Context = { user: User; tenant: Tenant };
 const ctx = (r: Response) => r.locals as Context;
 const tokenOf = (req: Request) =>
   /\btm_session=([a-f0-9]{64})\b/.exec(req.get("cookie") || "")?.[1] || "";
-async function session(res: Response, row: any) {
-  const token = await createSession({
-    kind: "staff",
-    tenant: row.tenant_id,
-    user: row.id,
-  });
-  await query(
-    "update staff set last_login=now(),last_seen=now() where tenant_id=$1 and id=$2",
-    [row.tenant_id, row.id],
+async function session(res: Response, row: any, ttl = sessionLifetime) {
+  const token = await createSession(
+    {
+      kind: "staff",
+      tenant: row.tenant_id,
+      user: row.id,
+    },
+    ttl,
+  );
+  await query.change(
+    "staff",
+    { tenant_id: row.tenant_id, id: row.id },
+    { $set: { last_login: new Date(), last_seen: new Date() } },
   );
   res.cookie("tm_session", token, {
-    maxAge: sessionLifetime,
+    maxAge: ttl,
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "strict",
@@ -122,9 +138,12 @@ async function session(res: Response, row: any) {
 }
 app.get("/api/mode", async (req, res) => {
   const host = req.hostname.toLowerCase();
-  const [t] = await query(
-    "select name,brand from tenants where lower(brand->>'domain')=$1 or slug=split_part($1,'.',1)",
-    [host],
+  const [t] = await query.find(
+    "tenants",
+    { $or: [{ "brand.domain": host }, { slug: host.split(".")[0] }] },
+    {},
+    "name brand",
+    1,
   );
   res.json({ demo, brand: t || null, setup: await needsSetup() });
 });
@@ -138,6 +157,7 @@ app.post("/api/setup", async (req, res) => {
       password: z.string().min(12).max(128),
     })
     .parse(req.body);
+  if (process.env.NODE_ENV === "production") return res.sendStatus(404);
   const secret = process.env.SETUP_TOKEN;
   if (
     !secret ||
@@ -172,45 +192,91 @@ app.post("/api/demo", async (req, res) => {
     .parse(req.body.role || "owner");
   const id = role === "owner" ? "owner" : "demo-" + role;
   if (role !== "owner")
-    await query(
-      "insert into staff(tenant_id,id,email,password,name,role) values('maple',$1,$2,$3,$4,$5) on conflict(tenant_id,id) do nothing",
-      [
-        id,
-        id + "@demo.invalid",
-        await hashPassword(randomUUID()),
-        "Demo " + role,
+    await query.insertOnce(
+      "staff",
+      { tenant_id: "maple", id },
+      {
+        email: id + "@demo.invalid",
+        password: await hashPassword(randomUUID()),
+        name: "Demo " + role,
         role,
-      ],
+        department: "all",
+        agency: false,
+      },
     );
   await session(res, { id, tenant_id: "maple" });
 });
-const attempts = new Map<string, { count: number; end: number }>();
-setInterval(() => {
-  for (const [k, v] of attempts) if (v.end < Date.now()) attempts.delete(k);
-}, 60000).unref();
+app.post("/api/contact", async (req, res) => {
+  if (await limited("contact/" + ip(req), 5))
+    return res.status(429).json({ error: "Please try later" });
+  const data = z
+    .object({
+      email: z.string().email().max(250),
+      message: z.string().trim().min(10).max(1200),
+    })
+    .parse(req.body);
+  await query.insert("notifications", { ...data, created_at: new Date() });
+  res.json({ ok: true });
+});
+app.use("/api/auth", resets);
 app.post("/api/login", async (req, res) => {
-  const key = req.ip || "",
-    r = attempts.get(key);
-  if (r && r.end > Date.now() && r.count >= 15)
+  const input = z
+    .object({
+      email: z.string().trim().max(250).toLowerCase(),
+      password: z.string().max(128),
+      code: z.string().trim().max(32).default(""),
+      remember: z.union([z.boolean(), z.literal("on")]).optional(),
+    })
+    .parse(req.body);
+  const address = ip(req);
+  if (
+    (await limited("staff/" + address, 35)) ||
+    (await limited("login/" + input.email, 15))
+  )
     return res
       .status(429)
-      .json({ error: "Too many sign-in attempts. Try again in 15 minutes." });
-  attempts.set(
-    key,
-    r && r.end > Date.now()
-      ? { ...r, count: r.count + 1 }
-      : { count: 1, end: Date.now() + 900000 },
+      .json({ error: "Too many attempts. Try again in 15 minutes." });
+  const [u] = await query.find(
+    "staff",
+    input.email.includes("@")
+      ? { email: input.email }
+      : { username: input.email, agency: true },
   );
-  const { email, password } = z
-    .object({ email: z.string().email(), password: z.string().max(128) })
-    .parse(req.body);
-  const [u] = await query("select * from staff where email=$1", [
-    email.toLowerCase(),
-  ]);
-  if (!u || !(await checkPassword(password, u.password)))
-    return res.status(401).json({ error: "Email or password is incorrect" });
-  attempts.delete(key);
-  await session(res, u);
+  const valid = await checkPassword(
+    input.password,
+    u?.password || "unknown:" + "0".repeat(128),
+  );
+  if (valid && u?.factor && !input.code)
+    return res
+      .status(401)
+      .json({ error: "Enter your authenticator or recovery code" });
+  const ok = !!u && valid && (await verifyFactor(u, input.code));
+  const email = u?.email || input.email,
+    agent = (req.get("user-agent") || "").slice(0, 150);
+  const [prior] = await query.find(
+    "login_history",
+    { email, success: true },
+    { created_at: -1 },
+    "agent address",
+    1,
+  );
+  await query.insert("login_history", {
+    email,
+    agent,
+    success: ok,
+    created_at: new Date(),
+    address: digest(address),
+    unusual:
+      !!prior && (prior.agent !== agent || prior.address !== digest(address)),
+  });
+  if (!ok) return res.status(401).json({ error: "Check your credentials" });
+  const [tenant] = await query.find("tenants", { id: u.tenant_id });
+  if (
+    tenant.status !== "active" ||
+    (tenant.expires && tenant.expires <= new Date())
+  )
+    return res.status(403).json({ error: "Business access is inactive" });
+  await session(res, u, input.remember ? 30 * 86400000 : sessionLifetime);
 });
 app.post("/api/logout", async (req, res) => {
   await revokeSession("staff", tokenOf(req));
@@ -219,9 +285,12 @@ app.post("/api/logout", async (req, res) => {
 });
 app.get("/api/public/receipt/:token", async (req, res) => {
   const v = open(req.params.token, "receipt");
-  const [t] = await query("select name,brand from tenants where id=$1", [v.t]);
+  const [t] = await query.find("tenants", { id: v.t }, {}, "name brand");
   const [sale] = await transaction(v.t, (q) =>
-    readSales(q, "id=$1 AND created_at>now()-interval '60 days'", [v.id]),
+    q.sales({
+      id: v.id,
+      created_at: { $gt: new Date(Date.now() - 60 * 86400000) },
+    }),
   );
   if (!sale) throw Error("Receipt unavailable");
   const seller = sale.seller || t;
@@ -234,31 +303,38 @@ app.get("/api/public/receipt/:token", async (req, res) => {
 app.post("/api/public/receipt/:token", async (req, res) => {
   const v = open(req.params.token, "receipt");
   await transaction(v.t, async (q) => {
-    const [s] = await q(
-      "select * from sales where id=$1 and created_at>now()-interval '60 days' for update",
-      [v.id],
-    );
+    const [s] = await q.find("sales", {
+      id: v.id,
+      created_at: { $gt: new Date(Date.now() - 60 * 86400000) },
+    });
     if (!s || s.status === "Refunded") throw Error("Receipt unavailable");
     if (req.body.action === "return") {
       const reason = z.string().trim().min(3).max(600).parse(req.body.reason);
-      await q(
-        "insert into returns(tenant_id,sale_id,reason) values($1,$2,$3) on conflict do nothing",
-        [v.t, v.id, reason],
+      await q.insertOnce(
+        "returns",
+        { tenant_id: v.t, sale_id: v.id },
+        { reason: reason, state: "Requested", created_at: new Date() },
       );
-      await q("update sales set status='Return requested' where id=$1", [v.id]);
+      await q.change(
+        "sales",
+        { id: v.id },
+        { $set: { status: "Return requested" } },
+      );
     } else if (req.body.action === "claim") {
       if (s.loyalty_claimed) throw Error("Points have already been claimed");
-      const [c] = await q("select * from customers where phone=$1", [
-        z.string().max(22).parse(req.body.phone),
-      ]);
+      const [c] = await q.find("customers", {
+        phone: z.string().max(22).parse(req.body.phone),
+      });
       if (!c) throw Error("Loyalty account not found");
-      await q("update customers set points=points+$1 where id=$2", [
-        Math.floor(s.total / 100),
-        c.id,
-      ]);
-      await q(
-        "update sales set loyalty_claimed=true,customer_id=$2 where id=$1",
-        [v.id, c.id],
+      await q.change(
+        "customers",
+        { id: c.id },
+        { $inc: { points: Math.floor(s.total / 100) } },
+      );
+      await q.change(
+        "sales",
+        { id: v.id },
+        { $set: { loyalty_claimed: true, customer_id: c.id } },
       );
     } else throw Error("Unknown receipt action");
     await audit(q, v.t, "receipt holder", req.body.action, v.id);
@@ -268,7 +344,7 @@ app.post("/api/public/receipt/:token", async (req, res) => {
 app.get("/api/public/order/:token", async (req, res) => {
   const v = open(req.params.token, "order");
   const [o] = await transaction(v.t, (q) =>
-    q("select reference,tracking,status from orders where id=$1", [v.id]),
+    q.find("orders", { id: v.id }, {}, "reference tracking status"),
   );
   if (!o) throw Error("Order unavailable");
   res.json(o);
@@ -281,12 +357,62 @@ app.use("/api", async (req, res, next) => {
   );
   if (!identity)
     return res.status(401).json({ error: "Sign in to your workspace" });
-  const [u] = await query(
-    "select id,tenant_id,role,name,agency,department from staff where tenant_id=$1 and id=$2",
-    [identity.tenant, identity.user],
+  const [u] = await query.find(
+    "staff",
+    { tenant_id: identity.tenant, id: identity.user },
+    {},
+    "id tenant_id role name agency department platform_role",
   );
   if (!u) return res.status(401).json({ error: "Sign in to your workspace" });
-  const [t] = await query("select * from tenants where id=$1", [u.tenant_id]);
+  res.locals.sid = identity._id;
+  if (identity.support && u.agency) {
+    if (req.path === "/support/exit" && req.method === "POST") {
+      await audit(
+        query,
+        identity.support.id,
+        u.tenant_id + "/" + u.id,
+        "support.ended",
+        identity.support.id,
+      );
+      await sessions.updateOne(
+        { _id: identity._id },
+        { $unset: { support: 1 } },
+      );
+      return res.json({ ok: true });
+    }
+    if (identity.support.until <= new Date()) {
+      await sessions.updateOne(
+        { _id: identity._id },
+        { $unset: { support: 1 } },
+      );
+      return res.status(401).json({ error: "Support session ended" });
+    }
+    if (
+      req.method !== "GET" ||
+      ![
+        "/data",
+        "/studio/bills",
+        "/studio/listings",
+        "/studio/bookings",
+        "/barcode",
+        "/presence",
+      ].includes(req.path)
+    )
+      return res.status(403).json({ error: "Read-only support session" });
+    Object.assign(u, {
+      agency: false,
+      tenant_id: identity.support.id,
+      id: "support",
+      support: identity.support.until,
+    });
+  }
+  const [t] = await query.find("tenants", { id: u.tenant_id });
+  if (!t || t.status !== "active" || (t.expires && t.expires <= new Date()))
+    return res.status(403).json({ error: "Business access is inactive" });
+  const [plan] = await query.find("plans", { name: t.plan });
+  if (plan)
+    for (const k of ["retail", "events", "commerce"])
+      t.features[k] = t.features[k] && plan.features[k];
   if (u.department && u.department !== "all")
     t.features = {
       ...t.features,
@@ -297,31 +423,25 @@ app.use("/api", async (req, res, next) => {
   Object.assign(res.locals, { user: u, tenant: t });
   next();
 });
+app.use("/api/security", security);
+app.use("/api/owner", owner);
 app.post("/api/presence", async (_req, res) => {
   const { user } = ctx(res);
-  await query("update staff set last_seen=now() where tenant_id=$1 and id=$2", [
-    user.tenant_id,
-    user.id,
-  ]);
+  await query.change(
+    "staff",
+    { tenant_id: user.tenant_id, id: user.id },
+    { $set: { last_seen: new Date() } },
+  );
   res.json({ ok: true });
 });
 app.get("/api/presence", async (_req, res) => {
   const { user, tenant } = ctx(res);
   allow(user, ["owner", "manager"]);
-  const rows = await query(
-    `select * from (
- select 'staff/' || u.id id,u.name,u.role,u.last_seen,u.last_login
- from staff u where u.tenant_id=$1 and ($2='all' or u.department=$2 or u.id=$3)
- union all
- select 'portal/' || a.id,a.name,a.role,a.last_seen,a.last_login
- from portal_accounts a where $4 and exists(select 1 from bookings b where b.tenant_id=$1 and b.account_id=a.id)
- ) roster order by last_seen desc nulls last,name`,
-    [
-      user.tenant_id,
-      user.department || "all",
-      user.id,
-      !!tenant.features.events,
-    ],
+  const rows = await query.roster(
+    user.tenant_id,
+    user.department || "all",
+    user.id,
+    !!tenant.features.events,
   );
   const online = await onlineUsers(
     tenant.id,
@@ -370,10 +490,7 @@ app.post("/api/register/receipt", async (req, res) => {
     value = claim.id;
   }
   const [sale] = await transaction(tenant.id, (q) =>
-    readSales(q, field + "=$1 and channel=any($2::text[])", [
-      value,
-      salesChannels(tenant),
-    ]),
+    q.sales({ [field]: value, channel: { $in: salesChannels(tenant) } }),
   );
   if (!sale) throw Error("Receipt unavailable");
   res.json(sale);
@@ -400,9 +517,9 @@ app.get("/api/passlist/:event", async (req, res) => {
   allow(user, ["owner", "gate", "manager"]);
   if (!tenant.features.events) throw Error("Feature disabled");
   const rows = await transaction(tenant.id, (q) =>
-    q(
-      "select t.holder,t.digest,t.tier,t.admit,t.used_at,t.gate,e.starts_at,e.ends_at from tickets t join events e on e.id=t.event_id and e.tenant_id=t.tenant_id where e.id=$1",
-      [req.params.event],
+    q.ticket(
+      { event_id: req.params.event },
+      "holder digest tier admit used_at gate",
     ),
   );
   res.json(rows);
@@ -430,11 +547,11 @@ app.get("/api/tokens/:type/:id", async (req, res) => {
     !(
       await transaction(tenant.id, (q) =>
         type === "receipt"
-          ? q("select id from sales where id=$1 and channel=any($2::text[])", [
-              req.params.id,
-              salesChannels(tenant),
-            ])
-          : q("select id from " + table + " where id=$1", [req.params.id]),
+          ? q.find("sales", {
+              id: req.params.id,
+              channel: { $in: salesChannels(tenant) },
+            })
+          : q.find(table, { id: req.params.id }),
       )
     ).length
   )
@@ -520,35 +637,32 @@ app.post("/api/settings", async (req, res) => {
   await transaction(null, async (q) => {
     if (
       (a.brand.currency || "INR") !== (tenant.brand.currency || "INR") &&
-      (await q("select 1 from sales where tenant_id=$1 limit 1", [tenant.id]))
-        .length
+      (await q.find("sales", { tenant_id: tenant.id }, {}, "id", 1)).length
     )
       throw Error("Select a currency before recording the first sale");
-    await q("update tenants set name=$1,brand=$2 where id=$3", [
-      a.name,
-      JSON.stringify(a.brand),
-      tenant.id,
-    ]);
+    await q.change(
+      "tenants",
+      { id: tenant.id },
+      { $set: { name: a.name, brand: a.brand } },
+    );
     await audit(q, tenant.id, user.id, "settings", tenant.id);
   });
   res.json({ ok: true });
 });
 app.get("/api/agency", async (_req, res) => {
   const { user } = ctx(res);
-  if (!user.agency) throw Error("Permission denied");
+  if (user.role !== "owner" || !user.agency) throw Error("Permission denied");
   res.json({
-    tenants: await query(
-      "select t.*,(select count(*)::int from sales s where s.tenant_id=t.id) transactions,(select coalesce(sum(total),0)::float from sales s where s.tenant_id=t.id and status<>'Refunded') volume from tenants t order by name",
-    ),
+    tenants: await query.businesses(),
     calls,
     uptime: process.uptime(),
     db: "Connected",
-    sessions: process.env.MONGODB_URI ? "MongoDB" : "PostgreSQL",
+    sessions: "MongoDB",
   });
 });
 app.post("/api/agency", async (req, res) => {
   const { user } = ctx(res);
-  if (!user.agency) throw Error("Permission denied");
+  if (user.role !== "owner" || !user.agency) throw Error("Permission denied");
   if (req.body.create) {
     const a = z
       .object({
@@ -568,7 +682,7 @@ app.post("/api/agency", async (req, res) => {
     const a = z
       .object({
         id: z.string(),
-        plan: z.enum(["Starter", "Growth", "Enterprise"]),
+        plan: z.enum(plans),
         monthly_fee: z.number().int().nonnegative().optional(),
         features: z.object({
           retail: z.boolean(),
@@ -601,15 +715,19 @@ app.post("/api/agency", async (req, res) => {
       .parse(req.body);
     const { id, plan, features, monthly_fee, ...branding } = a;
     await transaction(null, async (q) => {
-      await q(
-        "update tenants set plan=$1,features=$2,brand=brand || $4::jsonb,monthly_fee=coalesce($5,monthly_fee) where id=$3",
-        [
-          plan,
-          JSON.stringify(features),
-          id,
-          JSON.stringify(branding),
-          monthly_fee ?? null,
-        ],
+      await q.change(
+        "tenants",
+        { id },
+        {
+          $set: {
+            plan,
+            features,
+            ...Object.fromEntries(
+              Object.entries(branding).map(([k, v]) => ["brand." + k, v]),
+            ),
+            ...(monthly_fee == null ? {} : { monthly_fee }),
+          },
+        },
       );
       await audit(q, id, user.id, "tenant.update", id);
     });
@@ -633,10 +751,7 @@ app.get("/api/lots/:id", async (req, res) => {
   if (!tenant.features.retail) throw Error("Feature disabled");
   res.json(
     await transaction(tenant.id, (q) =>
-      q(
-        "select batch,expiry,quantity from lots where product_id=$1 order by expiry nulls last",
-        [req.params.id],
-      ),
+      q.find("lots", { product_id: req.params.id }),
     ),
   );
 });
@@ -644,50 +759,19 @@ app.use("/api", (_req, res) =>
   res.status(404).json({ error: "Unknown API route" }),
 );
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
-  if (err instanceof MongoError)
+  if (err.code === 11000)
     return res
-      .status(503)
-      .json({
-        error: "Sign-in service unavailable. Please try again shortly.",
-      });
+      .status(409)
+      .json({ error: "This unique value is already in use" });
+  if (err instanceof MongoError)
+    return res.status(503).json({
+      error: "Sign-in service unavailable. Please try again shortly.",
+    });
   let msg =
     err instanceof ZodError
       ? err.issues
           .map((i) => (i.path.join(".") || "Field") + " " + i.message)
           .join(", ")
       : err.message || "Request failed";
-  if (err.code === "23505")
-    msg = "This email, barcode, SKU or other unique value is already in use";
-  if (err.code && /^\d{5}$/.test(err.code) && err.code !== "23505")
-    msg = "The change conflicts with stored records";
   res.status(msg === "Permission denied" ? 403 : 400).json({ error: msg });
 });
-// A cloud bundle can be downloaded from the same authenticated preview.
-if (process.env.SOURCE_ARCHIVE && existsSync(process.env.SOURCE_ARCHIVE))
-  app.get("/download/saas.zip", (_req, res) =>
-    res.download(process.env.SOURCE_ARCHIVE!, "saas.zip"),
-  );
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (production) {
-    if (!existsSync("dist/index.html")) throw Error("Run npm run build first");
-    app.use(express.static("dist"));
-    app.get("/{*path}", (_req, res) =>
-      res.sendFile(path.resolve("dist/index.html")),
-    );
-  } else {
-    const { createServer } = await import("vite");
-    const vite = await createServer({
-      server: { middlewareMode: true, allowedHosts: true },
-      appType: "spa",
-    });
-    app.use(vite.middlewares);
-  }
-  const port = Number(process.env.PORT || 3000);
-  const host = process.env.HOST || (demo ? "127.0.0.1" : "0.0.0.0");
-  app.listen(port, host, () =>
-    console.log("Lenlu BM is ready at http://" + host + ":" + port),
-  );
-  startWorker();
-  maintainBills();
-  listenDatabase();
-}

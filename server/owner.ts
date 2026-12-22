@@ -1,0 +1,391 @@
+import { protect, reveal, checkPassword } from "./crypto";
+import { limited } from "./security";
+import { Router } from "express";
+import { z } from "zod";
+import { randomUUID } from "node:crypto";
+import { query, db, dayStart, audit, transaction } from "./db";
+import { sessions } from "./sessions";
+import { connections } from "./integrations";
+export const plans = [
+  "Free",
+  "Starter",
+  "Growth",
+  "Professional",
+  "Enterprise",
+  "Custom",
+] as const;
+const name = z.string().trim().min(1).max(100);
+const fee = z.number().int().min(0).max(1000000000);
+const features = z.object({
+  retail: z.boolean(),
+  commerce: z.boolean(),
+  events: z.boolean(),
+});
+const planSchema = z.object({
+  name: z.enum(plans),
+  monthly: fee,
+  annual: fee,
+  trialDays: fee.max(365),
+  features,
+  limits: z.object({
+    staff: fee.nullable(),
+    products: fee.nullable(),
+    invoices: fee.nullable(),
+    events: fee.nullable(),
+    tickets: fee.nullable(),
+    branches: fee.nullable(),
+  }),
+});
+export const owner = Router();
+owner.use((_req, res, next) => {
+  if (
+    res.locals.user.platform_role !== "SUPER_ADMIN" ||
+    !res.locals.user.agency ||
+    res.locals.user.role !== "owner" ||
+    res.locals.user.support
+  )
+    return res.status(403).json({ error: "Platform access required" });
+  next();
+});
+const resources: Record<string, string> = {
+  notifications: "email message created_at",
+  staff: "tenant_id id name role email department last_login last_seen agency",
+  portal_accounts: "id name email role company last_login last_seen",
+  customers: "tenant_id id name email points wallet",
+  sales: "tenant_id id reference channel customer total status created_at",
+  payments: "tenant_id sale_id method amount",
+  gateway_sessions: "tenant_id order_id provider state",
+  bills: "tenant_id id reference total updated_at paid_at",
+  events: "tenant_id id name venue starts_at ends_at",
+  orders: "tenant_id id reference customer status created_at",
+  bookings: "tenant_id id state event_id quantity provider created_at",
+  products: "tenant_id name sku barcode category stock price",
+  tickets: "tenant_id id event_id tier admit used_at gate",
+  returns: "tenant_id sale_id state reason created_at",
+  audit: "tenant_id actor action subject created_at",
+  outbox: "tenant_id kind state attempts next_attempt",
+  login_history: "email success agent unusual created_at",
+  sessions: "tenant user kind seen expires device",
+  branches: "tenant_id name address",
+};
+owner.get("/records/:table", async (req, res) => {
+  const table = req.params.table;
+  if (!Object.hasOwn(resources, table)) throw Error("Unknown report");
+  const { page, order, sort, search, tenant } = z
+    .object({
+      page: z.coerce.number().int().min(1).max(10000).default(1),
+      order: z.enum(["1", "-1"]).default("-1"),
+      sort: z.string().optional(),
+      search: z.string().max(90).default(""),
+      tenant: z.string().max(100).optional(),
+    })
+    .parse(req.query);
+  const fields = resources[table].split(" ");
+  const key = sort && fields.includes(sort) ? sort : "_id";
+  const filter: any =
+    table === "sessions" ? { expires: { $gt: new Date() } } : {};
+  if (tenant && fields.includes("tenant_id")) filter.tenant_id = tenant;
+  if (search)
+    filter.$or = fields.map((k) => ({
+      [k]: {
+        $regex: search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+        $options: "i",
+      },
+    }));
+  const c = db.collection(table);
+  const rows = await c
+    .find(filter, {
+      projection: { _id: 0, ...Object.fromEntries(fields.map((k) => [k, 1])) },
+    })
+    .sort({ [key]: order === "1" ? 1 : -1, _id: order === "1" ? 1 : -1 })
+    .skip(25 * (page - 1))
+    .limit(25)
+    .toArray();
+  res.json({ fields, rows, total: await c.countDocuments(filter) });
+});
+owner.get("/overview", async (req, res) => {
+  const days = z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(90)
+    .default(30)
+    .parse(req.query.days);
+  const tenants = await query.businesses();
+  const active = tenants.filter(
+    (t) => t.status === "active" && (!t.expires || t.expires > new Date()),
+  );
+  const configured = await query.find("plans");
+  const mrr = active.reduce((s, t) => s + (t.monthly_fee || 0), 0);
+  const counts: Record<string, number> = {};
+  for (const k of [
+    "staff",
+    "portal_accounts",
+    "customers",
+    "orders",
+    "sales",
+    "bills",
+    "tickets",
+    "events",
+    "products",
+    "bill_archive",
+  ])
+    counts[k] = await db
+      .collection(k)
+      .countDocuments(k === "products" ? { catalog_kind: "retail" } : {});
+  const [online] = await sessions
+    .aggregate([
+      {
+        $match: {
+          expires: { $gt: new Date() },
+          seen: { $gte: new Date(Date.now() - 65000) },
+        },
+      },
+      { $group: { _id: { tenant: "$tenant", user: "$user", kind: "$kind" } } },
+      { $count: "n" },
+    ])
+    .toArray();
+  const volume = await db
+    .collection("sales")
+    .aggregate([
+      { $match: { created_at: { $gte: dayStart(days * 2 - 1) } } },
+      {
+        $group: {
+          _id: {
+            $dateToString: {
+              date: "$created_at",
+              timezone: "Asia/Kolkata",
+              format: "%Y-%m-%d",
+            },
+          },
+          volume: {
+            $sum: { $cond: [{ $eq: ["$status", "Refunded"] }, 0, "$total"] },
+          },
+          refunds: {
+            $sum: { $cond: [{ $eq: ["$status", "Refunded"] }, "$total", 0] },
+          },
+        },
+      },
+    ])
+    .toArray();
+  const trend = Array.from({ length: days * 2 }, (_, i) => {
+    const date = new Date(+dayStart(days * 2 - 1 - i) + 19800000)
+      .toISOString()
+      .slice(0, 10);
+    const row = volume.find((v) => v._id === date);
+    return { date, volume: row?.volume || 0, refunds: row?.refunds || 0 };
+  });
+  const [outstanding] = await db
+    .collection("bills")
+    .aggregate([
+      { $match: { paid_at: null } },
+      { $group: { _id: null, total: { $sum: "$total" } } },
+    ])
+    .toArray();
+  res.json({
+    tenants,
+    active: active.length,
+    mrr,
+    configured,
+    plans,
+    online: online?.n || 0,
+    counts,
+    trend,
+    outstanding: outstanding?.total || 0,
+    release: process.env.RELEASE || "Local",
+    integrations: await connections(res.locals.tenant.id),
+    runtime: process.env.EDGE_RUNTIME === "1" ? "Workers" : "Node.js",
+    checked: new Date(),
+  });
+});
+owner.post("/plan", async (req, res) => {
+  const plan = planSchema.parse(req.body);
+  const actor = res.locals.user;
+  await transaction(null, async (q) => {
+    await q.change("plans", { name: plan.name }, { $set: plan }, true);
+    await audit(q, actor.tenant_id, actor.id, "plan.edited", plan.name);
+  });
+  res.json({ ok: true });
+});
+owner.post("/business", async (req, res) => {
+  const { id, ...update } = z
+    .object({
+      id: name,
+      name,
+      plan: z.enum(plans),
+      features,
+      status: z.enum(["active", "suspended", "archived"]),
+      monthly_fee: fee,
+      expires: z.string().datetime().nullable(),
+    })
+    .parse(req.body);
+  const actor = res.locals.user;
+  if (id === actor.tenant_id && (update.status !== "active" || update.expires))
+    throw Error("Keep the platform account active");
+  await transaction(null, async (q) => {
+    const rows = await q.change(
+      "tenants",
+      { id },
+      {
+        $set: {
+          ...update,
+          expires: update.expires ? new Date(update.expires) : null,
+        },
+      },
+    );
+    if (!rows.length) throw Error("Business unavailable");
+    await audit(
+      q,
+      id,
+      actor.tenant_id + "/" + actor.id,
+      "business." + update.status,
+      id,
+    );
+  });
+  if (update.status !== "active")
+    await sessions.deleteMany({ kind: "staff", tenant: id });
+  res.json({ ok: true });
+});
+owner.post("/branch", async (req, res) => {
+  const data = z
+    .object({
+      tenant_id: name,
+      name,
+      address: z.string().trim().min(1).max(250),
+    })
+    .parse(req.body);
+  const id = randomUUID();
+  await transaction(data.tenant_id, async (q) => {
+    await q.insert("branches", { ...data, id });
+    await audit(
+      q,
+      data.tenant_id,
+      res.locals.user.tenant_id + "/" + res.locals.user.id,
+      "branch.created",
+      id,
+    );
+  });
+  res.json({ ok: true });
+});
+owner.post("/support", async (req, res) => {
+  const id = name.parse(req.body.id);
+  const actor = res.locals.user;
+  const [t] = await query.find("tenants", { id, status: "active" });
+  if (!t || id === actor.tenant_id || (t.expires && t.expires <= new Date()))
+    throw Error("Select another active workspace");
+  const until = new Date(Date.now() + 15 * 60000);
+  await audit(
+    query,
+    id,
+    actor.tenant_id + "/" + actor.id,
+    "support.started",
+    until.toISOString(),
+  );
+  await sessions.updateOne(
+    { _id: res.locals.sid },
+    { $set: { support: { id, until } } },
+  );
+  res.json({ ok: true });
+});
+owner.post("/role", async (req, res) => {
+  const { tenant_id, id, role } = z
+    .object({
+      tenant_id: name,
+      id: name,
+      role: z.enum(["manager", "cashier", "floor", "gate", "packer"]),
+    })
+    .parse(req.body);
+  await transaction(tenant_id, async (q) => {
+    const changed = await q.change(
+      "staff",
+      { id, agency: false, role: { $ne: "owner" }, department: "all" },
+      { $set: { role } },
+    );
+    if (!changed.length)
+      throw Error(
+        "Only unrestricted, non-owner staff roles can be reassigned here",
+      );
+    await audit(
+      q,
+      tenant_id,
+      res.locals.user.tenant_id + "/" + res.locals.user.id,
+      "staff.role." + role,
+      id,
+    );
+  });
+  await sessions.deleteMany({ kind: "staff", user: id, tenant: tenant_id });
+  res.json({ ok: true });
+});
+owner.post("/revoke", async (req, res) => {
+  const device = z.string().uuid().parse(req.body.device);
+  await audit(
+    query,
+    res.locals.tenant.id,
+    res.locals.user.id,
+    "session.revoked",
+    device,
+  );
+  await sessions.deleteOne({ device });
+  res.json({ ok: true });
+});
+
+const key = z
+  .string()
+  .trim()
+  .min(8)
+  .max(300)
+  .regex(/^[!-~]+$/);
+owner.post("/gateways", async (req, res) => {
+  const { id, password, keys } = z
+    .object({
+      id: name,
+      password: z.string().max(128),
+      keys: z
+        .object({
+          STRIPE_KEY: key.regex(/^sk_(test|live)_/).optional(),
+          STRIPE_WEBHOOK_SECRET: key.regex(/^whsec_/).optional(),
+          STRIPE_BOOKING_SECRET: key.regex(/^whsec_/).optional(),
+          RAZORPAY_KEY: key.regex(/^rzp_(test|live)_/).optional(),
+          RAZORPAY_SECRET: key.optional(),
+          RAZORPAY_WEBHOOK_SECRET: key.optional(),
+        })
+        .strict()
+        .refine((k) => Object.keys(k).length > 0),
+    })
+    .parse(req.body);
+  const u = res.locals.user;
+  if (await limited("gateways/" + u.tenant_id + "/" + u.id, 10))
+    throw Error("Try again later");
+  const [account] = await query.find("staff", {
+    tenant_id: u.tenant_id,
+    id: u.id,
+  });
+  if (!(await checkPassword(password, account.password)))
+    throw Error("Check your password");
+  await transaction(null, async (q) => {
+    if (!(await q.find("tenants", { id })).length)
+      throw Error("Business unavailable");
+    const [row] = await q.find("integrations", { tenant_id: id });
+    const previous = row
+      ? JSON.parse(reveal(row.encrypted))
+      : { tenant: id, keys: {} };
+    if (previous.tenant !== id) throw Error("Check the integration settings");
+    const encrypted = protect(
+      JSON.stringify({ tenant: id, keys: { ...previous.keys, ...keys } }),
+    );
+    await q.change(
+      "integrations",
+      { tenant_id: id },
+      { $set: { encrypted } },
+      true,
+    );
+    await audit(
+      q,
+      id,
+      u.tenant_id + "/" + u.id,
+      "gateway.settings",
+      Object.keys(keys).join(","),
+    );
+  });
+  res.json({ ok: true });
+});

@@ -49,15 +49,21 @@ export function studioRoutes() {
   r.get("/bills", async (_req, res) =>
     res.json(
       await transaction(res.locals.tenant.id, (q) =>
-        q(
-          "select id,reference,version,document,total,updated_at,paid_at from bills where $1='all' or department=$1 order by updated_at desc",
-          [res.locals.user.department || "all"],
-        ).then((rows) =>
-          rows.map((b) => ({
-            ...b,
-            token: billToken(res.locals.tenant.id, b.id),
-          })),
-        ),
+        q
+          .find(
+            "bills",
+            (res.locals.user.department || "all") === "all"
+              ? {}
+              : { department: res.locals.user.department || "all" },
+            { updated_at: -1 },
+            "id reference version document total updated_at paid_at",
+          )
+          .then((rows) =>
+            rows.map((b) => ({
+              ...b,
+              token: billToken(res.locals.tenant.id, b.id),
+            })),
+          ),
       ),
     ),
   );
@@ -82,25 +88,35 @@ export function studioRoutes() {
     const row = await transaction(tenant.id, async (q) => {
       let bill;
       if (a.id) {
-        [bill] = await q(
-          "update bills set document=$2,total=$3,version=version+1,updated_at=now() where id=$1 and version=$4 and ($5='all' or department=$5) and paid_at is null and gateway_id is null returning *",
-          [a.id, JSON.stringify(d), total, a.version, user.department || "all"],
+        [bill] = await q.change(
+          "bills",
+          {
+            id: a.id,
+            version: a.version,
+            ...((user.department || "all") === "all"
+              ? {}
+              : { department: user.department || "all" }),
+            paid_at: null,
+            gateway_id: null,
+          },
+          {
+            $set: { document: d, total: total, updated_at: new Date() },
+            $inc: { version: 1 },
+          },
         );
         if (!bill) throw Error("This bill changed. Reopen it before saving.");
       } else {
         const id = randomUUID(),
           ref = await invoiceNumber(q, tenant.id);
-        [bill] = await q(
-          "insert into bills(tenant_id,id,reference,version,document,total,department) values($1,$2,$3,1,$4,$5,$6) returning *",
-          [
-            tenant.id,
-            id,
-            ref,
-            JSON.stringify(d),
-            total,
-            user.department || "all",
-          ],
-        );
+        [bill] = await q.insert("bills", {
+          tenant_id: tenant.id,
+          id: id,
+          reference: ref,
+          version: 1,
+          document: d,
+          total: total,
+          department: user.department || "all",
+        });
       }
       await audit(
         q,
@@ -119,13 +135,7 @@ export function studioRoutes() {
     next();
   });
   r.get("/listings", async (_req, res) =>
-    res.json(
-      await transaction(res.locals.tenant.id, (q) =>
-        q(
-          "select e.id,e.name,e.venue,l.category,l.description,l.cover,coalesce(l.published,false) published from events e left join event_listings l on (e.tenant_id,e.id)=(l.tenant_id,l.event_id) order by e.starts_at",
-        ),
-      ),
-    ),
+    res.json(await transaction(res.locals.tenant.id, (q) => q.listings())),
   );
   r.post("/listings", async (req, res) => {
     const { user, tenant } = res.locals;
@@ -142,29 +152,55 @@ export function studioRoutes() {
           .refine(
             (v) =>
               ["hall", "market", "design", "music"].includes(v) ||
+              /^\/media\/[0-9a-f-]{36}\.(png|webp|jpg)$/.test(v) ||
               /^https:\/\//.test(v) ||
               /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v),
             "Invalid event poster",
           ),
       })
       .parse(req.body);
+    a.cover = await storePoster(a.cover, req.app.locals.media);
     await transaction(tenant.id, async (q) => {
-      await q(
-        "insert into event_listings(tenant_id,event_id,published,category,description,cover) values($1,$2,$3,$4,$5,$6) on conflict(tenant_id,event_id) do update set published=excluded.published,category=excluded.category,description=excluded.description,cover=excluded.cover",
-        [tenant.id, a.id, a.published, a.category, a.description, a.cover],
-      );
+      await q.publish(a);
       await audit(q, tenant.id, user.id, "listing.updated", a.id);
     });
     res.json({ ok: true });
   });
   r.get("/bookings", async (_req, res) =>
-    res.json(
-      await transaction(res.locals.tenant.id, (q) =>
-        q(
-          "select b.id,b.buyer->>'name' buyer,b.buyer->>'company' company,e.name,b.quantity,b.tier,b.state,b.quantity*b.unit_price total,b.currency,b.created_at from bookings b join events e on (b.tenant_id,b.event_id)=(e.tenant_id,e.id) order by b.created_at desc limit 200",
-        ),
-      ),
-    ),
+    res.json(await transaction(res.locals.tenant.id, (q) => q.bookingReport())),
   );
   return r;
+}
+
+export async function storePoster(
+  cover: string,
+  bucket?: {
+    put: (key: string, data: Buffer, options: object) => Promise<unknown>;
+  },
+) {
+  if (!cover.startsWith("data:")) return cover;
+  const [header, body] = cover.split(",");
+  const bytes = Buffer.from(body, "base64");
+  const kind =
+    bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a"
+      ? "png"
+      : bytes.subarray(0, 3).toString("hex") === "ffd8ff"
+        ? "jpeg"
+        : bytes.subarray(0, 4).toString() === "RIFF" &&
+            bytes.subarray(8, 12).toString() === "WEBP"
+          ? "webp"
+          : null;
+  if (
+    !kind ||
+    header !== "data:image/" + kind + ";base64" ||
+    bytes.length > 665600 ||
+    bytes.length < 16
+  )
+    throw Error("Select a valid PNG, JPEG or WebP under 650 KB");
+  if (!bucket) return cover;
+  const key = randomUUID() + "." + (kind === "jpeg" ? "jpg" : kind);
+  await bucket.put(key, bytes, {
+    httpMetadata: { contentType: "image/" + kind },
+  });
+  return "/media/" + key;
 }

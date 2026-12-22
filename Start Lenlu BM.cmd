@@ -13,8 +13,8 @@ if not exist dist\sw.js (
   call npm.cmd run build
   if errorlevel 1 goto :failed
 )
-if not exist ".env" if not defined ADMIN_EMAIL if not exist ".data\live\postgres\PG_VERSION" (
-  echo Set up the first owner before starting Lenlu BM.
+if not exist ".env" if not defined ADMIN_EMAIL (
+  echo Start the local MongoDB replica set and configure your first owner.
   echo Copy .env.example to .env, set ADMIN_EMAIL and ADMIN_PASSWORD, then run this launcher again.
   pause
   exit /b 1
