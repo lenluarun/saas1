@@ -5,13 +5,23 @@ import express, {
   type NextFunction,
 } from "express";
 import helmet from "helmet";
-import { randomBytes, randomUUID } from "node:crypto";
+import { MongoError } from "mongodb";
+import {
+  checkSessions,
+  createSession,
+  onlineUsers,
+  readSession,
+  revokeSession,
+  sessionLifetime,
+} from "./sessions";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { existsSync } from "node:fs";
 import { z, ZodError } from "zod";
 import bwipjs from "bwip-js/node";
 import { query, transaction, audit } from "./db";
-import { seed, createTenant, demo } from "./seed";
+import { seed, createTenant, demo, needsSetup } from "./seed";
 import { hashPassword, checkPassword, digest, open, seal } from "./crypto";
 import {
   perform,
@@ -33,8 +43,8 @@ await seedProgramme();
 await query(
   "insert into lots(tenant_id,id,product_id,batch,expiry,quantity) select p.tenant_id,p.id,p.id,coalesce(nullif(p.batch,''),'OPEN'),p.expiry,p.stock from products p where not exists(select from lots l where l.tenant_id=p.tenant_id and l.product_id=p.id) on conflict do nothing",
 );
-const app = express(),
-  production = process.argv.includes("--production");
+export const app = express();
+const production = process.argv.includes("--production");
 app.disable("x-powered-by");
 app.use(
   helmet({
@@ -55,7 +65,7 @@ app.use(
 app.get("/health/ready", async (_req, res) => {
   res.set("Cache-Control", "no-store");
   try {
-    await query("SELECT 1");
+    await Promise.all([query("SELECT 1"), checkSessions()]);
     res.sendStatus(200);
   } catch {
     res.sendStatus(503);
@@ -92,17 +102,17 @@ const ctx = (r: Response) => r.locals as Context;
 const tokenOf = (req: Request) =>
   /\btm_session=([a-f0-9]{64})\b/.exec(req.get("cookie") || "")?.[1] || "";
 async function session(res: Response, row: any) {
-  const token = randomBytes(32).toString("hex");
-  await query(
-    "insert into sessions(token,tenant_id,staff_id,expires_at) values($1,$2,$3,now()+interval '12 hours')",
-    [digest(token), row.tenant_id, row.id],
-  );
+  const token = await createSession({
+    kind: "staff",
+    tenant: row.tenant_id,
+    user: row.id,
+  });
   await query(
     "update staff set last_login=now(),last_seen=now() where tenant_id=$1 and id=$2",
     [row.tenant_id, row.id],
   );
   res.cookie("tm_session", token, {
-    maxAge: 43200000,
+    maxAge: sessionLifetime,
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "strict",
@@ -116,7 +126,44 @@ app.get("/api/mode", async (req, res) => {
     "select name,brand from tenants where lower(brand->>'domain')=$1 or slug=split_part($1,'.',1)",
     [host],
   );
-  res.json({ demo, brand: t || null });
+  res.json({ demo, brand: t || null, setup: await needsSetup() });
+});
+app.post("/api/setup", async (req, res) => {
+  const input = z
+    .object({
+      code: z.string().trim().max(256),
+      name: z.string().trim().min(1).max(80),
+      owner: z.string().trim().min(1).max(80),
+      email: z.string().trim().email().max(250),
+      password: z.string().min(12).max(128),
+    })
+    .parse(req.body);
+  const secret = process.env.SETUP_TOKEN;
+  if (
+    !secret ||
+    !timingSafeEqual(
+      Buffer.from(digest(secret)),
+      Buffer.from(digest(input.code)),
+    )
+  )
+    return res.status(403).json({ error: "Check your private setup code." });
+  await transaction(null, async (q) => {
+    if (!(await needsSetup(q)))
+      throw Error("Setup is complete. Sign in to continue.");
+    // The fixed primary key also serializes concurrent first-owner attempts.
+    await createTenant(
+      q,
+      "maple",
+      input.name,
+      "workspace",
+      input.owner,
+      input.email,
+      input.password,
+      true,
+    );
+    await audit(q, "maple", "owner", "workspace.created", "maple");
+  });
+  await session(res, { id: "owner", tenant_id: "maple" });
 });
 app.post("/api/demo", async (req, res) => {
   if (!demo) return res.status(403).json({ error: "Demo disabled" });
@@ -166,7 +213,7 @@ app.post("/api/login", async (req, res) => {
   await session(res, u);
 });
 app.post("/api/logout", async (req, res) => {
-  await query("delete from sessions where token=$1", [digest(tokenOf(req))]);
+  await revokeSession("staff", tokenOf(req));
   res.clearCookie("tm_session");
   res.json({ ok: true });
 });
@@ -227,9 +274,16 @@ app.get("/api/public/order/:token", async (req, res) => {
   res.json(o);
 });
 app.use("/api", async (req, res, next) => {
+  const identity = await readSession(
+    "staff",
+    tokenOf(req),
+    req.method === "POST" && req.path === "/presence",
+  );
+  if (!identity)
+    return res.status(401).json({ error: "Sign in to your workspace" });
   const [u] = await query(
-    "select u.id,u.tenant_id,u.role,u.name,u.agency,u.department from sessions s join staff u on u.tenant_id=s.tenant_id and u.id=s.staff_id where s.token=$1 and s.expires_at>now()",
-    [digest(tokenOf(req))],
+    "select id,tenant_id,role,name,agency,department from staff where tenant_id=$1 and id=$2",
+    [identity.tenant, identity.user],
   );
   if (!u) return res.status(401).json({ error: "Sign in to your workspace" });
   const [t] = await query("select * from tenants where id=$1", [u.tenant_id]);
@@ -243,11 +297,8 @@ app.use("/api", async (req, res, next) => {
   Object.assign(res.locals, { user: u, tenant: t });
   next();
 });
-app.post("/api/presence", async (req, res) => {
+app.post("/api/presence", async (_req, res) => {
   const { user } = ctx(res);
-  await query("update sessions set seen=now() where token=$1", [
-    digest(tokenOf(req)),
-  ]);
   await query("update staff set last_seen=now() where tenant_id=$1 and id=$2", [
     user.tenant_id,
     user.id,
@@ -259,12 +310,12 @@ app.get("/api/presence", async (_req, res) => {
   allow(user, ["owner", "manager"]);
   const rows = await query(
     `select * from (
- select 'staff/' || u.id id,u.name,u.role,u.last_seen,u.last_login,exists(select 1 from sessions s where s.tenant_id=u.tenant_id and s.staff_id=u.id and expires_at>now() and seen>now()-interval '65 seconds') online
+ select 'staff/' || u.id id,u.name,u.role,u.last_seen,u.last_login
  from staff u where u.tenant_id=$1 and ($2='all' or u.department=$2 or u.id=$3)
  union all
- select 'portal/' || a.id,a.name,a.role,a.last_seen,a.last_login,exists(select 1 from portal_sessions s where s.account_id=a.id and expires_at>now() and seen>now()-interval '65 seconds')
+ select 'portal/' || a.id,a.name,a.role,a.last_seen,a.last_login
  from portal_accounts a where $4 and exists(select 1 from bookings b where b.tenant_id=$1 and b.account_id=a.id)
- ) roster order by online desc,last_seen desc nulls last,name`,
+ ) roster order by last_seen desc nulls last,name`,
     [
       user.tenant_id,
       user.department || "all",
@@ -272,7 +323,12 @@ app.get("/api/presence", async (_req, res) => {
       !!tenant.features.events,
     ],
   );
-  res.json(rows);
+  const online = await onlineUsers(
+    tenant.id,
+    rows.map((row) => row.id),
+  );
+  for (const row of rows) row.online = online.has(row.id);
+  res.json(rows.sort((a, b) => Number(b.online) - Number(a.online)));
 });
 app.use("/api/studio", studioRoutes());
 app.get("/api/live", stream);
@@ -487,6 +543,7 @@ app.get("/api/agency", async (_req, res) => {
     calls,
     uptime: process.uptime(),
     db: "Connected",
+    sessions: process.env.MONGODB_URI ? "MongoDB" : "PostgreSQL",
   });
 });
 app.post("/api/agency", async (req, res) => {
@@ -587,6 +644,12 @@ app.use("/api", (_req, res) =>
   res.status(404).json({ error: "Unknown API route" }),
 );
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+  if (err instanceof MongoError)
+    return res
+      .status(503)
+      .json({
+        error: "Sign-in service unavailable. Please try again shortly.",
+      });
   let msg =
     err instanceof ZodError
       ? err.issues
@@ -604,25 +667,27 @@ if (process.env.SOURCE_ARCHIVE && existsSync(process.env.SOURCE_ARCHIVE))
   app.get("/download/saas.zip", (_req, res) =>
     res.download(process.env.SOURCE_ARCHIVE!, "saas.zip"),
   );
-if (production) {
-  if (!existsSync("dist/index.html")) throw Error("Run npm run build first");
-  app.use(express.static("dist"));
-  app.get("/{*path}", (_req, res) =>
-    res.sendFile(path.resolve("dist/index.html")),
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (production) {
+    if (!existsSync("dist/index.html")) throw Error("Run npm run build first");
+    app.use(express.static("dist"));
+    app.get("/{*path}", (_req, res) =>
+      res.sendFile(path.resolve("dist/index.html")),
+    );
+  } else {
+    const { createServer } = await import("vite");
+    const vite = await createServer({
+      server: { middlewareMode: true, allowedHosts: true },
+      appType: "spa",
+    });
+    app.use(vite.middlewares);
+  }
+  const port = Number(process.env.PORT || 3000);
+  const host = process.env.HOST || (demo ? "127.0.0.1" : "0.0.0.0");
+  app.listen(port, host, () =>
+    console.log("Lenlu BM is ready at http://" + host + ":" + port),
   );
-} else {
-  const { createServer } = await import("vite");
-  const vite = await createServer({
-    server: { middlewareMode: true, allowedHosts: true },
-    appType: "spa",
-  });
-  app.use(vite.middlewares);
+  startWorker();
+  maintainBills();
+  listenDatabase();
 }
-const port = Number(process.env.PORT || 3000);
-const host = process.env.HOST || (demo ? "127.0.0.1" : "0.0.0.0");
-app.listen(port, host, () =>
-  console.log("Lenlu BM is ready at http://" + host + ":" + port),
-);
-startWorker();
-maintainBills();
-listenDatabase();

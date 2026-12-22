@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import type { Request, Response } from "express";
 import pg from "pg";
-import { digest } from "./crypto";
+import { readSession } from "./sessions";
 import { query } from "./db";
 const changes = new EventEmitter();
 changes.setMaxListeners(0);
@@ -46,11 +46,8 @@ export function stream(req: Request, res: Response) {
   changes.on(tenant, send);
   const heartbeat = setInterval(async () => {
     try {
-      const auth = await query(
-        "select 1 from sessions where token=$1 and expires_at>now()",
-        [digest(token || "")],
-      );
-      if (!auth.length) {
+      const auth = await readSession("staff", token || "");
+      if (auth?.tenant !== tenant) {
         res.end();
         return;
       }

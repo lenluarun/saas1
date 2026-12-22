@@ -12,6 +12,12 @@ import { invoiceNumber } from "./invoices";
 import { connections, configFor } from "./integrations";
 import { demo } from "./seed";
 import { notify } from "./live";
+import {
+  createSession,
+  readSession,
+  revokeSession,
+  sessionLifetime,
+} from "./sessions";
 const role = z.enum(["attendee", "business"]);
 const accountFields = "a.id,a.name,a.email,a.company,a.role";
 const cookieName = "tm_portal";
@@ -27,21 +33,17 @@ function cookie(req: Request) {
   );
 }
 async function account(req: Request) {
+  const identity = await readSession("portal", cookie(req));
+  if (!identity) return null;
   return (
     await query(
-      "select " +
-        accountFields +
-        " from portal_sessions s join portal_accounts a on a.id=s.account_id where s.token=$1 and s.expires_at>now()",
-      [digest(cookie(req))],
+      "select " + accountFields + " from portal_accounts a where a.id=$1",
+      [identity.user],
     )
   )[0];
 }
 async function signIn(res: Response, id: string) {
-  const token = randomBytes(32).toString("hex");
-  await query(
-    "insert into portal_sessions(token,account_id,expires_at) values($1,$2,now()+interval '12 hours')",
-    [digest(token), id],
-  );
+  const token = await createSession({ kind: "portal", tenant: null, user: id });
   await query(
     "update portal_accounts set last_login=now(),last_seen=now() where id=$1",
     [id],
@@ -51,7 +53,7 @@ async function signIn(res: Response, id: string) {
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
     path: "/",
-    maxAge: 12 * 3600000,
+    maxAge: sessionLifetime,
   });
   res.json({ ok: true });
 }
@@ -313,20 +315,16 @@ export function bookingRoutes() {
     res.json({ account: (await account(req)) || null, demo }),
   );
   r.post("/presence", async (req, res) => {
-    const rows = await query(
-      "update portal_sessions set seen=now() where token=$1 and expires_at>now() returning account_id",
-      [digest(cookie(req))],
-    );
-    if (!rows.length) return res.sendStatus(401);
+    const identity = await readSession("portal", cookie(req), true);
+    if (!identity)
+      return res.status(401).json({ error: "Sign in to continue" });
     await query("update portal_accounts set last_seen=now() where id=$1", [
-      rows[0].account_id,
+      identity.user,
     ]);
     res.json({ ok: true });
   });
   r.post("/logout", async (req, res) => {
-    await query("delete from portal_sessions where token=$1", [
-      digest(cookie(req)),
-    ]);
+    await revokeSession("portal", cookie(req));
     res.clearCookie(cookieName, { path: "/" });
     res.json({ ok: true });
   });

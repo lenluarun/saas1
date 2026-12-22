@@ -1,6 +1,6 @@
 import express from "express";
 import { query, transaction, audit } from "./db";
-import { configFor } from "./integrations";
+import { configFor, connections } from "./integrations";
 import { seal, open, digest } from "./crypto";
 export const billToken = (t: string, id: string) =>
   seal({ p: "bill", t, id, exp: Date.now() + 365 * 86400000 });
@@ -79,6 +79,11 @@ export function digitalRoutes() {
       document: b.document,
       total: b.total,
       paid_at: b.paid_at,
+      canPay:
+        !b.paid_at &&
+        b.total > 0 &&
+        b.document.currency === "INR" &&
+        connections(t)["Digital bills (Razorpay)"],
       tenant,
     });
   });
@@ -99,7 +104,10 @@ export function digitalRoutes() {
           accept_partial: false,
           description: b.reference,
           callback_url:
-            (process.env.PUBLIC_BASE_URL || "http://localhost:3000") +
+            (process.env.PUBLIC_BASE_URL || "http://localhost:3000").replace(
+              /\/$/,
+              "",
+            ) +
             "/bill/" +
             req.params.token,
           callback_method: "get",

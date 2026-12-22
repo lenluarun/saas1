@@ -2,6 +2,34 @@
 
 Lenlu BM (Bill Mark) is a multi-tenant commerce workspace for an agency and its retail, e-commerce and event clients. New installations start with an empty workspace and use Indian rupees for pricing, settlement and reporting.
 
+## Start a new deployment
+
+### Docker Compose
+
+Use a host with Node.js 22+, Docker Compose v2, and an HTTPS reverse proxy. From a fresh checkout, replace the example origin with the address customers will use.
+
+```sh
+node deploy/setup.mjs https://billing.example.com
+docker compose up -d --build --wait
+curl --fail http://127.0.0.1:3000/health/ready
+```
+
+The setup command generates private credentials in `.env` and refuses to overwrite an existing file. Keep a secure backup. If configuring it manually, set `PUBLIC_BASE_URL`, `QR_SECRET`, `SETUP_TOKEN` and three independent random hex values for `POSTGRES_PASSWORD`, `MONGO_ROOT_PASSWORD` and `MONGO_PASSWORD`. Database credentials initialize empty volumes only. Changing the file alone will not rotate existing passwords.
+
+1. Forward the HTTPS origin to `127.0.0.1:3000` with the original Host header and streaming responses enabled. Only the web service publishes a port.
+2. Visit `/owner`, enter the private `SETUP_TOKEN`, and choose your business name and owner credentials. The setup form closes when the first workspace is created. Remove the token from the environment after setup and run `docker compose up -d`.
+3. Open **Business details** to set branding and taxes. Use **Create a bill** for an invoice or **Create an event** followed by **Booking office** to publish an event. Configure live gateway credentials separately before accepting online payments.
+
+Use `docker compose logs --tail=60 web` to diagnose startup. Run `docker compose up -d --build --wait` to apply code changes. The named volumes persist across restarts. Keep regular PostgreSQL backups and the matching QR secret. Avoid deleting volumes during upgrades.
+
+### Railway or managed databases
+
+Deploy this repository as a Docker service. `railway.json` sets the readiness check and restart policy for Railway. Add PostgreSQL and MongoDB on the private network. Provide the web service with the PostgreSQL connection as `DATABASE_URL`, the MongoDB connection as `MONGODB_URI`, and `MONGODB_DB=lenlu_bm`. For MongoDB Atlas, use a dedicated user with read/write access only to this database and allow the service's outbound IP. Include the correct authentication database in the URI.
+
+Set `PUBLIC_BASE_URL` to the generated public HTTPS origin, then supply separate random `QR_SECRET` and `SETUP_TOKEN` values (at least 32 characters each) in the hosting secret manager. Open `/owner` as described above. Existing deployments can still bootstrap with `ADMIN_EMAIL` and `ADMIN_PASSWORD` instead of a setup code.
+
+MongoDB stores hashed staff and portal session identifiers, account references, last activity and expiry. The app creates the collection, presence index and 12-hour TTL policy at startup. It checks expiry on each request even before MongoDB removes a document. PostgreSQL retains business records, roles and transactions. Give each installation its own session database. Omit `MONGODB_URI` to keep the original SQL session store. Switching stores requires a new sign-in. A configured MongoDB outage fails readiness and does not switch authentication back to SQL.
+
 ## Booking and billing portals
 
 | Page | Purpose |
@@ -72,7 +100,7 @@ The bootstrap database credential needs permission to create tables, indexes, po
 
 ### Deploy the payment service
 
-Deploy the repository's Dockerfile as a long-running web service behind a public HTTPS origin. Supply the PostgreSQL connection, owner bootstrap credentials, persistent signing secret and gateway credentials through the host's secret manager. The service binds to `PORT` (default 3000). A request to `GET /health/ready` returns 200 when the application can query its database. Keep the service running for payment reconciliation.
+Deploy the repository's Dockerfile as a long-running web service behind a public HTTPS origin. Supply the PostgreSQL connection, owner bootstrap credentials, persistent signing secret and gateway credentials through the host's secret manager. The service binds to `PORT` (default 3000). A request to `GET /health/ready` returns 200 when the application can query PostgreSQL and any configured MongoDB session store. Keep the service running for payment reconciliation.
 
 1. Set `PUBLIC_BASE_URL` to the customer-facing HTTPS origin. Register `/webhooks/bookings/stripe` on that origin in the Stripe live dashboard for `checkout.session.completed` and `checkout.session.expired`. Store its signing secret as `STRIPE_BOOKING_SECRET` and the live account key as `STRIPE_KEY`.
 2. Enable Payment Links for the merchant's Razorpay account. Store the live key ID as `RAZORPAY_KEY` and its paired secret as `RAZORPAY_SECRET`. Digital bills reconcile directly with Razorpay.
@@ -127,7 +155,7 @@ Two disconnected gates can admit the same pass before either receives the other�
 
 ## Verification and deployment limits
 
-The automated tests use temporary databases. Browser verification covered the built service worker, offline cash checkout, offline gate duplicate detection, reconnect sync, receipt QR generation, printing views, inventory batches, the agency console and a mobile viewport. A separate PostgreSQL run verified schema bootstrap, authentication and a concurrent sale retry with one stock deduction.
+Run `npm test` for the isolated regression suite. Set `MONGODB_TEST_URI` to a disposable MongoDB service to run the owner setup and session tests against MongoDB. The test creates and removes a uniquely named test database. Never use production credentials for tests. Browser verification covered the built service worker, offline cash checkout, offline gate duplicate detection, reconnect sync, receipt QR generation, printing views, inventory batches, the agency console and a mobile viewport. A separate PostgreSQL run verified schema bootstrap, authentication and a concurrent sale retry with one stock deduction.
 
 Live provider accounts and physical tills, printers, scales and scanners require commissioning with the merchant’s credentials and equipment. Configure the merchant’s tax registration, invoice fields, currency, rates and jurisdictional rules before issuing statutory invoices. The implementation supports tax-exclusive item slabs, including VAT, sales tax, CGST/SGST and IGST presentation. Country-specific e-invoicing submissions require a local integration.
 
