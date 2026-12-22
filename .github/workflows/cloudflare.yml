@@ -1,0 +1,60 @@
+name: Verify and release Lenlu BM
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lenlu-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Start isolated test replica set
+        run: docker compose up -d --wait mongo-dev
+      - run: npm run build
+      - run: npm test
+      - run: CHROME_PATH="$(which google-chrome)" npm run test:browser
+      - run: npm run edge:build
+      - run: npm run edge:check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lenlu-worker
+          path: .cloudflare/output/
+          include-hidden-files: true
+          retention-days: 3
+  release:
+    if: github.ref == 'refs/heads/main' && vars.LENLU_CUTOVER_READY == 'true'
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: lenlu-worker
+          path: .cloudflare/output/
+      - name: Deploy verified build
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx cf deploy --prebuilt
+      - name: Check release
+        run: |
+          curl -fsS --retry 5 --retry-all-errors https://lenlu-bm.arunesh12307.workers.dev/health/ready | grep -x OK
+          curl -fsS https://lenlu-bm.arunesh12307.workers.dev/api/mode | jq -e '.demo == false and .setup == false'
