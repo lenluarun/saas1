@@ -5,7 +5,7 @@ import { seal, open, digest } from "./crypto";
 export const billToken = (t: string, id: string) =>
   seal({ p: "bill", t, id, exp: Date.now() + 365 * 86400000 });
 async function gateway(t: string, path: string, body?: unknown) {
-  const c = configFor(t);
+  const c = await configFor(t);
   if (!c.RAZORPAY_KEY || !c.RAZORPAY_SECRET)
     throw Error("The merchant has not configured Razorpay");
   const r = await fetch("https://api.razorpay.com/v1/payment_links" + path, {
@@ -41,39 +41,45 @@ export async function reconcileBill(b: any) {
     return;
   if (remote.status === "paid" && remote.amount_paid === b.total)
     await transaction(b.tenant_id, async (q) => {
-      const changed = await q(
-        "update bills set paid_at=now() where id=$1 and gateway_id=$2 and paid_at is null returning id",
-        [b.id, b.gateway_id],
+      const changed = await q.change(
+        "bills",
+        { id: b.id, gateway_id: b.gateway_id, paid_at: null },
+        { $set: { paid_at: new Date() } },
       );
       if (changed.length)
         await audit(q, b.tenant_id, "Razorpay", "bill.paid", b.id);
     });
   else if (["cancelled", "expired"].includes(remote.status))
-    await query(
-      "update bills set gateway_id=null,gateway_url=null,version=version+1 where tenant_id=$1 and id=$2 and gateway_id=$3 and paid_at is null",
-      [b.tenant_id, b.id, b.gateway_id],
+    await query.change(
+      "bills",
+      {
+        tenant_id: b.tenant_id,
+        id: b.id,
+        gateway_id: b.gateway_id,
+        paid_at: null,
+      },
+      { $set: { gateway_id: null, gateway_url: null }, $inc: { version: 1 } },
     );
 }
 export function digitalRoutes() {
   const r = express.Router();
   r.get("/:token", async (req, res) => {
     const { t, id } = open(req.params.token, "bill");
-    let [b] = await query(
-      "select * from bills where tenant_id=$1 and id=$2 and (paid_at is null or paid_at>now()-interval '60 days')",
-      [t, id],
-    );
+    let [b] = await query.find("bills", {
+      tenant_id: t,
+      id: id,
+      $or: [
+        { paid_at: null },
+        { paid_at: { $gt: new Date(Date.now() - 60 * 86400000) } },
+      ],
+    });
     if (!b)
       return res.status(410).json({ error: "Bill expired or unavailable" });
     if (b.gateway_id && !b.paid_at) {
       await reconcileBill(b).catch(() => {});
-      [b] = await query("select * from bills where tenant_id=$1 and id=$2", [
-        t,
-        id,
-      ]);
+      [b] = await query.find("bills", { tenant_id: t, id: id });
     }
-    const [tenant] = await query("select name,brand from tenants where id=$1", [
-      t,
-    ]);
+    const [tenant] = await query.find("tenants", { id: t }, {}, "name brand");
     res.json({
       reference: b.reference,
       document: b.document,
@@ -83,14 +89,14 @@ export function digitalRoutes() {
         !b.paid_at &&
         b.total > 0 &&
         b.document.currency === "INR" &&
-        connections(t)["Digital bills (Razorpay)"],
+        (await connections(t))["Digital bills (Razorpay)"],
       tenant,
     });
   });
   r.post("/:token/pay", async (req, res) => {
     const { t, id } = open(req.params.token, "bill");
     const url = await transaction(t, async (q) => {
-      const [b] = await q("select * from bills where id=$1 for update", [id]);
+      const [b] = await q.find("bills", { id: id });
       if (!b || b.paid_at || b.total <= 0 || b.document.currency !== "INR")
         throw Error("Bill is unavailable for payment");
       if (b.gateway_url) return b.gateway_url;
@@ -125,11 +131,11 @@ export function digitalRoutes() {
         !/^https:\/\//.test(result.short_url)
       )
         throw Error("Unexpected payment link");
-      await q("update bills set gateway_id=$2,gateway_url=$3 where id=$1", [
-        id,
-        result.id,
-        result.short_url,
-      ]);
+      await q.change(
+        "bills",
+        { id: id },
+        { $set: { gateway_id: result.id, gateway_url: result.short_url } },
+      );
       return result.short_url;
     });
     res.json({ url });
@@ -137,31 +143,32 @@ export function digitalRoutes() {
   return r;
 }
 export async function expirePaidBills() {
-  await query("delete from bills where paid_at<=now()-interval '60 days'");
+  await query.archiveBills();
+}
+export async function billMaintenance() {
+  await expirePaidBills();
+  const pending = await query.find(
+    "bills",
+    { paid_at: null, gateway_id: { $ne: null } },
+    { checked_at: 1 },
+    "",
+    20,
+  );
+  for (const b of pending) {
+    await query.change(
+      "bills",
+      { tenant_id: b.tenant_id, id: b.id },
+      { $set: { checked_at: new Date() } },
+    );
+    await reconcileBill(b).catch(() => {});
+  }
 }
 export function maintainBills() {
-  let running = false;
-  async function tick() {
-    if (running) return;
-    running = true;
-    try {
-      await expirePaidBills();
-      const pending = await query(
-        "select * from bills where paid_at is null and gateway_id is not null order by checked_at nulls first limit 20",
-      );
-      for (const b of pending) {
-        await query(
-          "update bills set checked_at=now() where tenant_id=$1 and id=$2",
-          [b.tenant_id, b.id],
-        );
-        await reconcileBill(b).catch(() => {});
-      }
-    } catch {
-      console.error("Bill maintenance unavailable");
-    } finally {
-      running = false;
-    }
-  }
-  void tick();
-  setInterval(tick, 60000).unref();
+  setInterval(
+    () =>
+      billMaintenance().catch(() =>
+        console.error("Bill maintenance unavailable"),
+      ),
+    60000,
+  ).unref();
 }

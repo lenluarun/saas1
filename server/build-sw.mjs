@@ -1,7 +1,8 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-const assets = (await readdir("dist/assets")).map((n) => "/assets/" + n);
-const products = (await readdir("dist/products")).map((n) => "/products/" + n);
+const dist=process.env.EDGE_BUILD?'.cloudflare/output/v1/workers/default/assets':'dist';
+const assets = (await readdir(dist+"/assets")).map((n) => "/assets/" + n);
+const products = (await readdir(dist+"/products")).map((n) => "/products/" + n);
 const list = [
   "/",
   "/mark.svg",
@@ -26,4 +27,4 @@ self.addEventListener('fetch',e=>{
  if(e.request.mode==='navigate'){e.respondWith(fetch(e.request).catch(()=>caches.match('/')));return}
  if(FILES.includes(u.pathname))e.respondWith(caches.match(e.request).then(hit=>hit||fetch(e.request)));
 });`;
-await writeFile("dist/sw.js", sw);
+await writeFile(dist+"/sw.js", sw);

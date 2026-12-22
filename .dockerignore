@@ -16,3 +16,8 @@
 !tailwind.config.cjs
 !tsconfig.json
 !vite.config.ts
+!cloudflare.config.ts
+!edge/
+!edge/**
+!deploy/
+!deploy/**

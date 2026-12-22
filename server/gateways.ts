@@ -15,21 +15,14 @@ export async function orderPayment(
 ) {
   allow(user, ["owner", "manager"]);
   const t = user.tenant_id,
-    c = configFor(t);
-  if (!connections(t)[provider])
+    c = await configFor(t);
+  if (!(await connections(t))[provider])
     throw Error("Configure gateway credentials and webhook secret");
-  const [seller] = await query("select name,brand from tenants where id=$1", [
-    t,
-  ]);
+  const [seller] = await query.find("tenants", { id: t }, {}, "name brand");
   const link = await transaction(t, async (q) => {
-    const [o] = await q("select * from orders where id=$1 for update", [
-      orderId,
-    ]);
+    const [o] = await q.find("orders", { id: orderId });
     if (!o) throw Error("Order unavailable");
-    const [prior] = await q(
-      "select * from gateway_sessions where order_id=$1",
-      [o.id],
-    );
+    const [prior] = await q.find("gateway_sessions", { order_id: o.id });
     if (prior) {
       if (prior.state === "paid") throw Error("Order already paid");
       if (provider !== prior.provider)
@@ -37,28 +30,25 @@ export async function orderPayment(
       return prior;
     }
     const bill = calculate(
-      await q<Product>("select * from products where id=any($1::text[])", [
-        o.items.map((l: any) => l.product_id),
-      ]),
+      await q.find<Product>("products", {
+        id: { $in: o.items.map((l: any) => l.product_id) },
+      }),
       o.items,
     );
     if (bill.total < 1) throw Error("A payment link requires a positive total");
     const id = randomUUID();
-    const [draft] = await q(
-      "insert into gateway_sessions(tenant_id,id,order_id,provider,bill,actor) values($1,$2,$3,$4,$5,$6) returning *",
-      [
-        t,
-        id,
-        o.id,
-        provider,
-        JSON.stringify({
-          ...bill,
-          seller,
-          currency: seller.brand.currency || "INR",
-        }),
-        user.name,
-      ],
-    );
+    const [draft] = await q.insert("gateway_sessions", {
+      tenant_id: t,
+      id: id,
+      order_id: o.id,
+      provider: provider,
+      bill: {
+        ...bill,
+        seller,
+        currency: seller.brand.currency || "INR",
+      },
+      actor: user.name,
+    });
     return draft;
   });
   if (link.url) return { url: link.url };
@@ -134,11 +124,11 @@ export async function orderPayment(
   }
   z.string().url().parse(url);
   await transaction(t, (q) =>
-    q("update gateway_sessions set url=$1,external_id=$2 where id=$3", [
-      url,
-      external,
-      link.id,
-    ]),
+    q.change(
+      "gateway_sessions",
+      { id: link.id },
+      { $set: { url: url, external_id: external } },
+    ),
   );
   return { url };
 }
@@ -169,12 +159,12 @@ export async function gatewayWebhook(req: Request, res: Response) {
   const id =
     provider === "Stripe" ? object?.client_reference_id : object?.reference_id;
   if (typeof id !== "string" || id.length > 64) return res.sendStatus(400);
-  const [draft] = await query(
-    "select * from gateway_sessions where id=$1 and provider=$2",
-    [id, provider],
-  );
+  const [draft] = await query.find("gateway_sessions", {
+    id: id,
+    provider: provider,
+  });
   if (!draft) return res.sendStatus(404);
-  const c = configFor(draft.tenant_id);
+  const c = await configFor(draft.tenant_id);
   if (provider === "Stripe") {
     const header = req.get("stripe-signature") || "",
       timestamp =
@@ -233,66 +223,61 @@ export async function gatewayWebhook(req: Request, res: Response) {
   if (draft.external_id && draft.external_id !== object.id)
     return res.sendStatus(409);
   await transaction(draft.tenant_id, async (q) => {
-    const [row] = await q(
-      "select * from gateway_sessions where id=$1 for update",
-      [id],
-    );
+    const [row] = await q.find("gateway_sessions", { id: id });
     if (row.state === "paid") return;
-    const [o] = await q("select * from orders where id=$1", [row.order_id]),
+    const [o] = await q.find("orders", { id: row.order_id }),
       bill = row.bill;
     const ref = await invoiceNumber(q, row.tenant_id);
-    await q(
-      "insert into sales(tenant_id,id,reference,customer,channel,subtotal,discount,tax,total,cashier,seller) values($1,$2,$3,$4,'E-commerce',$5,$6,$7,$8,$9,$10)",
-      [
-        row.tenant_id,
-        id,
-        ref,
-        o.customer,
-        bill.subtotal,
-        bill.discount,
-        bill.tax,
-        bill.total,
-        row.actor,
-        JSON.stringify(bill.seller || null),
-      ],
-    );
+    await q.insert("sales", {
+      tenant_id: row.tenant_id,
+      id: id,
+      reference: ref,
+      customer: o.customer,
+      channel: "E-commerce",
+      subtotal: bill.subtotal,
+      discount: bill.discount,
+      tax: bill.tax,
+      total: bill.total,
+      cashier: row.actor,
+      seller: bill.seller || null,
+    });
     for (const l of bill.items)
-      await q("insert into sale_lines values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)", [
-        row.tenant_id,
-        id,
-        l.product_id,
-        l.qty,
-        l.name,
-        l.price,
-        l.tax,
-        l.discount,
-        l.tax_amount,
-        l.total,
-      ]);
-    await q("insert into payments values($1,$2,'Card',$3)", [
-      row.tenant_id,
-      id,
-      bill.total,
-    ]);
-    await q(
-      "update gateway_sessions set state='paid',external_id=$2 where id=$1",
-      [id, object.id],
+      await q.insert("sale_lines", {
+        tenant_id: row.tenant_id,
+        sale_id: id,
+        product_id: l.product_id,
+        qty: l.qty,
+        name: l.name,
+        price: l.price,
+        tax: l.tax,
+        discount: l.discount,
+        tax_amount: l.tax_amount,
+        total: l.total,
+      });
+    await q.insert("payments", {
+      tenant_id: row.tenant_id,
+      sale_id: id,
+      method: "Card",
+      amount: bill.total,
+    });
+    await q.change(
+      "gateway_sessions",
+      { id: id },
+      { $set: { state: "paid", external_id: object.id } },
     );
     await audit(q, row.tenant_id, provider, "order.paid", o.id);
-    if (connections(row.tenant_id).Accounting)
-      await q(
-        "insert into outbox(tenant_id,id,kind,payload) values($1,$2,'Accounting',$3)",
-        [
-          row.tenant_id,
-          randomUUID(),
-          JSON.stringify({
-            type: "order.paid",
-            id,
-            order: o.reference,
-            ...bill,
-          }),
-        ],
-      );
+    if ((await connections(row.tenant_id)).Accounting)
+      await q.insert("outbox", {
+        tenant_id: row.tenant_id,
+        id: randomUUID(),
+        kind: "Accounting",
+        payload: {
+          type: "order.paid",
+          id,
+          order: o.reference,
+          ...bill,
+        },
+      });
   });
   void notify(draft.tenant_id);
   res.sendStatus(204);

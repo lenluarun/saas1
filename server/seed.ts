@@ -7,8 +7,8 @@ export const demo =
   process.env.NODE_ENV === "test" && process.env.DEMO_MODE === "true";
 const brand = {
   footer: "Thank you for shopping local.",
-  primary: "#da633b",
-  secondary: "#283e31",
+  primary: "#FFDA24",
+  secondary: "#101114",
   address: "",
   currency: "INR",
   taxSystem: "GST",
@@ -25,16 +25,17 @@ export async function createTenant(
   password: string,
   agency = false,
 ) {
-  await q("INSERT INTO tenants(id,name,slug,brand) VALUES($1,$2,$3,$4)", [
-    id,
-    name,
-    slug,
-    JSON.stringify(brand),
-  ]);
-  await q(
-    "INSERT INTO staff(tenant_id,id,name,email,password,role,agency) VALUES($1,'owner',$2,$3,$4,'owner',$5)",
-    [id, owner, email.toLowerCase(), await hashPassword(password), agency],
-  );
+  await q.insert("tenants", { id: id, name: name, slug: slug, brand: brand });
+  await q.insert("staff", {
+    tenant_id: id,
+    id: "owner",
+    name: owner,
+    email: email.toLowerCase(),
+    password: await hashPassword(password),
+    role: "owner",
+    agency: agency,
+    ...(agency ? { platform_role: "SUPER_ADMIN" } : {}),
+  });
 }
 const goods = [
   ["House Blend Coffee", "coffee", "Pantry", 1850, 12],
@@ -82,14 +83,15 @@ export const ean = (s: string) =>
     10);
 export async function needsSetup(q: Query = query) {
   return (
+    process.env.NODE_ENV !== "production" &&
     !!process.env.SETUP_TOKEN &&
     !demo &&
-    !(await q("select 1 from tenants limit 1")).length
+    !(await q.find("tenants", {}, {}, "id", 1)).length
   );
 }
 
 export async function seed() {
-  if ((await query("select id from tenants limit 1")).length) return;
+  if ((await query.find("tenants", {}, {}, "id", 1)).length) return;
   if (!demo && process.env.SETUP_TOKEN) {
     if (process.env.SETUP_TOKEN.length < 32)
       throw Error("Generate a random SETUP_TOKEN of at least 32 characters");
@@ -117,63 +119,57 @@ export async function seed() {
     );
     if (!demo) return;
     for (const [i, g] of goods.entries()) {
-      await q(
-        "INSERT INTO products(tenant_id,id,name,sku,barcode,symbology,category,price,tax,stock,reorder,unit,image,batch,expiry,promo) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
-        [
-          "maple",
-          "p" + i,
-          g[0],
-          "MM-" + (1001 + i),
-          ean("08400000" + String(i + 1).padStart(4, "0")),
-          "ean13",
-          g[2],
-          g[3],
-          i === 0 || i === 8 || i === 9 ? 825 : 0,
-          g[4],
-          15,
-          i === 5 || i === 7 ? "kg" : "ea",
-          "/products/" + g[1] + ".jpg",
-          "LOT-" + (2401 + i),
-          new Date(Date.now() + (10 + i * 3) * day).toISOString().slice(0, 10),
-          JSON.stringify(
-            i === 9
-              ? { type: "bogo" }
-              : i === 3
-                ? { type: "bundle", count: 3, price: 1100 }
-                : {},
-          ),
-        ],
-      );
+      await q.insert("products", {
+        tenant_id: "maple",
+        id: "p" + i,
+        name: g[0],
+        sku: "MM-" + (1001 + i),
+        barcode: ean("08400000" + String(i + 1).padStart(4, "0")),
+        symbology: "ean13",
+        category: g[2],
+        price: g[3],
+        tax: i === 0 || i === 8 || i === 9 ? 825 : 0,
+        stock: g[4],
+        reorder: 15,
+        unit: i === 5 || i === 7 ? "kg" : "ea",
+        image: "/products/" + g[1] + ".jpg",
+        batch: "LOT-" + (2401 + i),
+        expiry: new Date(Date.now() + (10 + i * 3) * day)
+          .toISOString()
+          .slice(0, 10),
+        promo:
+          i === 9
+            ? { type: "bogo" }
+            : i === 3
+              ? { type: "bundle", count: 3, price: 1100 }
+              : {},
+      });
     }
     for (const [i, name] of names.entries())
-      await q(
-        "INSERT INTO customers(tenant_id,id,name,phone,email,points,wallet) VALUES($1,$2,$3,$4,$5,$6,$7)",
-        [
-          "maple",
-          "c" + i,
-          name,
-          "+1212555" + (1010 + i),
-          name.toLowerCase().replace(" ", ".") + "@example.com",
-          70 + i * 9,
-          5000,
-        ],
-      );
-    await q(
-      "INSERT INTO events VALUES('maple','ev1','Winter Makers Market','Orchard Hall',$1,$2,$3)",
-      [
-        new Date(Date.now() - day),
-        new Date(Date.now() + 7 * day),
-        JSON.stringify([
-          { name: "General Admission", price: 1500, capacity: 250, group: 1 },
-          { name: "VIP", price: 4000, capacity: 50, group: 1 },
-          { name: "Group Pass", price: 4500, capacity: 50, group: 4 },
-        ]),
+      await q.insert("customers", {
+        tenant_id: "maple",
+        id: "c" + i,
+        name: name,
+        phone: "+1212555" + (1010 + i),
+        email: name.toLowerCase().replace(" ", ".") + "@example.com",
+        points: 70 + i * 9,
+        wallet: 5000,
+      });
+    await q.insert("events", {
+      tenant_id: "maple",
+      id: "ev1",
+      name: "Winter Makers Market",
+      venue: "Orchard Hall",
+      starts_at: new Date(Date.now() - day),
+      ends_at: new Date(Date.now() + 7 * day),
+      tiers: [
+        { name: "General Admission", price: 1500, capacity: 250, group: 1 },
+        { name: "VIP", price: 4000, capacity: 50, group: 1 },
+        { name: "Group Pass", price: 4500, capacity: 50, group: 4 },
       ],
-    );
-    await q(
-      "insert into lots(tenant_id,id,product_id,batch,expiry,quantity) select tenant_id,id,id,batch,expiry,stock from products where tenant_id='maple'",
-    );
-    const products = await q<Product>("select * from products");
+    });
+    await q.seedLots();
+    const products = await q.find<Product>("products");
     let rng = 829;
     const rand = () => {
       rng = (rng * 16807) % 2147483647;
@@ -229,32 +225,21 @@ export async function seed() {
         });
       }
     }
-    await q(
-      "INSERT INTO sales(tenant_id,id,reference,customer_id,customer,channel,created_at,subtotal,tax,discount,total,cashier) SELECT 'maple',* FROM jsonb_to_recordset($1) x(id text,reference text,customer_id text,customer text,channel text,created_at timestamptz,subtotal int,tax int,discount int,total int,cashier text)",
-      [JSON.stringify(sales)],
-    );
-    await q(
-      "INSERT INTO sale_lines SELECT 'maple',* FROM jsonb_to_recordset($1) x(sale_id text,product_id text,qty real,name text,price int,tax int,discount int,tax_amount int,total int)",
-      [JSON.stringify(lines)],
-    );
-    await q(
-      "INSERT INTO payments SELECT 'maple',* FROM jsonb_to_recordset($1) x(sale_id text,method text,amount int)",
-      [JSON.stringify(payments)],
-    );
+    await q.seedMany("sales", sales);
+    await q.seedMany("sale_lines", lines);
+    await q.seedMany("payments", payments);
     for (let i = 0; i < 6; i++)
-      await q(
-        "INSERT INTO orders(tenant_id,id,reference,customer,address,tracking,items) values('maple',$1,$2,$3,$4,$5,$6)",
-        [
-          "o" + i,
-          "ORD-" + (1052 + i),
-          names[i],
-          12 + i * 8 + " Spring Street, New York, NY",
-          "TM10000" + i,
-          JSON.stringify([
-            { product_id: "p" + i, qty: 1 },
-            { product_id: "p8", qty: 2 },
-          ]),
+      await q.insert("orders", {
+        tenant_id: "maple",
+        id: "o" + i,
+        reference: "ORD-" + (1052 + i),
+        customer: names[i],
+        address: 12 + i * 8 + " Spring Street, New York, NY",
+        tracking: "TM10000" + i,
+        items: [
+          { product_id: "p" + i, qty: 1 },
+          { product_id: "p8", qty: 2 },
         ],
-      );
+      });
   });
 }

@@ -3,10 +3,13 @@ import nodemailer from "nodemailer";
 import { query, transaction } from "./db";
 import { configFor } from "./provider-config";
 export { configFor } from "./provider-config";
-export function connections(tenant = "maple") {
-  const c = configFor(tenant);
+export async function connections(tenant = "maple") {
+  const c = await configFor(tenant);
   return {
-    "Event tickets (Stripe)": !!(c.STRIPE_KEY && (c.STRIPE_BOOKING_SECRET || c.STRIPE_WEBHOOK_SECRET)),
+    "Event tickets (Stripe)": !!(
+      c.STRIPE_KEY &&
+      (c.STRIPE_BOOKING_SECRET || c.STRIPE_WEBHOOK_SECRET)
+    ),
     "Digital bills (Razorpay)": !!(c.RAZORPAY_KEY && c.RAZORPAY_SECRET),
     Stripe: !!(c.STRIPE_KEY && c.STRIPE_WEBHOOK_SECRET),
     Razorpay: !!(
@@ -28,17 +31,15 @@ async function send(url: string, init: RequestInit) {
 }
 async function deliver(row: any) {
   const p = row.payload,
-    c = connections(row.tenant_id),
-    env = configFor(row.tenant_id);
+    c = await connections(row.tenant_id),
+    env = await configFor(row.tenant_id);
   if (row.kind === "Email" && c.Email) {
-    await nodemailer
-      .createTransport(env.SMTP_URL!)
-      .sendMail({
-        from: env.MAIL_FROM,
-        to: p.to,
-        subject: p.subject,
-        text: p.message,
-      });
+    await nodemailer.createTransport(env.SMTP_URL!).sendMail({
+      from: env.MAIL_FROM,
+      to: p.to,
+      subject: p.subject,
+      text: p.message,
+    });
     return;
   }
   if (row.kind === "SMS" && c.SMS) {
@@ -106,36 +107,36 @@ async function deliver(row: any) {
   }
   throw Error("Provider unavailable");
 }
-export function startWorker() {
-  let busy = false;
-  const timer = setInterval(async () => {
-    if (busy) return;
-    busy = true;
+export async function dispatchJobs() {
+  const rows = await transaction(null, (q) => q.claimJobs());
+  for (const r of rows) {
     try {
-      const rows = await transaction(null, (q) =>
-        q(
-          "UPDATE outbox SET state='sending', next_attempt=now()+interval '2 minutes' WHERE (tenant_id,id) IN (SELECT tenant_id,id FROM outbox WHERE state IN ('pending','sending') AND next_attempt<=now() AND attempts<8 ORDER BY next_attempt LIMIT 10 FOR UPDATE SKIP LOCKED) RETURNING *",
-        ),
+      await deliver(r);
+      await query.change(
+        "outbox",
+        { tenant_id: r.tenant_id, id: r.id, state: "sending", lease: r.lease },
+        { $set: { state: "sent" } },
       );
-      for (const r of rows) {
-        try {
-          await deliver(r);
-          await query(
-            "update outbox set state='sent' where tenant_id=$1 and id=$2",
-            [r.tenant_id, r.id],
-          );
-        } catch {
-          await query(
-            "update outbox set state=case when attempts>=7 then 'failed' else 'pending' end,attempts=attempts+1,next_attempt=now()+($3 * interval '1 minute') where tenant_id=$1 and id=$2",
-            [r.tenant_id, r.id, Math.min(128, 2 ** r.attempts)],
-          );
-        }
-      }
     } catch {
-      console.error("Delivery worker unavailable");
-    } finally {
-      busy = false;
+      await query.change(
+        "outbox",
+        { tenant_id: r.tenant_id, id: r.id, state: "sending", lease: r.lease },
+        {
+          $inc: { attempts: 1 },
+          $set: {
+            state: r.attempts >= 7 ? "failed" : "pending",
+            next_attempt: new Date(
+              Date.now() + 60000 * Math.min(128, 2 ** r.attempts),
+            ),
+          },
+        },
+      );
     }
-  }, 15000);
-  timer.unref();
+  }
+}
+export function startWorker() {
+  setInterval(
+    () => dispatchJobs().catch(() => console.error("Outbox unavailable")),
+    15000,
+  ).unref();
 }

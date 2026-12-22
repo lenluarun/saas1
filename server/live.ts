@@ -1,36 +1,34 @@
 import { EventEmitter } from "node:events";
 import type { Request, Response } from "express";
-import pg from "pg";
+
 import { readSession } from "./sessions";
-import { query } from "./db";
+import { db } from "./db";
 const changes = new EventEmitter();
 changes.setMaxListeners(0);
 export async function notify(tenant: string) {
   changes.emit(tenant);
-  if (process.env.DATABASE_URL)
-    await query("select pg_notify('tillmark_changes',$1)", [tenant]).catch(
-      () => {},
-    );
+  await db
+    .collection("changes")
+    .updateOne({ tenant }, { $inc: { version: 1 } }, { upsert: true })
+    .catch(() => {});
 }
 export function listenDatabase() {
-  if (!process.env.DATABASE_URL) return;
-  const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
-  let closed = false;
-  const retry = () => {
-    if (closed) return;
-    closed = true;
-    client.end().catch(() => {});
-    setTimeout(listenDatabase, 5000).unref();
-  };
-  client.on("error", retry);
-  client.on("end", retry);
-  client.on("notification", (m) => {
-    if (m.channel === "tillmark_changes" && m.payload) changes.emit(m.payload);
-  });
-  client
-    .connect()
-    .then(() => client.query("LISTEN tillmark_changes"))
-    .catch(retry);
+  const versions = new Map<string, number>();
+  setInterval(async () => {
+    const active = changes.eventNames().map(String);
+    if (!active.length) return;
+    try {
+      for (const row of await db
+        .collection("changes")
+        .find({ tenant: { $in: active } })
+        .toArray()) {
+        if (versions.get(row.tenant) !== row.version) changes.emit(row.tenant);
+        versions.set(row.tenant, row.version);
+      }
+    } catch {
+      console.error("Live refresh unavailable");
+    }
+  }, 5000).unref();
 }
 export function stream(req: Request, res: Response) {
   const tenant = res.locals.tenant.id,

@@ -1,33 +1,7 @@
-import { randomBytes } from "node:crypto";
-import { writeFile } from "node:fs/promises";
-
-const url = new URL(process.argv[2] || "https://localhost");
-if (url.protocol !== "https:" || url.href !== url.origin + "/")
-  throw Error(
-    "Enter only the HTTPS origin, for example https://billing.example.com",
-  );
-
-const secret = () => randomBytes(32).toString("hex");
-const config = [
-  "PUBLIC_BASE_URL=" + url.origin,
-  "SETUP_TOKEN=" + randomBytes(24).toString("base64url"),
-  "QR_SECRET=" + secret(),
-  "POSTGRES_PASSWORD=" + secret(),
-  "MONGO_ROOT_PASSWORD=" + secret(),
-  "MONGO_PASSWORD=" + secret(),
-];
-try {
-  await writeFile(".env", config.join("\n") + "\n", {
-    flag: "wx",
-    mode: 0o600,
-  });
-  console.log(
-    "Saved .env. Keep a private backup and use SETUP_TOKEN at /owner.",
-  );
-} catch (error) {
-  if (error.code !== "EEXIST") throw error;
-  console.error(
-    "Kept your existing .env. See the Docker instructions in README.md.",
-  );
-  process.exitCode = 1;
-}
+import { randomBytes } from 'node:crypto'
+import {writeFile} from 'node:fs/promises'
+const email=process.argv[2]
+if(!email||!/^[^\s@]+@[^\s@]+$/.test(email))throw Error('Supply a local owner email address')
+const secret=()=>randomBytes(36).toString('base64url')
+await writeFile('.env',['MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0','MONGODB_DB=lenlu_bm','PUBLIC_BASE_URL=http://localhost:3000','QR_SECRET='+secret(),'ADMIN_EMAIL='+email,'ADMIN_PASSWORD='+secret()].join('\n'),{flag:'wx',mode:0o600})
+console.log('Local configuration saved privately in .env')

@@ -1,57 +1,662 @@
-import pg from "pg";
-import { PGlite } from "@electric-sql/pglite";
-import { mkdir, readFile } from "node:fs/promises";
-import path from "node:path";
-export type Query = <T = any>(sql: string, params?: any[]) => Promise<T[]>;
-if (process.env.NODE_ENV === "production") {
-  if (!process.env.DATABASE_URL)
-    throw Error("Set DATABASE_URL to the production PostgreSQL database");
-  if (
-    !process.env.PUBLIC_BASE_URL ||
-    new URL(process.env.PUBLIC_BASE_URL).protocol !== "https:"
-  )
-    throw Error("Set PUBLIC_BASE_URL to the HTTPS application origin");
+import { MongoClient, type ClientSession, type Document } from "mongodb";
+import { randomUUID } from "node:crypto";
+import { initialize, keys } from "./schema";
+
+const test = process.env.NODE_ENV === "test";
+export const dataDir = process.env.DATA_DIR || ".data/live";
+const uri = test
+  ? process.env.MONGODB_TEST_URI || "mongodb://127.0.0.1:27017/?replicaSet=rs0"
+  : process.env.MONGODB_URI;
+if (!uri) throw Error("Set MONGODB_URI for a replica set");
+const production =
+  process.env.NODE_ENV === "production" &&
+  !(
+    process.env.EDGE_LOCAL === "1" &&
+    uri === "mongodb://127.0.0.1:27017/?replicaSet=rs0"
+  );
+if (
+  production &&
+  (!process.env.PUBLIC_BASE_URL?.startsWith("https://") ||
+    !uri.startsWith("mongodb+srv://") ||
+    /tls=false|ssl=false|invalidcertificates=true|insecure=true/i.test(uri))
+)
+  throw Error("HTTPS and secure Atlas connection required");
+export const client = new MongoClient(uri, {
+  appName: "lenlu-bm",
+  maxPoolSize: 15,
+  serverSelectionTimeoutMS: 8000,
+  waitQueueTimeoutMS: 5000,
+  ignoreUndefined: true,
+  ...(production ? { tls: true } : {}),
+});
+export const db = client.db(
+  test
+    ? "lenlu_test_" + randomUUID().replaceAll("-", "")
+    : process.env.MONGODB_DB || "lenlu_bm",
+);
+if (test) await initialize(db);
+export const dayStart = (days = 0) =>
+  new Date(
+    (Math.floor((Date.now() + 19800000) / 86400000) - days) * 86400000 -
+      19800000,
+  );
+function defaults(table: string): Document {
+  const values: Record<string, Document> = {
+    tenants: {
+      status: "active",
+      plan: "Free",
+      monthly_fee: 0,
+      features: { retail: true, events: true, commerce: true },
+    },
+    staff: { agency: false, department: "all" },
+    customers: { points: 0, wallet: 0 },
+    sales: {
+      created_at: new Date(),
+      status: "Completed",
+      loyalty_claimed: false,
+    },
+    products: {
+      catalog_kind: "retail",
+      promo: {},
+      batch: "",
+      image: "",
+      unit: "ea",
+      tax: 0,
+    },
+    orders: { status: "Awaiting packing", packed: {}, created_at: new Date() },
+    tickets: { holder: "", used_at: null, gate: null },
+    gateway_sessions: { state: "pending" },
+    bookings: { passes: [] },
+    bills: { updated_at: new Date(), paid_at: null },
+    outbox: { state: "pending", attempts: 0, next_attempt: new Date() },
+  };
+  return values[table] || {};
 }
-export const dataDir = path.resolve(process.env.DATA_DIR || ".data/live");
-await mkdir(dataDir, { recursive: true });
-const pool = process.env.DATABASE_URL
-  ? new pg.Pool({ connectionString: process.env.DATABASE_URL })
-  : null;
-const local = pool ? null : new PGlite(path.join(dataDir, "postgres"));
-const schema = await readFile(new URL("./schema.sql", import.meta.url), "utf8");
-if (pool) await pool.query(schema);
-else await local!.exec(schema);
-export const query: Query = async (sql, params = []) =>
-  pool
-    ? (await pool.query(sql, params)).rows
-    : (await local!.query(sql, params)).rows;
+const projection = (fields: string) => ({
+  _id: 0,
+  ...Object.fromEntries(
+    fields
+      .split(" ")
+      .filter(Boolean)
+      .map((k) => [k, 1]),
+  ),
+});
+export class Query {
+  constructor(
+    private readonly tenant: string | null,
+    private readonly session?: ClientSession,
+  ) {}
+  private where(table: string, filter: Document) {
+    if (!Object.hasOwn(keys, table)) throw Error("Unknown collection");
+    if (this.tenant === null) return filter;
+    if (
+      !keys[table].some((k) => k.startsWith("tenant_id")) ||
+      (filter.tenant_id !== undefined && filter.tenant_id !== this.tenant)
+    )
+      throw Error("Tenant scope violation");
+    return { ...filter, tenant_id: this.tenant };
+  }
+  async ping() {
+    await db.command({ ping: 1 });
+  }
+  async find<T = any>(
+    table: string,
+    filter: Document = {},
+    sort: Record<string, 1 | -1> = {},
+    fields = "",
+    limit = 0,
+  ): Promise<T[]> {
+    return (await db
+      .collection(table)
+      .find(this.where(table, filter), {
+        session: this.session,
+        projection: projection(fields),
+        sort,
+        limit,
+      })
+      .toArray()) as T[];
+  }
+  private async limit(table: string) {
+    const bucket = ["sales", "bills"].includes(table) ? "invoices" : table;
+    if (
+      !this.tenant ||
+      ![
+        "staff",
+        "branches",
+        "products",
+        "tickets",
+        "events",
+        "invoices",
+      ].includes(bucket)
+    )
+      return;
+    const session = this.session;
+    const t = await db
+      .collection("tenants")
+      .findOne({ id: this.tenant }, { session });
+    if (!t) throw Error("Business unavailable");
+    const plan = await db
+      .collection("plans")
+      .findOne({ name: t.plan }, { session });
+    const limit = plan?.limits?.[bucket];
+    if (limit == null) return;
+    // Write conflict forces concurrent claims for the same allowance to retry.
+    await db
+      .collection("tenants")
+      .updateOne(
+        { id: this.tenant },
+        { $inc: { quotaRevision: 1 } },
+        { session },
+      );
+    let used = 0;
+    for (const k of bucket === "invoices"
+      ? ["bills", "sales", "bill_archive"]
+      : [table])
+      used += await db
+        .collection(k)
+        .countDocuments(
+          {
+            tenant_id: this.tenant,
+            ...(k === "products" ? { catalog_kind: "retail" } : {}),
+          },
+          { session },
+        );
+    if (used >= limit) throw Error("Plan limit reached for " + bucket);
+  }
+  async insert(table: string, data: Document): Promise<any[]> {
+    await this.limit(table);
+    const doc = this.where(table, { ...defaults(table), ...data });
+    if (table === "events") {
+      doc.starts_at = new Date(doc.starts_at);
+      doc.ends_at = new Date(doc.ends_at);
+    }
+    await db.collection(table).insertOne({ ...doc }, { session: this.session });
+    return [doc];
+  }
+  async insertOnce(table: string, key: Document, values: Document) {
+    if (
+      !["staff", "operations", "products", "returns"].includes(table) ||
+      Object.hasOwn(values, "tenant_id")
+    )
+      throw Error("Tenant scope violation");
+
+    const r = await db
+      .collection(table)
+      .updateOne(
+        this.where(table, key),
+        { $setOnInsert: values },
+        { session: this.session, upsert: true },
+      );
+    return r.upsertedCount ? [key] : [];
+  }
+  async change(
+    table: string,
+    filter: Document,
+    update: Document | Document[],
+    upsert = false,
+  ): Promise<any[]> {
+    if (table === "audit") throw Error("Permission denied");
+    for (const stage of Array.isArray(update) ? update : [update])
+      for (const [op, fields] of Object.entries(stage)) {
+        if (
+          !["$set", "$setOnInsert", "$inc", "$unset"].includes(op) ||
+          Object.keys(fields as object).some(
+            (k) => k.split(".")[0] === "tenant_id",
+          )
+        )
+          throw Error("Tenant scope violation");
+      }
+    const doc = await db
+      .collection(table)
+      .findOneAndUpdate(this.where(table, filter), update, {
+        session: this.session,
+        returnDocument: "after",
+        projection: { _id: 0 },
+        upsert,
+      });
+    return doc ? [doc] : [];
+  }
+  private async aggregate(
+    table: string,
+    filter: Document,
+    stages: Document[],
+  ): Promise<any[]> {
+    return db
+      .collection(table)
+      .aggregate([{ $match: this.where(table, filter) }, ...stages], {
+        session: this.session,
+      })
+      .toArray();
+  }
+  private join(
+    from: string,
+    local: string,
+    foreign: string,
+    as: string,
+    fields = "",
+  ) {
+    return {
+      $lookup: {
+        from,
+        localField: local,
+        foreignField: foreign,
+        let: { tenant: "$tenant_id" },
+        pipeline: [
+          { $match: { $expr: { $eq: ["$tenant_id", "$$tenant"] } } },
+          { $project: projection(fields) },
+        ],
+        as,
+      },
+    };
+  }
+  async sales(filter: Document) {
+    return this.aggregate("sales", filter, [
+      { $sort: { created_at: -1 } },
+      this.join("sale_lines", "id", "sale_id", "items"),
+      this.join("payments", "id", "sale_id", "payments", "method amount"),
+      { $project: { _id: 0, "items.tenant_id": 0, "items.sale_id": 0 } },
+    ]);
+  }
+  async events() {
+    return this.aggregate("events", {}, [
+      { $sort: { starts_at: -1 } },
+      this.join("tickets", "id", "event_id", "entries", "admit used_at"),
+      {
+        $set: {
+          issued: { $sum: "$entries.admit" },
+          admitted: {
+            $sum: {
+              $map: {
+                input: "$entries",
+                in: { $cond: ["$$this.used_at", "$$this.admit", 0] },
+              },
+            },
+          },
+        },
+      },
+      { $unset: ["entries", "_id"] },
+    ]);
+  }
+  async orders() {
+    return this.aggregate("orders", {}, [
+      { $sort: { created_at: -1, reference: -1 } },
+      this.join("gateway_sessions", "id", "order_id", "gateway", "state"),
+      {
+        $set: {
+          payment_state: { $ifNull: [{ $first: "$gateway.state" }, "unpaid"] },
+        },
+      },
+      { $unset: ["_id", "gateway"] },
+    ]);
+  }
+  async takeHold(id: string) {
+    const r = await db
+      .collection("holds")
+      .findOneAndDelete(this.where("holds", { id }), {
+        session: this.session,
+        projection: { _id: 0 },
+      });
+    return r ? [r] : [];
+  }
+  async stock(id: string, n: number) {
+    if (
+      !(
+        await this.change("products", { id }, [
+          { $set: { stock: { $round: [{ $add: ["$stock", n] }, 3] } } },
+        ])
+      ).length
+    )
+      throw Error("Product unavailable");
+  }
+  async adjustLot(id: string, n: number) {
+    await this.change("lots", { id }, [
+      { $set: { quantity: { $round: [{ $add: ["$quantity", n] }, 3] } } },
+    ]);
+  }
+  async lots(product_id: string, expired: boolean) {
+    const today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+    return this.aggregate(
+      "lots",
+      {
+        product_id,
+        quantity: { $gt: 0 },
+        ...(!expired
+          ? { $or: [{ expiry: null }, { expiry: { $gte: today } }] }
+          : {}),
+      },
+      [
+        { $set: { sortDate: { $ifNull: ["$expiry", "9999-12-31"] } } },
+        { $sort: { sortDate: 1, id: 1 } },
+      ],
+    );
+  }
+  async saveProduct(table: string, data: Document) {
+    const { tenant_id, id, ...fields } = data;
+    if (!(await this.find(table, { id })).length) await this.limit("products");
+    const missing = defaults(table);
+    for (const k in fields) delete missing[k];
+    return this.change(
+      table,
+      { tenant_id, id, catalog_kind: "retail" },
+      { $set: fields, $setOnInsert: missing },
+      true,
+    );
+  }
+  async ensureTicketProduct(table: string, data: Document) {
+    const { tenant_id, id, ...fields } = data;
+    return this.insertOnce(
+      table,
+      { tenant_id, id },
+      { ...defaults(table), ...fields },
+    );
+  }
+  async capacity(event_id: string, tier: string, held: boolean) {
+    const [row] = await this.aggregate(
+      held ? "bookings" : "tickets",
+      {
+        event_id,
+        tier,
+        ...(held
+          ? {
+              state: "reserved",
+              $or: [
+                { provider: "stripe" },
+                { expires_at: { $gt: new Date() } },
+              ],
+            }
+          : {}),
+      },
+      [
+        {
+          $group: {
+            _id: null,
+            n: {
+              $sum: held ? { $multiply: ["$quantity", "$admit"] } : "$admit",
+            },
+          },
+        },
+      ],
+    );
+    return [row || { n: 0 }];
+  }
+  // Serialize competing reservations even when their booking IDs differ.
+  async lockEvent(id: string, publicOnly = false) {
+    const rows = await this.change("events", { id }, { $inc: { revision: 1 } });
+    if (rows.length && publicOnly)
+      rows[0].published = !!(
+        await this.find("event_listings", { event_id: id, published: true })
+      ).length;
+    return rows;
+  }
+  async ticket(filter: Document, fields = "") {
+    return this.aggregate("tickets", filter, [
+      this.join("events", "event_id", "id", "event", "starts_at ends_at"),
+      { $unwind: "$event" },
+      { $replaceWith: { $mergeObjects: ["$$ROOT", "$event"] } },
+      { $unset: ["event", "_id"] },
+      ...(fields
+        ? [{ $project: projection(fields + " starts_at ends_at") }]
+        : []),
+    ]);
+  }
+  async publish({ id, ...fields }: any) {
+    if (!(await this.find("events", { id })).length)
+      throw Error("Unknown event");
+    await this.change(
+      "event_listings",
+      { event_id: id },
+      { $set: fields },
+      true,
+    );
+  }
+  async listings() {
+    return this.aggregate("events", {}, [
+      { $sort: { starts_at: 1 } },
+      this.join("event_listings", "id", "event_id", "listing"),
+      {
+        $replaceWith: {
+          $mergeObjects: [
+            { published: false },
+            "$$ROOT",
+            { $first: "$listing" },
+          ],
+        },
+      },
+      {
+        $project: projection(
+          "id name venue category description cover published",
+        ),
+      },
+    ]);
+  }
+  async programme() {
+    const disabled = await db
+      .collection("plans")
+      .distinct("name", { "features.events": false });
+    return this.aggregate("events", { ends_at: { $gt: new Date() } }, [
+      { $sort: { starts_at: 1, name: 1 } },
+      this.join("event_listings", "id", "event_id", "listing"),
+      { $unwind: "$listing" },
+      { $match: { "listing.published": true } },
+      {
+        $lookup: {
+          from: "tenants",
+          localField: "tenant_id",
+          foreignField: "id",
+          as: "business",
+        },
+      },
+      { $unwind: "$business" },
+      {
+        $match: {
+          "business.features.events": true,
+          "business.status": "active",
+          "business.plan": { $nin: disabled },
+          $or: [
+            { "business.expires": null },
+            { "business.expires": { $gt: new Date() } },
+          ],
+        },
+      },
+      {
+        $project: {
+          ...projection("id tenant_id name venue starts_at ends_at tiers"),
+          category: "$listing.category",
+          description: "$listing.description",
+          cover: "$listing.cover",
+          organizer: "$business.name",
+          currency: { $ifNull: ["$business.brand.currency", "INR"] },
+        },
+      },
+    ]);
+  }
+  async bookings(account_id: string, received: boolean) {
+    const filter = received
+      ? {
+          id: {
+            $in: (
+              await this.find("pass_claims", { claimed_by: account_id })
+            ).map((x) => x.booking_id),
+          },
+        }
+      : { account_id };
+    return this.aggregate("bookings", filter, [
+      { $sort: { created_at: -1 } },
+      this.join(
+        "events",
+        "event_id",
+        "id",
+        "event",
+        "name venue starts_at ends_at",
+      ),
+      { $unwind: "$event" },
+      { $replaceWith: { $mergeObjects: ["$$ROOT", "$event"] } },
+      {
+        $project: projection(
+          "id tenant_id event_id tier quantity unit_price currency state provider passes created_at checkout_url invoice_id name venue starts_at ends_at expires_at",
+        ),
+      },
+    ]);
+  }
+  async bookingReport() {
+    return this.aggregate("bookings", {}, [
+      { $sort: { created_at: -1 } },
+      { $limit: 200 },
+      this.join("events", "event_id", "id", "event", "name"),
+      {
+        $project: {
+          ...projection("id quantity tier state currency created_at"),
+          buyer: "$buyer.name",
+          company: "$buyer.company",
+          name: { $first: "$event.name" },
+          total: { $multiply: ["$quantity", "$unit_price"] },
+        },
+      },
+    ]);
+  }
+  async roster(
+    tenant_id: string,
+    department: string,
+    id: string,
+    events: boolean,
+  ) {
+    const fields = "id name role last_login last_seen";
+    const staff = await this.find(
+      "staff",
+      {
+        tenant_id,
+        ...(department === "all" ? {} : { $or: [{ department }, { id }] }),
+      },
+      {},
+      fields,
+    );
+    const ids = events
+      ? (await this.find("bookings", { tenant_id }, {}, "account_id")).map(
+          (b) => b.account_id,
+        )
+      : [];
+    const people = await this.find(
+      "portal_accounts",
+      { id: { $in: ids } },
+      {},
+      fields,
+    );
+    return [
+      ...staff.map((r) => ({ ...r, id: "staff/" + r.id })),
+      ...people.map((r) => ({ ...r, id: "portal/" + r.id })),
+    ];
+  }
+  async businesses() {
+    const totals = await this.aggregate("sales", {}, [
+      {
+        $group: {
+          _id: "$tenant_id",
+          transactions: { $sum: 1 },
+          volume: {
+            $sum: { $cond: [{ $eq: ["$status", "Refunded"] }, 0, "$total"] },
+          },
+        },
+      },
+    ]);
+    const map = new Map(totals.map(({ _id, ...rest }) => [_id, rest]));
+    return (await this.find("tenants", {}, { name: 1 })).map((t) => ({
+      ...t,
+      transactions: 0,
+      volume: 0,
+      ...map.get(t.id),
+    }));
+  }
+  async claimJobs() {
+    const rows = await this.find(
+      "outbox",
+      {
+        state: { $in: ["sending", "pending"] },
+        attempts: { $lt: 8 },
+        next_attempt: { $lte: new Date() },
+      },
+      { next_attempt: 1 },
+      "",
+      10,
+    );
+    for (const row of rows) {
+      row.lease = randomUUID();
+      await this.change(
+        "outbox",
+        { tenant_id: row.tenant_id, id: row.id },
+        {
+          $set: {
+            lease: row.lease,
+            state: "sending",
+            next_attempt: new Date(Date.now() + 120000),
+          },
+        },
+      );
+    }
+    return rows;
+  }
+  async archiveBills() {
+    await transaction(null, async (q) => {
+      const due = await q.find(
+        "bills",
+        { paid_at: { $lte: new Date(Date.now() - 60 * 86400000) } },
+        { paid_at: 1 },
+        "",
+        10,
+      );
+      for (const bill of due) {
+        await q.insert("bill_archive", bill);
+        await db
+          .collection("bills")
+          .deleteOne(
+            { tenant_id: bill.tenant_id, id: bill.id },
+            { session: q.session },
+          );
+      }
+    });
+  }
+  async seedLots() {
+    if (!test) throw Error("Test only");
+    for (const p of await this.find("products", { tenant_id: "maple" }))
+      await this.insert("lots", {
+        tenant_id: "maple",
+        id: p.id,
+        product_id: p.id,
+        batch: p.batch,
+        expiry: p.expiry,
+        quantity: p.stock,
+      });
+  }
+  async seedMany(table: string, rows: Document[]) {
+    if (!test) throw Error("Test only");
+    await db.collection(table).insertMany(
+      rows.map((r) => ({
+        ...defaults(table),
+        ...r,
+        tenant_id: "maple",
+        ...(r.created_at ? { created_at: new Date(r.created_at) } : {}),
+      })),
+      { session: this.session },
+    );
+  }
+  async productBalance(sku: string) {
+    return this.aggregate("products", { sku }, [
+      this.join("lots", "id", "product_id", "lots"),
+      { $set: { quantity: { $sum: "$lots.quantity" } } },
+    ]);
+  }
+}
+export const query = new Query(null);
 export async function transaction<T>(
   tenant: string | null,
   fn: (q: Query) => Promise<T>,
 ): Promise<T> {
-  async function run(q: Query) {
-    if (tenant) {
-      await q("SELECT set_config('app.tenant_id',$1,true)", [tenant]);
-      await q("SET LOCAL ROLE tillmark_tenant");
-    }
-    return fn(q);
-  }
-  if (!pool)
-    return local!.transaction(async (tx) =>
-      run(async (s, p = []) => (await tx.query(s, p)).rows as any[]),
-    );
-  const c = await pool.connect();
-  try {
-    await c.query("BEGIN");
-    const x = await run(async (s, p) => (await c.query(s, p)).rows);
-    await c.query("COMMIT");
-    return x;
-  } catch (e) {
-    await c.query("ROLLBACK");
-    throw e;
-  } finally {
-    c.release();
-  }
+  if (tenant !== null && !tenant) throw Error("Tenant scope required");
+  return client.withSession((session) =>
+    session.withTransaction(() => fn(new Query(tenant, session)), {
+      readConcern: { level: "snapshot" },
+      writeConcern: { w: "majority" },
+    }),
+  );
 }
 export async function audit(
   q: Query,
@@ -60,8 +665,12 @@ export async function audit(
   action: string,
   subject: string,
 ) {
-  await q(
-    "INSERT INTO audit(tenant_id,actor,action,subject) VALUES($1,$2,$3,$4)",
-    [t, who, action, subject],
-  );
+  await q.insert("audit", {
+    tenant_id: t,
+    id: randomUUID(),
+    actor: who,
+    action,
+    subject,
+    created_at: new Date(),
+  });
 }

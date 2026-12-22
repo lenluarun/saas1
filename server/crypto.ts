@@ -8,7 +8,7 @@ import {
   scrypt as derive,
 } from "node:crypto";
 import { promisify } from "node:util";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { dataDir } from "./db";
 const scrypt = promisify(derive);
@@ -18,8 +18,9 @@ async function secret() {
       throw Error("QR_SECRET needs at least 32 bytes");
     return process.env.QR_SECRET;
   }
-  if (process.env.DATABASE_URL || process.env.NODE_ENV === "production")
+  if (process.env.NODE_ENV === "production")
     throw Error("Configure QR_SECRET for production");
+  await mkdir(dataDir, { recursive: true });
   const f = path.join(dataDir, "secret");
   try {
     return await readFile(f, "utf8");
@@ -95,4 +96,23 @@ export async function checkPassword(p: string, h: string) {
     (await scrypt(p, s, 64)) as Buffer,
     Buffer.from(k, "hex"),
   );
+}
+export function protect(value: string) {
+  const iv = randomBytes(12),
+    cipher = createCipheriv("aes-256-gcm", key("account/v1"), iv);
+  const data = Buffer.concat([cipher.update(value), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), data]).toString("base64url");
+}
+export function reveal(value: string) {
+  const b = Buffer.from(value, "base64url"),
+    cipher = createDecipheriv(
+      "aes-256-gcm",
+      key("account/v1"),
+      b.subarray(0, 12),
+    );
+  cipher.setAuthTag(b.subarray(12, 28));
+  return Buffer.concat([
+    cipher.update(b.subarray(28)),
+    cipher.final(),
+  ]).toString();
 }

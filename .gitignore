@@ -3,3 +3,12 @@ dist/
 .data/
 .env
 *.log
+
+.cloudflare/
+.dev.vars*
+.env.*
+!.env.example
+.wrangler/
+*.private
+*.dump
+*.gz
