@@ -1,0 +1,977 @@
+import { useEffect, useState } from "react";
+import {
+  Activity,
+  BarChart3,
+  Building2,
+  CreditCard,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Moon,
+  Plus,
+  Settings,
+  Users,
+  FileText,
+  ArrowUpRight,
+  Download,
+  Shield,
+  Store,
+  Ticket,
+} from "lucide-react";
+import { api } from "../offline";
+import Security from "./Security";
+import "./owner.css";
+const reports: Record<string, string> = {
+  notifications: "notifications",
+  users: "staff",
+  buyers: "portal_accounts",
+  customers: "customers",
+  sales: "sales",
+  payments: "payments",
+  checkout: "gateway_sessions",
+  invoices: "bills",
+  events: "events",
+  orders: "orders",
+  bookings: "bookings",
+  products: "products",
+  tickets: "tickets",
+  returns: "returns",
+  audit: "audit",
+  jobs: "outbox",
+  history: "login_history",
+  sessions: "sessions",
+  branches: "branches",
+};
+const groups: [string, [string, string, any][]][] = [
+  [
+    "Overview",
+    [
+      ["dashboard", "Dashboard", LayoutDashboard],
+      ["analytics", "Analytics", BarChart3],
+      ["audit", "Activity log", Activity],
+      ["notifications", "Enquiries", FileText],
+    ],
+  ],
+  [
+    "Businesses",
+    [
+      ["businesses", "All businesses", Building2],
+      ["branches", "Branches", Store],
+      ["subscriptions", "Subscription plans", CreditCard],
+      ["branding", "Branding & access", Settings],
+    ],
+  ],
+  [
+    "People",
+    [
+      ["users", "Staff & roles", Users],
+      ["buyers", "Booking accounts", Users],
+      ["customers", "Customers", Users],
+      ["sessions", "Active sessions", Shield],
+      ["history", "Login history", Activity],
+    ],
+  ],
+  [
+    "Commerce",
+    [
+      ["sales", "Sales", Store],
+      ["invoices", "Invoices", FileText],
+      ["payments", "Payments", CreditCard],
+      ["checkout", "Payment links", CreditCard],
+      ["products", "Products", Store],
+      ["orders", "Orders", Store],
+      ["returns", "Returns", Store],
+    ],
+  ],
+  [
+    "Events",
+    [
+      ["events", "All events", Ticket],
+      ["bookings", "Bookings", Ticket],
+      ["tickets", "Tickets", Ticket],
+    ],
+  ],
+  [
+    "System",
+    [
+      ["jobs", "Background jobs", Activity],
+      ["settings", "System & integrations", Settings],
+      ["security", "Account security", Shield],
+    ],
+  ],
+];
+const money = (p: number) =>
+  new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    maximumFractionDigits: 2,
+  }).format(p / 100);
+const modules = ["retail", "commerce", "events"];
+const limits = [
+  "staff",
+  "products",
+  "invoices",
+  "events",
+  "tickets",
+  "branches",
+];
+const href = (s: string) => "/owner/" + s;
+const display = (k: string, v: any) =>
+  v == null
+    ? "—"
+    : [
+          "total",
+          "amount",
+          "wallet",
+          "price",
+          "volume",
+          "refunds",
+          "monthly_fee",
+        ].includes(k)
+      ? money(v)
+      : typeof v === "string" && /^\d{4}-\d\d-\d\dT/.test(v)
+        ? new Date(v).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })
+        : String(v);
+function download(rows: any[], name: string) {
+  if (!rows.length) return;
+  const keys = Object.keys(rows[0]);
+  const quote = (x: any) =>
+    '"' +
+    String(x ?? "")
+      .replace(/^[\s]*[=+@-]/, "'$&")
+      .replaceAll('"', '""') +
+    '"';
+  const csv = [keys, ...rows.map((row) => keys.map((k) => row[k]))]
+    .map((line) => line.map(quote).join(","))
+    .join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  a.download = name + ".csv";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+function Trend({ data }: any) {
+  const [hover, H] = useState<number | null>(null);
+  const n = data.length / 2,
+    now = data.slice(n),
+    was = data.slice(0, n);
+  const total = (r: any[]) => r.reduce((s, x) => s + x.volume, 0),
+    max = Math.max(1, ...data.map((x: any) => x.volume));
+  return (
+    <section className="bm-box">
+      <div className="bm-row">
+        <div>
+          <h3>Business sales</h3>
+          <strong>{money(total(now))}</strong>
+        </div>
+        <button onClick={() => download(data, "sales-by-day")}>
+          <Download size={15} /> CSV
+        </button>
+      </div>
+      <p>
+        {hover != null
+          ? now[hover].date +
+            " · " +
+            money(now[hover].volume) +
+            " / " +
+            money(was[hover].volume)
+          : "Previous " + n + " days · " + money(total(was))}
+      </p>
+      {total(data) ? (
+        <div className="bm-chart">
+          {now.map((v: any, i: number) => (
+            <button
+              key={v.date}
+              onFocus={() => H(i)}
+              onMouseEnter={() => H(i)}
+              onMouseLeave={() => H(null)}
+              aria-label={v.date + " " + money(v.volume)}
+            >
+              <i style={{ height: (100 * v.volume) / max + "%" }} />
+              <i style={{ height: (100 * was[i].volume) / max + "%" }} />
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className="bm-empty">No completed sales in either period</div>
+      )}
+      <div className="bm-row">
+        <small>{now[0].date}</small>
+        <small>Current · Previous</small>
+        <small>{now.at(-1).date}</small>
+      </div>
+    </section>
+  );
+}
+export default function Owner({ user, logout, toggle, legacy }: any) {
+  const tab = location.pathname.split("/")[2] || "dashboard";
+  const title =
+    groups.flatMap((g) => g[1]).find((r) => r[0] === tab)?.[1] || "Dashboard";
+  const [data, D] = useState<any>(),
+    [days, Y] = useState(30),
+    [error, E] = useState(""),
+    [msg, M] = useState(""),
+    [open, O] = useState(false),
+    [record, R] = useState<any>(),
+    [search, S] = useState(""),
+    [page, P] = useState(1),
+    [sort, T] = useState(""),
+    [order, A] = useState("-1"),
+    [edit, B] = useState<any>(),
+    [plan, L] = useState("Free"),
+    [tick, U] = useState(0);
+  useEffect(() => {
+    let live = true;
+    const refresh = () =>
+      api("/owner/overview?days=" + days)
+        .then((v) => {
+          if (live) D(v);
+        })
+        .catch((e) => {
+          if (live) E(e.message);
+        });
+    void refresh();
+    const id = setInterval(refresh, 30000);
+    return () => {
+      live = false;
+      clearInterval(id);
+    };
+  }, [days, tick]);
+  useEffect(() => {
+    let live = true;
+    if (reports[tab]) {
+      const timer = setTimeout(
+        () =>
+          api(
+            "/owner/records/" +
+              reports[tab] +
+              "?" +
+              new URLSearchParams({ search, page: String(page), order, sort }),
+          )
+            .then((v) => {
+              if (live) R(v);
+            })
+            .catch((e) => {
+              if (live) E(e.message);
+            }),
+        200,
+      );
+      return () => {
+        live = false;
+        clearTimeout(timer);
+      };
+    }
+  }, [page, search, sort, order, tick]);
+  async function save(path: string, body: any) {
+    E("");
+    M("");
+    try {
+      await api(path, body);
+      if (path === "/owner/support") {
+        location.assign("/staff");
+        return;
+      }
+      U((v) => v + 1);
+      B(null);
+      M("Saved");
+      window.scrollTo(0, 0);
+    } catch (e: any) {
+      E(e.message);
+      window.scrollTo(0, 0);
+    }
+  }
+  const selected = data?.configured.find((p: any) => p.name === plan);
+  const flags = (v: any) => (
+    <div className="bm-row">
+      {modules.map((k) => (
+        <label key={k}>
+          <input
+            type="checkbox"
+            name={k}
+            defaultChecked={v?.features[k] ?? true}
+          />{" "}
+          {k}
+        </label>
+      ))}
+    </div>
+  );
+  const collect = (f: FormData) =>
+    Object.fromEntries(modules.map((k) => [k, f.has(k)]));
+  const tenants = data?.tenants.filter((v: any) =>
+    [v.name, v.slug, v.status, v.plan]
+      .join(" ")
+      .toLowerCase()
+      .includes(search.toLowerCase()),
+  );
+  const filter = (
+    <input
+      aria-label="Filter records"
+      placeholder="Filter records…"
+      value={search}
+      onChange={(e) => {
+        S(e.target.value);
+        P(1);
+      }}
+    />
+  );
+  const counts = data?.counts;
+  return (
+    <div className={"bm-owner " + (open ? "expanded" : "")}>
+      <aside>
+        <a href="/owner" className="bm-logo">
+          <img src="/mark.svg" width="33" alt="" />
+          Lenlu BM
+        </a>
+        <span>SUPER ADMIN</span>
+        {groups.map(([group, links]) => (
+          <div key={group}>
+            <b>{group}</b>
+            {links.map(([key, label, Icon]) => (
+              <a
+                key={key}
+                aria-current={key === tab ? "page" : undefined}
+                href={href(key)}
+              >
+                <Icon size={16} />
+                {label}
+              </a>
+            ))}
+          </div>
+        ))}
+        <button onClick={logout}>
+          <LogOut size={16} /> Sign out
+        </button>
+      </aside>
+      <main>
+        <header>
+          <button aria-label="Toggle navigation" onClick={() => O(!open)}>
+            <Menu size={18} />
+          </button>
+          <span>Platform / {title}</span>
+          <a href="/staff">
+            Workspace <ArrowUpRight size={15} />
+          </a>
+          <button aria-label="Switch theme" onClick={toggle}>
+            <Moon size={16} />
+          </button>
+          <a href="/owner/security">{user.name}</a>
+        </header>
+        <article>
+          <div className="bm-row">
+            <h1>{title}</h1>
+            {["dashboard", "analytics"].includes(tab) && (
+              <select
+                aria-label="Report period"
+                value={days}
+                onChange={(e) => Y(+e.target.value)}
+              >
+                {[7, 30, 90].map((d) => (
+                  <option key={d} value={d}>
+                    Last {d} days
+                  </option>
+                ))}
+              </select>
+            )}
+            {tab === "businesses" && (
+              <button className="gold" onClick={() => B({})}>
+                <Plus size={16} /> Add business
+              </button>
+            )}
+          </div>
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+          {msg && <p role="status">{msg}</p>}
+          {!data ? (
+            <p>Loading platform records…</p>
+          ) : tab === "branding" ? (
+            legacy
+          ) : tab === "security" ? (
+            <Security />
+          ) : tab === "settings" ? (
+            <>
+              <div className="bm-grid">
+                <section className="bm-box">
+                  <h3>System status</h3>
+                  <p>
+                    {data.runtime} · {data.release}
+                  </p>
+                  <p>
+                    MongoDB and API checked{" "}
+                    {new Date(data.checked).toLocaleTimeString()}
+                  </p>
+                  <p>Reporting timezone · Asia/Kolkata</p>
+                </section>
+                <section className="bm-box">
+                  <h3>Workspace integrations</h3>
+                  {Object.entries(data.integrations).map(([k, v]) => (
+                    <p className="bm-row" key={k}>
+                      {k}
+                      <b>{v ? "Configured" : "Not configured"}</b>
+                    </p>
+                  ))}
+                </section>
+              </div>
+              <form
+                className="bm-box form"
+                autoComplete="off"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const { id, password, ...fields } = Object.fromEntries(
+                    new FormData(e.currentTarget),
+                  );
+                  const keys = Object.fromEntries(
+                    Object.entries(fields).filter(([, v]) => v),
+                  );
+                  if (
+                    confirm("Update the selected business’s payment settings?")
+                  ) {
+                    void save("/owner/gateways", { id, password, keys });
+                    e.currentTarget.reset();
+                  }
+                }}
+              >
+                <h3>Payment gateways</h3>
+                <p>
+                  Enter sandbox keys for testing. Blank fields keep their
+                  current values. Saved keys cannot be displayed.
+                </p>
+                <label>
+                  Business
+                  <select name="id">
+                    {data.tenants.map((t: any) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {[
+                  "STRIPE_KEY",
+                  "STRIPE_WEBHOOK_SECRET",
+                  "STRIPE_BOOKING_SECRET",
+                  "RAZORPAY_KEY",
+                  "RAZORPAY_SECRET",
+                  "RAZORPAY_WEBHOOK_SECRET",
+                ].map((k) => (
+                  <label key={k}>
+                    {k.replaceAll("_", " ")}
+                    <input
+                      name={k}
+                      type="password"
+                      autoComplete="new-password"
+                    />
+                  </label>
+                ))}
+                <label>
+                  Confirm your current password
+                  <input
+                    name="password"
+                    type="password"
+                    required
+                    autoComplete="current-password"
+                  />
+                </label>
+                <button className="gold">Update credentials</button>
+              </form>
+            </>
+          ) : tab === "businesses" ? (
+            <>
+              {edit && (
+                <form
+                  className="bm-box form"
+                  key={edit.id || "new"}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const f = new FormData(e.currentTarget),
+                      fields = Object.fromEntries(f);
+                    if (!edit.id)
+                      return void save("/agency", { create: true, ...fields });
+                    if (
+                      fields.status !== edit.status &&
+                      !confirm(
+                        "Change access to " +
+                          fields.status +
+                          " for " +
+                          edit.name +
+                          "?",
+                      )
+                    )
+                      return;
+                    void save("/owner/business", {
+                      ...fields,
+                      id: edit.id,
+                      features: collect(f),
+                      monthly_fee: Math.round(+fields.monthly_fee * 100),
+                      expires: fields.expires
+                        ? new Date(
+                            fields.expires + "T23:59:59+05:30",
+                          ).toISOString()
+                        : null,
+                    });
+                  }}
+                >
+                  <h3>{edit.id ? "Edit business" : "Create business"}</h3>
+                  <label>
+                    Business name
+                    <input name="name" defaultValue={edit.name} required />
+                  </label>
+                  {!edit.id ? (
+                    <>
+                      {[
+                        ["slug", "Subdomain slug", "text"],
+                        ["owner", "Owner name", "text"],
+                        ["email", "Owner email", "email"],
+                        [
+                          "password",
+                          "Temporary password · 12+ characters",
+                          "password",
+                        ],
+                      ].map(([k, label, type]) => (
+                        <label key={k}>
+                          {label}
+                          <input
+                            name={k}
+                            type={type}
+                            required
+                            autoComplete="off"
+                          />
+                        </label>
+                      ))}
+                    </>
+                  ) : (
+                    <>
+                      <label>
+                        Status
+                        <select name="status" defaultValue={edit.status}>
+                          {["active", "suspended", "archived"].map((k) => (
+                            <option key={k}>{k}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        Plan
+                        <select
+                          name="plan"
+                          defaultValue={edit.plan}
+                          onChange={(e) => {
+                            const fee = data.configured.find(
+                              (p: any) => p.name === e.target.value,
+                            )?.monthly;
+                            if (fee != null)
+                              (
+                                e.target.form!.elements.namedItem(
+                                  "monthly_fee",
+                                ) as HTMLInputElement
+                              ).value = String(fee / 100);
+                          }}
+                        >
+                          {data.plans.map((k: string) => (
+                            <option key={k}>{k}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        Monthly fee (₹)
+                        <input
+                          type="number"
+                          min="0"
+                          step=".01"
+                          name="monthly_fee"
+                          defaultValue={edit.monthly_fee / 100}
+                          required
+                        />
+                      </label>
+                      <label>
+                        Last day of access (IST)
+                        <input
+                          type="date"
+                          name="expires"
+                          defaultValue={edit.expires?.slice(0, 10)}
+                        />
+                      </label>
+                      {flags(edit)}
+                    </>
+                  )}
+                  <div className="bm-row">
+                    <button className="gold">Save business</button>
+                    <button type="button" onClick={() => B(null)}>
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+              <section className="bm-box">
+                <div className="bm-row">
+                  {filter}
+                  <button
+                    onClick={() =>
+                      download(
+                        tenants.map(
+                          ({
+                            name,
+                            plan,
+                            monthly_fee,
+                            status,
+                            volume,
+                          }: any) => ({
+                            name,
+                            plan,
+                            monthly_fee,
+                            status,
+                            volume,
+                          }),
+                        ),
+                        "businesses",
+                      )
+                    }
+                  >
+                    Export CSV
+                  </button>
+                </div>
+                {tenants.map((t: any) => (
+                  <div className="bm-entry" key={t.id}>
+                    <div>
+                      <h3>{t.name}</h3>
+                      <small>
+                        {t.plan} · {money(t.monthly_fee)} / month · {t.status}
+                      </small>
+                    </div>
+                    <div>
+                      {t.id !== user.tenant_id && t.status === "active" && (
+                        <button
+                          onClick={() =>
+                            confirm(
+                              "Start a logged, read-only session for 15 minutes?",
+                            ) && save("/owner/support", { id: t.id })
+                          }
+                        >
+                          Support
+                        </button>
+                      )}{" "}
+                      <button
+                        onClick={() => {
+                          B(t);
+                          window.scrollTo(0, 0);
+                        }}
+                      >
+                        Edit
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                {!tenants.length && <p>No matching businesses</p>}
+              </section>
+            </>
+          ) : tab === "subscriptions" ? (
+            <section className="bm-box">
+              <div className="bm-row">
+                <h3>Plan terms</h3>
+                <select
+                  aria-label="Plan"
+                  value={plan}
+                  onChange={(e) => L(e.target.value)}
+                >
+                  {data.plans.map((n: string) => (
+                    <option key={n}>{n}</option>
+                  ))}
+                </select>
+              </div>
+              <p>
+                {selected
+                  ? "Limits apply to businesses on this plan. Existing contracted prices stay unchanged."
+                  : "No commercial terms set. Blank limits allow unlimited use."}
+              </p>
+              <form
+                className="form"
+                key={plan}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const f = new FormData(e.currentTarget);
+                  void save("/owner/plan", {
+                    name: plan,
+                    features: collect(f),
+                    monthly: Math.round(Number(f.get("monthly")) * 100),
+                    annual: Math.round(Number(f.get("annual")) * 100),
+                    trialDays: Number(f.get("trialDays")),
+                    limits: Object.fromEntries(
+                      limits.map((k) => [
+                        k,
+                        f.get(k) === "" ? null : Number(f.get(k)),
+                      ]),
+                    ),
+                  });
+                }}
+              >
+                <div className="bm-grid">
+                  {["monthly", "annual", "trialDays", ...limits].map((k, i) => (
+                    <label key={k}>
+                      {i < 2
+                        ? k + " price (₹)"
+                        : i === 2
+                          ? "Trial days"
+                          : "Maximum " + k}
+                      <input
+                        type="number"
+                        step={i < 2 ? ".01" : "1"}
+                        min="0"
+                        required={i < 3}
+                        name={k}
+                        defaultValue={
+                          i < 2
+                            ? selected
+                              ? selected[k] / 100
+                              : ""
+                            : i === 2
+                              ? selected?.trialDays
+                              : (selected?.limits[k] ?? "")
+                        }
+                      />
+                    </label>
+                  ))}
+                </div>
+                {flags(selected)}
+                <button className="gold">Save plan</button>
+              </form>
+            </section>
+          ) : reports[tab] ? (
+            <>
+              {tab === "branches" && (
+                <form
+                  className="bm-box form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void save(
+                      "/owner/branch",
+                      Object.fromEntries(new FormData(e.currentTarget)),
+                    );
+                  }}
+                >
+                  <label>
+                    Business
+                    <select name="tenant_id">
+                      {data.tenants.map((t: any) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Branch name
+                    <input required name="name" />
+                  </label>
+                  <label>
+                    Address
+                    <input required name="address" />
+                  </label>
+                  <button>Add branch</button>
+                </form>
+              )}
+              <section className="bm-box">
+                <div className="bm-row">
+                  {filter}
+                  <button
+                    disabled={!record?.rows.length}
+                    onClick={() => download(record.rows, tab)}
+                  >
+                    Export page
+                  </button>
+                </div>
+                {!record ? (
+                  <p>Loading…</p>
+                ) : !record.rows.length ? (
+                  <p className="bm-empty">No matching records</p>
+                ) : (
+                  <>
+                    <div className="bm-table">
+                      <table>
+                        <thead>
+                          <tr>
+                            {record.fields.map((k: string) => (
+                              <th key={k}>
+                                <button
+                                  onClick={() => {
+                                    T(k);
+                                    A(order === "1" ? "-1" : "1");
+                                    P(1);
+                                  }}
+                                >
+                                  {k.replaceAll("_", " ")}{" "}
+                                  {sort === k
+                                    ? order === "1"
+                                      ? "↑"
+                                      : "↓"
+                                    : ""}
+                                </button>
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {record.rows.map((r: any, i: number) => (
+                            <tr key={i}>
+                              {record.fields.map((k: string) => (
+                                <td key={k}>
+                                  {k === "tenant_id" ? (
+                                    data.tenants.find((t: any) => t.id === r[k])
+                                      ?.name || r[k]
+                                  ) : k === "role" &&
+                                    tab === "users" &&
+                                    r.role !== "owner" &&
+                                    r.department === "all" ? (
+                                    <select
+                                      aria-label={"Role for " + r.name}
+                                      value={r.role}
+                                      onChange={(e) =>
+                                        confirm(
+                                          "Change permissions and revoke current sessions?",
+                                        ) &&
+                                        save("/owner/role", {
+                                          id: r.id,
+                                          tenant_id: r.tenant_id,
+                                          role: e.target.value,
+                                        })
+                                      }
+                                    >
+                                      {[
+                                        "manager",
+                                        "cashier",
+                                        "floor",
+                                        "packer",
+                                        "gate",
+                                      ].map((k) => (
+                                        <option key={k}>{k}</option>
+                                      ))}
+                                    </select>
+                                  ) : k === "device" ? (
+                                    <button
+                                      onClick={() =>
+                                        confirm("Revoke this session?") &&
+                                        save("/owner/revoke", {
+                                          device: r.device,
+                                        })
+                                      }
+                                    >
+                                      Revoke
+                                    </button>
+                                  ) : (
+                                    display(k, r[k])
+                                  )}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+                {record && (
+                  <div className="bm-row">
+                    <button disabled={page === 1} onClick={() => P(page - 1)}>
+                      Previous
+                    </button>
+                    <span>
+                      Page {page} · {record.total} records
+                    </span>
+                    <button
+                      disabled={page * 25 >= record.total}
+                      onClick={() => P(page + 1)}
+                    >
+                      Next
+                    </button>
+                  </div>
+                )}
+              </section>
+            </>
+          ) : (
+            <>
+              <div className="bm-metrics">
+                {[
+                  ["Businesses", data.tenants.length, "businesses"],
+                  ["Active accounts", data.active, "businesses"],
+                  ["Users online", data.online, "sessions"],
+                  ["Monthly contracted", money(data.mrr), "subscriptions"],
+                ].map(([label, n, key]) => (
+                  <a key={label} href={href(key)}>
+                    <span>
+                      {label}
+                      <ArrowUpRight size={16} />
+                    </span>
+                    <strong>{n}</strong>
+                  </a>
+                ))}
+              </div>
+              <div className="bm-grid">
+                <Trend data={data.trend} />
+                <section className="bm-box">
+                  <h3>Billing & subscriptions</h3>
+                  {[
+                    ["Annual run rate", money(data.mrr * 12)],
+                    ["Unpaid bills", money(data.outstanding)],
+                    ["Sales today", money(data.trend.at(-1).volume)],
+                    [
+                      "Refunded sales in period",
+                      money(
+                        data.trend
+                          .slice(days)
+                          .reduce((s: number, r: any) => s + r.refunds, 0),
+                      ),
+                    ],
+                    [
+                      "Expiring in 30 days",
+                      tenants.filter(
+                        (t: any) =>
+                          t.expires &&
+                          +new Date(t.expires) > Date.now() &&
+                          +new Date(t.expires) < Date.now() + 2592000000,
+                      ).length,
+                    ],
+                    [
+                      "Suspended",
+                      tenants.filter((t: any) => t.status === "suspended")
+                        .length,
+                    ],
+                  ].map(([k, v]) => (
+                    <div key={k} className="bm-entry">
+                      {k}
+                      <b>{v}</b>
+                    </div>
+                  ))}
+                </section>
+              </div>
+              <h2>Across businesses</h2>
+              <div className="bm-metrics">
+                {[
+                  ["Staff", counts.staff, "users"],
+                  ["Buyers", counts.portal_accounts, "buyers"],
+                  ["Customers", counts.customers, "customers"],
+                  ["Retail products", counts.products, "products"],
+                  ["Sales", counts.sales, "sales"],
+                  ["Orders", counts.orders, "orders"],
+                  ["Events", counts.events, "events"],
+                  ["Tickets issued", counts.tickets, "tickets"],
+                ].map(([k, n, key]) => (
+                  <a key={k} href={href(key)}>
+                    <span>
+                      {k}
+                      <ArrowUpRight size={15} />
+                    </span>
+                    <strong>{n}</strong>
+                  </a>
+                ))}
+              </div>
+              <small>
+                INR · Asia/Kolkata · Updated{" "}
+                {new Date(data.checked).toLocaleTimeString()}
+              </small>
+            </>
+          )}
+        </article>
+      </main>
+    </div>
+  );
+}

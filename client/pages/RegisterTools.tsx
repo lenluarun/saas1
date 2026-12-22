@@ -147,8 +147,11 @@ export function ImportItems() {
     [busy, B] = useState(false);
   return (
     <>
-      <h2>Import inventory JSON</h2>
-      <p>Import up to 500 new items. Enter prices in rupees.</p>
+      <h2>Import inventory</h2>
+      <p>
+        Import up to 500 new items. Enter prices in rupees. CSV and Excel need
+        name, sku, barcode, price and stock headers. Store codes as text.
+      </p>
       <form
         className="form"
         onSubmit={async (e) => {
@@ -167,7 +170,7 @@ export function ImportItems() {
       >
         <input
           type="file"
-          accept=".json,application/json"
+          accept=".json,.csv,.xlsx,application/json"
           onChange={async (e) => {
             const f = e.target.files?.[0];
             if (f) {
@@ -175,12 +178,21 @@ export function ImportItems() {
                 E("File exceeds 1 MB");
                 return;
               }
-              T(await f.text());
+              try {
+                B(true);
+                E("");
+                T("");
+                T(await (await import("../inventoryFiles")).readItems(f));
+              } catch (e: any) {
+                E(e.message);
+              } finally {
+                B(false);
+              }
             }
           }}
         />
         <label>
-          JSON array
+          JSON preview or paste items
           <textarea
             rows={8}
             value={txt}

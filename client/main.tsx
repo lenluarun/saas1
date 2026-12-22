@@ -74,6 +74,19 @@ import "./style.css";
 import { Programme } from "./pages/Programme";
 import { DigitalBill, Billing, BookingOffice } from "./pages/Billing";
 import "./workspace-print.css";
+const Owner = React.lazy(() => import("./pages/Owner"));
+const Security = React.lazy(() => import("./pages/Security"));
+const Website = React.lazy(() => import("./pages/Website"));
+const ownerPath = location.pathname.split("/")[1] === "owner";
+const aliases: Record<string, Page> = {
+  "/inventory": "Inventory",
+  "/orders": "Orders",
+  "/billing": "Bill generator",
+  "/invoices": "Bill generator",
+  "/customers": "Customers",
+  "/reports": "Reports",
+  "/settings": "Settings",
+};
 const icons: Record<Page, any> = {
   "Bill generator": ReceiptText,
   "Booking office": Ticket,
@@ -144,6 +157,10 @@ function pages(d: Data) {
 }
 function landing(d: Data): Page {
   const allowed = pages(d);
+  if (location.pathname.split("/")[1] === "owner" && allowed.includes("Agency"))
+    return "Agency";
+  if (allowed.includes(aliases[location.pathname]))
+    return aliases[location.pathname];
   if (location.pathname === "/ticket-scanner" && ticketAccess(d))
     return "Scanner";
   if (location.pathname === "/scanner" && scannerAccess(d)) return "Scanner";
@@ -179,7 +196,7 @@ function Login({
   onLogin: () => Promise<void>;
   brand?: any;
 }) {
-  const ownerPortal = location.pathname === "/owner";
+  const ownerPortal = ownerPath;
   const [demoRole, setDemoRole] = useState(
     location.pathname.split("/")[2] || "owner",
   );
@@ -258,8 +275,13 @@ function Login({
             </>
           )}
           <label>
-            Email
-            <input name="email" autoComplete="username" type="email" required />
+            {ownerPortal ? "Email or username" : "Email"}
+            <input
+              name="email"
+              autoComplete="username"
+              type={ownerPortal ? "text" : "email"}
+              required
+            />
           </label>
           <label>
             {setup ? "Password (12+ characters)" : "Password"}
@@ -272,6 +294,29 @@ function Login({
               required
             />
           </label>
+          {!setup && (
+            <>
+              <label>
+                Authenticator or recovery code (if enabled)
+                <input
+                  autoComplete="one-time-code"
+                  name="code"
+                  maxLength={32}
+                />
+              </label>
+              <div>
+                <label>
+                  <input
+                    type="checkbox"
+                    style={{ width: 16, height: 16 }}
+                    name="remember"
+                  />{" "}
+                  Remember me for 30 days
+                </label>{" "}
+                <a href="/forgot">Forgot password?</a>
+              </div>
+            </>
+          )}
           {error && (
             <p className="error" role="alert">
               {error}
@@ -433,7 +478,10 @@ function App() {
           ticketAccess(data)
             ? "/ticket-scanner"
             : pageUrl(selected, data);
-        if (location.pathname + location.hash !== home)
+        if (
+          !(selected === "Agency" && ownerPath) &&
+          location.pathname + location.hash !== home
+        )
           history.replaceState(null, "", home);
       }
     }
@@ -447,7 +495,7 @@ function App() {
       old.tenant.id !== data.tenant.id
     )
       P(landing(data));
-    await remember(data);
+    if (!(data.user as any).support) await remember(data);
     Count((await pending(data)).length);
   }, []);
   const refresh = useCallback(async () => {
@@ -543,7 +591,7 @@ function App() {
         navigator.onLine
       ) {
         refresh().catch((e) => {
-          if (e.status === 401) {
+          if (e.status === 401 || e.status === 403) {
             current.current = null;
             D(null);
             forget();
@@ -581,7 +629,7 @@ function App() {
     };
   }, [refresh, notice]);
   useEffect(() => {
-    if (!d || !online) return;
+    if (!d || !online || (d.user as any).support) return;
     const beat = () => api("/presence", {}).catch(() => {});
     void beat();
     const interval = window.setInterval(beat, 20000);
@@ -602,6 +650,10 @@ function App() {
   }, [d, page]);
   function go(p: Page) {
     if (d && !pages(d).includes(p)) return;
+    if (p === "Agency") {
+      location.assign("/owner");
+      return;
+    }
     P(p);
     if (d) history.pushState(null, "", pageUrl(p, d));
     B(false);
@@ -658,6 +710,42 @@ function App() {
         brand={mode.brand}
         onLogin={() => boot(false)}
       />
+    );
+  if ((d.user as any).support)
+    return (
+      <main className="bm-security">
+        <section style={{ background: "#ffda24", color: "#101114" }}>
+          <h2>Read-only support · {d.tenant.name}</h2>Expires{" "}
+          {new Date((d.user as any).support).toLocaleTimeString()}{" "}
+          <button
+            className="btn"
+            onClick={async () => {
+              await api("/support/exit", {});
+              location.assign("/owner/businesses");
+            }}
+          >
+            End support
+          </button>
+        </section>
+        {Object.entries({
+          Products: d.products,
+          Events: d.events,
+          Orders: d.orders,
+          Staff: d.staff,
+        }).map(([name, rows]) => (
+          <section key={name}>
+            <h3>
+              {name} · {rows.length}
+            </h3>
+            {rows.map((r: any) => (
+              <p key={r.id}>
+                {r.name || r.reference} ·{" "}
+                {r.status || r.sku || r.venue || r.role}
+              </p>
+            ))}
+          </section>
+        ))}
+      </main>
     );
   const available = pages(d),
     inspect = (id: string) => {
@@ -720,205 +808,223 @@ function App() {
         inspect,
       }}
     >
-      <div className={"app " + (isOperational ? "mobilefocus" : "")}>
-        {mobile && <div className="scrim" onClick={() => B(false)} />}
-        <aside className={"sidebar " + (mobile ? "open" : "")}>
-          <div className="wordmark">
-            <Mark />
-            <span>Lenlu BM</span>
-          </div>
-          <div className="workspacewrap">
-            <button
-              className="workspacebutton"
-              onClick={() => W(!workspace)}
-              aria-expanded={workspace}
-            >
-              {d.tenant.brand.logo ? (
-                <img
-                  src={d.tenant.brand.logo}
-                  className="workspaceimg"
-                  alt=""
-                />
-              ) : (
-                <span className="workspaceicon">
-                  <Store size={17} />
-                </span>
-              )}
-              <div>
-                <b>{d.tenant.name}</b>
-                <small>
-                  {location.pathname === "/owner"
-                    ? "Agency workspace"
-                    : roleLabels[d.user.role]}
-                </small>
-              </div>
-              <ChevronsUpDown size={13} />
-            </button>
-            {workspace && (
-              <div className="workmenu">
-                <strong>{d.tenant.name}</strong>
-                <small>{d.tenant.plan} plan</small>
-                {available.includes("Settings") && (
-                  <button onClick={() => go("Settings")}>
-                    Workspace settings <ArrowRight size={13} />
-                  </button>
-                )}
-                {d.user.agency && (
-                  <button onClick={() => go("Agency")}>
-                    Manage clients <ArrowRight size={13} />
-                  </button>
-                )}
-                <button onClick={logout}>
-                  Switch account <LogOut size={13} />
-                </button>
-              </div>
-            )}
-          </div>
-          <nav>
-            <div className="navlabel">Workspace</div>
-            {(
-              [
-                "Overview",
-                "Point of sale",
-                "Inventory",
-                "Orders",
-                "Events",
-                "Customers",
-              ] as Page[]
-            ).map(nav)}
-            <div className="navlabel">Tools</div>
-            {(
-              [
-                "Booking office",
-                "Bill generator",
-                "Reports",
-                "Receipt studio",
-                "Scanner",
-              ] as Page[]
-            ).map(nav)}
-          </nav>
-          <div className="sidebottom">
-            <a className="navitem" href="/">
-              <ArrowUpRight size={16} />
-              Public website
-            </a>
-            {nav("Settings")}
-            {nav("Agency")}
-            <button
-              className="account"
-              onClick={() =>
-                M(
-                  <>
-                    <h2>{d.user.name}</h2>
-                    <p>
-                      {roleLabels[d.user.role]} · {d.tenant.name}
-                    </p>
-                    <button className="btn mt" onClick={logout}>
-                      <LogOut size={15} />
-                      Sign out
-                    </button>
-                  </>,
-                )
-              }
-            >
-              <span className="avatar">{initial(d.user.name)}</span>
-              <div>
-                <b>{d.user.name}</b>
-                <small>{roleLabels[d.user.role]}</small>
-              </div>
-              <MoreHorizontal size={16} />
-            </button>
-          </div>
-        </aside>
-        <div className="canvas">
-          <header className="topbar">
-            <button
-              className="icon mobilemenu"
-              aria-label="Open navigation"
-              onClick={() => B(true)}
-            >
-              <Menu size={19} />
-            </button>
-            <div className="crumb">
-              <PanelLeft size={15} />
-              <span />
-              Workspace
-              <ChevronRight size={13} />
-              <strong>{page}</strong>
+      {page === "Agency" && d.user.agency ? (
+        <React.Suspense fallback={<Loading />}>
+          <Owner
+            user={d.user}
+            toggle={() => Theme(theme === "light" ? "dark" : "light")}
+            logout={logout}
+            legacy={<Agency />}
+          />
+        </React.Suspense>
+      ) : (
+        <div className={"app " + (isOperational ? "mobilefocus" : "")}>
+          {mobile && <div className="scrim" onClick={() => B(false)} />}
+          <aside className={"sidebar " + (mobile ? "open" : "")}>
+            <div className="wordmark">
+              <Mark />
+              <span>Lenlu BM</span>
             </div>
-            <div className="headtools">
-              <button className="globalsearch" onClick={() => M(<Find />)}>
-                <Search size={15} />
-                <span>Search anything...</span>
-                <kbd>⌘ K</kbd>
-              </button>
-              <i className="separator" />
+            <div className="workspacewrap">
               <button
-                className="icon theme"
-                aria-label="Toggle color theme"
-                onClick={() => Theme(theme === "light" ? "dark" : "light")}
+                className="workspacebutton"
+                onClick={() => W(!workspace)}
+                aria-expanded={workspace}
               >
-                {theme === "light" ? <Sun size={17} /> : <Moon size={17} />}
+                {d.tenant.brand.logo ? (
+                  <img
+                    src={d.tenant.brand.logo}
+                    className="workspaceimg"
+                    alt=""
+                  />
+                ) : (
+                  <span className="workspaceicon">
+                    <Store size={17} />
+                  </span>
+                )}
+                <div>
+                  <b>{d.tenant.name}</b>
+                  <small>
+                    {location.pathname === "/owner"
+                      ? "Agency workspace"
+                      : roleLabels[d.user.role]}
+                  </small>
+                </div>
+                <ChevronsUpDown size={13} />
               </button>
+              {workspace && (
+                <div className="workmenu">
+                  <strong>{d.tenant.name}</strong>
+                  <small>{d.tenant.plan} plan</small>
+                  {available.includes("Settings") && (
+                    <button onClick={() => go("Settings")}>
+                      Workspace settings <ArrowRight size={13} />
+                    </button>
+                  )}
+                  {d.user.agency && (
+                    <button onClick={() => go("Agency")}>
+                      Manage clients <ArrowRight size={13} />
+                    </button>
+                  )}
+                  <button onClick={() => location.assign("/profile")}>
+                    Account security
+                  </button>
+                  <button onClick={logout}>
+                    Switch account <LogOut size={13} />
+                  </button>
+                </div>
+              )}
+            </div>
+            <nav>
+              <div className="navlabel">Workspace</div>
+              {(
+                [
+                  "Overview",
+                  "Point of sale",
+                  "Inventory",
+                  "Orders",
+                  "Events",
+                  "Customers",
+                ] as Page[]
+              ).map(nav)}
+              <div className="navlabel">Tools</div>
+              {(
+                [
+                  "Booking office",
+                  "Bill generator",
+                  "Reports",
+                  "Receipt studio",
+                  "Scanner",
+                ] as Page[]
+              ).map(nav)}
+            </nav>
+            <div className="sidebottom">
+              <a className="navitem" href="/">
+                <ArrowUpRight size={16} />
+                Public website
+              </a>
+              {nav("Settings")}
+              {nav("Agency")}
               <button
-                className="icon notifybell"
-                aria-label="Notifications"
+                className="account"
                 onClick={() =>
                   M(
                     <>
-                      <h2>Notifications</h2>
-                      <p className="muted">Inventory alerts</p>
-                      {low.length ? (
-                        low.map((p) => (
-                          <div className="listrow" key={p.id}>
-                            <div className="idcell">
-                              <Thumb p={p} />
-                              <b>{p.name}</b>
-                            </div>
-                            <span className="status amber">{p.stock} left</span>
-                          </div>
-                        ))
-                      ) : (
-                        <p>Stock levels are healthy.</p>
-                      )}
+                      <h2>{d.user.name}</h2>
+                      <p>
+                        {roleLabels[d.user.role]} · {d.tenant.name}
+                      </p>
+                      <button className="btn mt" onClick={logout}>
+                        <LogOut size={15} />
+                        Sign out
+                      </button>
                     </>,
                   )
                 }
               >
-                <Bell size={17} />
-                {low.length > 0 && <i />}
+                <span className="avatar">{initial(d.user.name)}</span>
+                <div>
+                  <b>{d.user.name}</b>
+                  <small>{roleLabels[d.user.role]}</small>
+                </div>
+                <MoreHorizontal size={16} />
               </button>
             </div>
-          </header>
-          <main className="content">
-            {(!online || count > 0) && (
-              <div className="offline">
-                <WifiOff size={15} />
-                {online ? "Connected" : "Offline mode"} · {count} pending device
-                changes
+          </aside>
+          <div className="canvas">
+            <header className="topbar">
+              <button
+                className="icon mobilemenu"
+                aria-label="Open navigation"
+                onClick={() => B(true)}
+              >
+                <Menu size={19} />
+              </button>
+              <div className="crumb">
+                <PanelLeft size={15} />
+                <span />
+                Workspace
+                <ChevronRight size={13} />
+                <strong>{page}</strong>
               </div>
-            )}
-            {available.length ? (
-              view[page]
-            ) : (
-              <p>
-                Your account has no enabled workspace. Contact your
-                administrator.
-              </p>
-            )}
-            {["owner", "manager"].includes(d.user.role) &&
-              ["Overview", "Settings", "Agency"].includes(page) && <Presence />}
-          </main>
-          <footer className="mainfooter">
-            <span>
-              <i className={online ? "" : "off"} />
-              {online ? "System online" : "Working offline"}
-            </span>
-            <span>Lenlu BM workspace</span>
-            <Publisher />
-          </footer>
+              <div className="headtools">
+                <button className="globalsearch" onClick={() => M(<Find />)}>
+                  <Search size={15} />
+                  <span>Search anything...</span>
+                  <kbd>⌘ K</kbd>
+                </button>
+                <i className="separator" />
+                <button
+                  className="icon theme"
+                  aria-label="Toggle color theme"
+                  onClick={() => Theme(theme === "light" ? "dark" : "light")}
+                >
+                  {theme === "light" ? <Sun size={17} /> : <Moon size={17} />}
+                </button>
+                <button
+                  className="icon notifybell"
+                  aria-label="Notifications"
+                  onClick={() =>
+                    M(
+                      <>
+                        <h2>Notifications</h2>
+                        <p className="muted">Inventory alerts</p>
+                        {low.length ? (
+                          low.map((p) => (
+                            <div className="listrow" key={p.id}>
+                              <div className="idcell">
+                                <Thumb p={p} />
+                                <b>{p.name}</b>
+                              </div>
+                              <span className="status amber">
+                                {p.stock} left
+                              </span>
+                            </div>
+                          ))
+                        ) : (
+                          <p>Stock levels are healthy.</p>
+                        )}
+                      </>,
+                    )
+                  }
+                >
+                  <Bell size={17} />
+                  {low.length > 0 && <i />}
+                </button>
+              </div>
+            </header>
+            <main className="content">
+              {(!online || count > 0) && (
+                <div className="offline">
+                  <WifiOff size={15} />
+                  {online ? "Connected" : "Offline mode"} · {count} pending
+                  device changes
+                </div>
+              )}
+              {available.length ? (
+                view[page]
+              ) : (
+                <p>
+                  Your account has no enabled workspace. Contact your
+                  administrator.
+                </p>
+              )}
+              {["owner", "manager"].includes(d.user.role) &&
+                ["Overview", "Settings", "Agency"].includes(page) && (
+                  <Presence />
+                )}
+            </main>
+            <footer className="mainfooter">
+              <span>
+                <i className={online ? "" : "off"} />
+                {online ? "System online" : "Working offline"}
+              </span>
+              <span>Lenlu BM workspace</span>
+              <Publisher />
+            </footer>
+          </div>
         </div>
-      </div>
+      )}
       {dialog && <Modal close={() => M(null)}>{dialog}</Modal>}
       {toast && (
         <div className="toast" role="status">
@@ -934,12 +1040,33 @@ function App() {
 }
 const [, route, token] = location.pathname.split("/");
 createRoot(document.getElementById("root")!).render(
-  route === "bill" && token ? (
+  ["forgot", "reset", "profile"].includes(route) ? (
+    <React.Suspense fallback={<Loading />}>
+      <Security />
+    </React.Suspense>
+  ) : [
+      "features",
+      "pricing",
+      "solutions",
+      "contact",
+      "help",
+      "privacy",
+      "terms",
+      "refund-policy",
+    ].includes(route) ? (
+    <React.Suspense fallback={<Loading />}>
+      <Website route={route} />
+    </React.Suspense>
+  ) : route === "register" || (route === "events" && !token) ? (
+    <Programme />
+  ) : route === "bill" && token ? (
     <DigitalBill token={token} />
   ) : ["r", "pass", "track"].includes(route) && token ? (
     <PublicView type={route} token={token} />
   ) : [
       "owner",
+      "login",
+      ...Object.keys(aliases).map((s) => s.slice(1)),
       "staff",
       "workspace",
       "pos",

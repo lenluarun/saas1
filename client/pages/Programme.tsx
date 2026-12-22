@@ -84,7 +84,7 @@ const eventLink = (e: Show) =>
 const buyerHome = (a: Buyer) =>
   a.role === "business" ? "/business" : "/tickets";
 const cover = (e: Show) =>
-  /^(https:\/\/|data:image\/)/.test(e.cover)
+  /^(https:\/\/|data:image\/|\/media\/)/.test(e.cover)
     ? e.cover
     : "/programme/" + e.cover + ".jpg";
 function Nav() {
@@ -280,7 +280,7 @@ function Auth({
   demo: boolean;
   complete: () => void;
 }) {
-  const [mode, M] = useState("login"),
+  const [mode, M] = useState(location.pathname==="/register"?"register":"login"),
     [busy, B] = useState(false),
     [error, E] = useState("");
   async function submit(v: any) {
@@ -911,7 +911,7 @@ export function Programme() {
           <div className="press-empty">Loading programme…</div>
         ) : route === "claim" ? (
           <Claim token={tenant} account={account} demo={demo} reload={load} />
-        ) : route === "business" || route === "tickets" ? (
+        ) : route === "business" || route === "tickets" || route === "register" ? (
           <Wallet
             role={route === "business" ? "business" : "attendee"}
             account={account}
@@ -936,6 +936,7 @@ export function Programme() {
             Lenlu BM.
           </a>
           <div>
+            <a href="/features">Features</a><a href="/pricing">Pricing</a><a href="/help">Help</a>
             <a href="/business">Business desk</a>
             <a href="/tickets">My tickets</a>
             <a href="/staff">

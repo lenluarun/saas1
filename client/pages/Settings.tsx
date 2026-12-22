@@ -456,7 +456,7 @@ function TenantForm({ t, done }: { t: Tenant; done: () => Promise<void> }) {
         <label>
           Subscription plan
           <select name="plan" defaultValue={t.plan}>
-            {["Starter", "Growth", "Enterprise"].map((s) => (
+            {["Free","Starter", "Growth", "Professional", "Enterprise","Custom"].map((s) => (
               <option key={s}>{s}</option>
             ))}
           </select>
