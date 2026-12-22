@@ -169,10 +169,12 @@ function landing(d: Data): Page {
   return allowed.includes(home) ? home : allowed[0];
 }
 function Login({
+  setup,
   demo,
   onLogin,
   brand,
 }: {
+  setup: boolean;
   demo: boolean;
   onLogin: () => Promise<void>;
   brand?: any;
@@ -191,15 +193,21 @@ function Login({
           Lenlu BM
         </div>
         <h1>
-          {ownerPortal
-            ? "Owner sign-in"
-            : location.pathname === "/pos"
-              ? "Point of sale sign-in"
-              : location.pathname === "/ticket-scanner"
-                ? "Ticket scanner sign-in"
-                : "Staff sign-in"}
+          {setup
+            ? "Set up your workspace"
+            : ownerPortal
+              ? "Owner sign-in"
+              : location.pathname === "/pos"
+                ? "Point of sale sign-in"
+                : location.pathname === "/ticket-scanner"
+                  ? "Ticket scanner sign-in"
+                  : "Staff sign-in"}
         </h1>
-        <p className="muted">{brand?.name || "Your commerce workspace"}</p>
+        <p className="muted">
+          {setup
+            ? "Use your private setup code to create the first owner account."
+            : brand?.name || "Your commerce workspace"}
+        </p>
         <form
           className="form"
           onSubmit={async (e) => {
@@ -207,7 +215,7 @@ function Login({
             const f = Object.fromEntries(new FormData(e.currentTarget));
             B(true);
             try {
-              await api("/login", f);
+              await api(setup ? "/setup" : "/login", f);
               sessionStorage.removeItem("tm.logout");
               await onLogin();
             } catch (e) {
@@ -217,22 +225,61 @@ function Login({
             }
           }}
         >
+          {setup && (
+            <>
+              <label>
+                Setup code
+                <input
+                  name="code"
+                  type="password"
+                  autoComplete="one-time-code"
+                  required
+                  maxLength={256}
+                />
+              </label>
+              <label>
+                Business name
+                <input
+                  name="name"
+                  autoComplete="organization"
+                  required
+                  maxLength={80}
+                />
+              </label>
+              <label>
+                Your name
+                <input
+                  name="owner"
+                  autoComplete="name"
+                  required
+                  maxLength={80}
+                />
+              </label>
+            </>
+          )}
           <label>
             Email
             <input name="email" autoComplete="username" type="email" required />
           </label>
           <label>
-            Password
+            {setup ? "Password (12+ characters)" : "Password"}
             <input
               name="password"
-              autoComplete="current-password"
+              minLength={setup ? 12 : undefined}
+              maxLength={128}
+              autoComplete={setup ? "new-password" : "current-password"}
               type="password"
               required
             />
           </label>
-          {error && <p className="error">{error}</p>}
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
           <button className="btn primary" disabled={busy}>
-            Sign in <ArrowRight size={15} />
+            {busy ? "Please wait…" : setup ? "Create owner account" : "Sign in"}{" "}
+            <ArrowRight size={15} />
           </button>
           {demo && !ownerPortal && (
             <label>
@@ -605,7 +652,12 @@ function App() {
         </button>
       </main>
     ) : (
-      <Login demo={mode.demo} brand={mode.brand} onLogin={() => boot(false)} />
+      <Login
+        setup={mode.setup && location.pathname === "/owner"}
+        demo={mode.demo}
+        brand={mode.brand}
+        onLogin={() => boot(false)}
+      />
     );
   const available = pages(d),
     inspect = (id: string) => {

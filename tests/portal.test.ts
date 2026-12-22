@@ -11,6 +11,7 @@ process.env.DATA_DIR = dir;
 process.env.NODE_ENV = "test";
 process.env.DEMO_MODE = "true";
 delete process.env.DATABASE_URL;
+delete process.env.MONGODB_URI;
 const { seed } = await import("../server/seed"),
   { query, transaction } = await import("../server/db"),
   { bookingRoutes, bookingWebhook, seedProgramme } = await import(
@@ -283,6 +284,10 @@ test("digital bill verifies the amount, reuses checkout, and expires 60 days aft
   };
   try {
     const path = "/b/" + bill.token;
+    delete process.env.RAZORPAY_SECRET;
+    assert.equal((await (await call(path)).json()).canPay, false);
+    process.env.RAZORPAY_SECRET = "test";
+    assert.equal((await (await call(path)).json()).canPay, true);
     for (let i = 0; i < 2; i++)
       assert.equal(
         (await (await call(path + "/pay", {})).json()).url,
@@ -298,7 +303,9 @@ test("digital bill verifies the amount, reuses checkout, and expires 60 days aft
     remote.amount_paid = 11199;
     assert.equal((await (await call(path)).json()).paid_at, null);
     remote.amount_paid = 11200;
-    assert.ok((await (await call(path)).json()).paid_at);
+    const paid = await (await call(path)).json();
+    assert.ok(paid.paid_at);
+    assert.equal(paid.canPay, false);
     assert.equal((await call(path + "/pay", {})).status, 400);
     await query(
       "update bills set paid_at=now()-interval '59 days' where id=$1",

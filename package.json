@@ -8,7 +8,7 @@
     "dev": "tsx server/index.ts",
     "build": "tsc --noEmit && vite build && node server/build-sw.mjs",
     "start": "tsx server/index.ts --production",
-    "test": "tsx --test tests/operations.test.ts tests/portal.test.ts"
+    "test": "tsx --test tests/operations.test.ts tests/portal.test.ts tests/deployment.test.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.3.14",
@@ -21,6 +21,7 @@
     "helmet": "^8.1.0",
     "idb": "^8.0.3",
     "lucide-react": "^0.468.0",
+    "mongodb": "^7.10.1",
     "nodemailer": "^7.0.0",
     "pg": "^8.16.0",
     "qrcode": "^1.5.4",

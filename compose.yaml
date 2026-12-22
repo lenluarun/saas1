@@ -1,0 +1,62 @@
+services:
+  web:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?Set the public HTTPS origin}
+      SETUP_TOKEN: ${SETUP_TOKEN:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      QR_SECRET: ${QR_SECRET:?Set a permanent QR signing secret}
+      DATABASE_URL: postgresql://lenlu:${POSTGRES_PASSWORD:?Run setup first}@postgres:5432/lenlu
+      MONGODB_URI: mongodb://lenlu:${MONGO_PASSWORD:?Run setup first}@mongo:27017/lenlu_bm
+      MONGODB_DB: lenlu_bm
+      STRIPE_KEY: ${STRIPE_KEY:-}
+      STRIPE_BOOKING_SECRET: ${STRIPE_BOOKING_SECRET:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      RAZORPAY_KEY: ${RAZORPAY_KEY:-}
+      RAZORPAY_SECRET: ${RAZORPAY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      TENANT_CONNECTIONS: ${TENANT_CONNECTIONS:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: lenlu
+      POSTGRES_USER: lenlu
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run setup first}
+    volumes:
+      - accounting:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "localhost", "-U", "lenlu"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  mongo:
+    image: mongo:8.0
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?Run setup first}
+      MONGO_PASSWORD: ${MONGO_PASSWORD:?Run setup first}
+    volumes:
+      - sessions:/data/db
+      - ./deploy/init-mongo.js:/docker-entrypoint-initdb.d/init-mongo.js:ro
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand({ping:1}).ok || quit(1)"]
+      interval: 10s
+      timeout: 8s
+      retries: 15
+volumes:
+  accounting:
+  sessions:

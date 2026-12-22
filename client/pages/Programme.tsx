@@ -111,6 +111,9 @@ function Nav() {
         <a href="/#programme">Programme</a>
         <a href="/business">Business desk</a>
         <a href="/tickets">My tickets</a>
+        <a className="navowner" href="/owner">
+          Owner portal <ArrowUpRight size={16} />
+        </a>
       </nav>
     </header>
   );
@@ -123,6 +126,19 @@ function EventList({ events }: { events: Show[] }) {
       (filter === "All" || e.category === filter) &&
       (e.name + " " + e.venue).toLowerCase().includes(term.toLowerCase()),
   );
+  if (!events.length)
+    return (
+      <section id="programme" className="programme-section">
+        <div className="programheading">
+          <div className="programtitle">
+            <i /> <h2>Upcoming events</h2>
+          </div>
+        </div>
+        <p className="press-empty">
+          No events are scheduled yet. Check back soon for new dates.
+        </p>
+      </section>
+    );
   return (
     <section id="programme" className="programme-section">
       <div className="programheading">
@@ -197,16 +213,31 @@ function Home({ events }: { events: Show[] }) {
             Public programme <i /> {new Date().getFullYear()}
           </div>
           <h1>
-            THE EVENT
+            {events.length ? "THE EVENT" : "LENLU BM"}
             <br />
-            INDEX<span>.</span>
+            {events.length ? "INDEX" : "BILL MARK"}
+            <span>.</span>
           </h1>
-          <p>
-            Live events, independent markets and ideas worth showing up for.
-          </p>
-          <a className="pressbtn black" href="#programme">
-            Explore events <ArrowDown size={17} />
-          </a>
+          {events.length ? (
+            <>
+              <p>
+                Live events, independent markets and ideas worth showing up for.
+              </p>
+              <a className="pressbtn black" href="#programme">
+                Explore events <ArrowDown size={17} />
+              </a>
+            </>
+          ) : (
+            <>
+              <p>
+                Run your business, create invoices and publish events from one
+                workspace.
+              </p>
+              <a className="pressbtn black" href="/staff">
+                Staff sign-in <ArrowUpRight size={17} />
+              </a>
+            </>
+          )}
         </div>
         <div className="posterart">
           <img

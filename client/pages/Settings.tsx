@@ -271,7 +271,7 @@ export function Settings() {
   );
 }
 export function Agency() {
-  const { modal, notice, refresh } = useWS(),
+  const { d, go, modal, notice, refresh } = useWS(),
     [data, D] = useState<any>(),
     [err, E] = useState("");
   const load = () =>
@@ -323,6 +323,37 @@ export function Agency() {
       {err && <p className="error">{err}</p>}
       {data && (
         <>
+          {data.tenants.length === 1 && !data.tenants[0].transactions && (
+            <section className="card">
+              <CardHead
+                title={"Welcome to " + d.tenant.name}
+                sub="Your workspace is ready. Start with your business details, or choose a task below."
+              />
+              <div className="actions wrap pad">
+                <button className="btn primary" onClick={() => go("Settings")}>
+                  <Building2 size={16} /> Business details
+                </button>
+                <button className="btn" onClick={() => go("Bill generator")}>
+                  Create a bill
+                </button>
+                {d.tenant.features.retail && (
+                  <button className="btn" onClick={() => go("Inventory")}>
+                    Add products
+                  </button>
+                )}
+                {d.tenant.features.events && (
+                  <button
+                    className="btn"
+                    onClick={() =>
+                      go(d.events.length ? "Booking office" : "Events")
+                    }
+                  >
+                    {d.events.length ? "Publish events" : "Create an event"}
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
           <div className="kpis agencykpis">
             {[
               ["Client workspaces", data.tenants.length],
@@ -337,7 +368,7 @@ export function Agency() {
                 ),
               ],
               ["API requests", data.calls],
-              ["Database health", data.db],
+              ["Session database", data.sessions],
             ].map(([l, v]) => (
               <div className="kpicard" key={l}>
                 <span className="muted">{l}</span>

@@ -9,6 +9,7 @@ import { calculate } from "../shared/model";
 const dir = await mkdtemp(join(tmpdir(), "tillmark-test-"));
 process.env.DATA_DIR = dir;
 delete process.env.DATABASE_URL;
+delete process.env.MONGODB_URI;
 process.env.DEMO_MODE = "true";
 process.env.NODE_ENV = "test";
 const { query, transaction } = await import("../server/db");

@@ -80,8 +80,23 @@ export const ean = (s: string) =>
   ((10 -
     ([...s].reduce((n, c, i) => n + Number(c) * (i % 2 ? 3 : 1), 0) % 10)) %
     10);
+export async function needsSetup(q: Query = query) {
+  return (
+    !!process.env.SETUP_TOKEN &&
+    !demo &&
+    !(await q("select 1 from tenants limit 1")).length
+  );
+}
+
 export async function seed() {
   if ((await query("select id from tenants limit 1")).length) return;
+  if (!demo && process.env.SETUP_TOKEN) {
+    if (process.env.SETUP_TOKEN.length < 32)
+      throw Error("Generate a random SETUP_TOKEN of at least 32 characters");
+    if (process.env.ADMIN_EMAIL || process.env.ADMIN_PASSWORD)
+      throw Error("Choose either SETUP_TOKEN or the owner credentials");
+    return;
+  }
   if (
     !demo &&
     (!process.env.ADMIN_EMAIL ||

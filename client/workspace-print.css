@@ -61,6 +61,15 @@
 .app .kpicard strong {
   font-size: 36px;
 }
+.app .agencykpis .kpicard {
+  container-type: inline-size;
+}
+.app .agencykpis .kpicard strong {
+  font-size: clamp(18px, 18cqi, 36px);
+}
+.app .card + .agencykpis {
+  margin-top: 18px;
+}
 .app .navlabel,
 .app th,
 .app .kpih,

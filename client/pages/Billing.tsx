@@ -52,10 +52,12 @@ const format = (v: number, c: string) =>
     v / 100,
   );
 function PrintBill({
+  canPay = false,
   doc,
   refno,
   tenant,
 }: {
+  canPay?: boolean;
   doc: BillDoc;
   refno: string;
   tenant: any;
@@ -124,7 +126,11 @@ function PrintBill({
         <div className="payqr">
           <QR value={doc.payment} size={108} />
           <div>
-            <b>Scan to pay</b>
+            <b>
+              {canPay && s.net + s.tax > 0
+                ? "Scan to pay"
+                : "View digital bill"}
+            </b>
             <small>{format(s.net + s.tax, doc.currency)}</small>
           </div>
         </div>
@@ -192,6 +198,8 @@ export function Billing() {
         document: doc,
       });
       S(row);
+      // The database can normalize whitespace and reorder JSON fields.
+      D((current) => (current === doc ? row.document : current));
       await load();
       notice("Bill saved");
     } catch (e) {
@@ -465,6 +473,8 @@ export function Billing() {
             <small>
               Leave blank to print the digital bill QR after saving. A custom QR
               sends payment directly to the destination entered here.
+              {!d.integrations["Digital bills (Razorpay)"] &&
+                " Online payment on digital bills requires Razorpay."}
             </small>
           </label>
           <label>
@@ -482,6 +492,7 @@ export function Billing() {
         </form>
         <div className="billpreview">
           <PrintBill
+            canPay={!!doc.payment || d.integrations["Digital bills (Razorpay)"]}
             doc={{
               ...doc,
               payment:
@@ -716,17 +727,24 @@ export function DigitalBill({ token }: { token: string }) {
       {data && (
         <>
           <PrintBill
+            canPay={data.canPay}
             doc={{
               ...data.document,
-              payment: data.paid_at ? "" : location.origin + "/bill/" + token,
+              payment: data.canPay ? location.origin + "/bill/" + token : "",
             }}
             refno={data.reference}
             tenant={data.tenant}
           />
           <strong role="status">
-            {data.paid_at ? "Paid" : "Awaiting payment"}
+            {data.paid_at
+              ? "Paid"
+              : !data.total
+                ? "No payment due"
+                : data.canPay
+                  ? "Awaiting payment"
+                  : "Contact the merchant for payment options."}
           </strong>
-          {!data.paid_at && (
+          {data.canPay && (
             <button
               className="btn primary"
               disabled={busy}
