@@ -48,16 +48,16 @@ const datasets: Record<string, [string, string, string?]> = {
   Batches: ["lots", "id product_id batch expiry quantity", "retail"],
   Movements: [
     "stock_movements",
-    "id product_id lot_id batch quantity source created_at",
+    "id product_id lot_id batch quantity source created_at restoredUnits",
     "retail",
   ],
   Invoices: [
     "sales",
-    "id reference created_at channel status customer_id customer cashier cashier_id subtotal discount coupon tax total points details",
+    "id reference created_at channel status customer_id customer cashier cashier_id subtotal discount coupon tax total points details refundTotal credits debits replacementFor",
   ],
   Items: [
     "sale_lines",
-    "sale_id product_id name category hsn scheme regular price qty discount coupon_discount tax tax_amount total",
+    "sale_id product_id name category hsn scheme regular price qty discount coupon_discount tax tax_amount total unit",
   ],
   Payments: ["payments", "sale_id method amount ref"],
   Bills: [

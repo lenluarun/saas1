@@ -576,7 +576,9 @@ export function Billing() {
                 }
                 path={"bill/" + selected.token}
                 reference={selected.reference}
-                total={selected.total}
+                key={selected.id}
+                invoice={amount}
+                status={selected.paid_at ? "Paid" : "Invoice"}
                 seller={d.tenant.name}
               />
             </div>

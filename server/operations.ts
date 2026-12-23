@@ -1,3 +1,4 @@
+import { debitAmount, remaining, quoteReturn } from "../shared/returns";
 import { validGstin } from "../shared/gst";
 import {
   newCode,
@@ -160,6 +161,7 @@ export async function snapshot(user: User, tenant: Tenant) {
             }))
           : {},
       testCatalog: process.env.NODE_ENV === "test",
+      itemReturns: true,
       sync: new Date().toISOString(),
     };
   });
@@ -205,7 +207,16 @@ export async function perform(
         throw Error("Operation conflict");
       return old.result;
     }
-    if (["hold", "resume", "product", "receive", "refund"].includes(kind))
+    if (
+      [
+        "hold",
+        "resume",
+        "product",
+        "receive",
+        "refund",
+        "returnItems",
+      ].includes(kind)
+    )
       roleFeature(t, "retail");
     const id = randomUUID();
     let result: any = { ok: true };
@@ -227,6 +238,7 @@ export async function perform(
           .object({
             items: z.array(line).min(1).max(300),
             coupon: z.string().max(40).default(""),
+            exchange: z.object({ id: text, reference: text }).optional(),
             payments: z.array(pay).min(1).max(5),
             customer_id: z.string().nullable().optional(),
             qr: z.boolean().default(true),
@@ -310,7 +322,32 @@ export async function perform(
             : undefined,
         };
         const ref = await invoiceNumber(q, t.id);
+        if (a.exchange) {
+          allow(user, ["owner", "cashier"]);
+          const [original] = await q.find("sales", {
+            id: a.exchange.id,
+            channel: "Retail POS",
+            ...(user.role === "cashier" ? { cashier_id: user.id } : {}),
+          });
+          const note = original?.credits?.find(
+            (c: any) => c.reference === a.exchange?.reference,
+          );
+          if (
+            !note ||
+            note.replacement ||
+            (original.customer_id || null) !== (customer?.id || null)
+          )
+            throw Error("Select an unused credit note for the same customer");
+          note.replacement = ref;
+          await q.change(
+            "sales",
+            { id: original.id },
+            { $set: { credits: original.credits } },
+          );
+          await audit(q, t.id, user.id, "exchange", note.reference);
+        }
         await q.insert("sales", {
+          replacementFor: a.exchange?.reference,
           tenant_id: t.id,
           id: id,
           reference: ref,
@@ -337,6 +374,7 @@ export async function perform(
             qty: l.qty,
             name: l.name,
             hsn: l.hsn,
+            unit: l.unit,
             category: l.category,
             scheme: l.scheme,
             price: l.price,
@@ -985,63 +1023,109 @@ export async function perform(
         });
         break;
       }
-      case "refund": {
-        allow(user, ["owner", "cashier"]);
-        const [s] = await q.find("sales", { id: text.parse(input.id) });
+      case "debitNote": {
+        allow(user, ["owner"]);
+        roleFeature(t, "retail");
+        const a = z
+          .object({
+            id: text,
+            product_id: text,
+            taxable: z.number().int().positive().max(100000000),
+            amount: z.number().int(),
+            confirmed: z.literal(true),
+            revision: z.number().int().nonnegative(),
+            reason: z.string().trim().min(3).max(150),
+          })
+          .parse(input);
+        const [s] = await q.sales({ id: a.id, channel: "Retail POS" });
         if (
           !s ||
-          (user.role === "cashier" && s.cashier_id !== user.id) ||
           s.status === "Refunded" ||
-          s.channel !== "Retail POS"
+          (s.debits?.length || 0) !== a.revision
         )
+          throw Error("Reopen the receipt and review existing notes");
+        const item = remaining(s).find(
+          (l) => l.product_id === a.product_id && l.qty > 0,
+        );
+        if (!item) throw Error("Check the original invoice item");
+        const amounts = debitAmount(a.taxable, item.tax);
+        if (a.amount !== amounts.total) throw Error("Review the debit amount");
+        const note = {
+          ...amounts,
+          reference: "DN-" + s.reference + "-" + (a.revision + 1),
+          product_id: a.product_id,
+          created_at: new Date().toISOString(),
+          reason: a.reason,
+        };
+        await q.change(
+          "sales",
+          { id: a.id },
+          { $set: { debits: [...(s.debits || []), note] } },
+        );
+        result = note;
+        break;
+      }
+      case "refund":
+      case "returnItems": {
+        allow(user, ["owner", "cashier"]);
+        const [s] = await q.sales({
+          id: text.parse(input.id),
+          channel: "Retail POS",
+          ...(user.role === "cashier" ? { cashier_id: user.id } : {}),
+        });
+        if (!s || s.status === "Refunded")
           throw Error("Sale unavailable for register refund");
-        const movements = await restore(q, s.id);
-        for (const l of await q.find(
-          "sale_lines",
-          { sale_id: s.id },
-          { product_id: 1 },
-        )) {
-          await q.stock(l.product_id, l.qty);
-          if (!movements)
-            await receive(
-              q,
-              t.id,
-              l.product_id,
-              "RETURN-" + s.reference,
-              null,
-              l.qty,
-            );
-        }
-        if (s.customer_id) {
-          const [credit] = await q.find("payments", {
-            sale_id: s.id,
-            method: "Store credit",
-          });
-          await q.change("customers", { id: s.customer_id }, [
+        const prior = s.credits || [];
+        if (kind === "returnItems") {
+          if (input.confirmed !== true || input.revision !== prior.length)
+            throw Error("Reopen the receipt and confirm the current refund");
+        } else if (prior.length)
+          throw Error("Reopen the receipt and review the remaining quantities");
+        const selected =
+          kind === "refund"
+            ? remaining(s).filter((l) => l.qty > 0)
+            : z.array(line).min(1).max(300).parse(input.items);
+        const { full, ...credit } = quoteReturn(s, selected);
+        if (kind === "returnItems" && input.amount !== credit.total)
+          throw Error("Review the refund amount again");
+        await restore(q, t.id, s, credit.items);
+        const wallet =
+          credit.payments.find((p) => p.method === "Store credit")?.amount || 0;
+        if (s.customer_id && (wallet || credit.points)) {
+          const [member] = await q.change("customers", { id: s.customer_id }, [
             {
               $set: {
-                wallet: { $add: ["$wallet", credit?.amount || 0] },
+                wallet: { $add: ["$wallet", wallet] },
                 points: {
-                  $max: [
-                    0,
-                    {
-                      $subtract: [
-                        "$points",
-                        s.loyalty_claimed ? Math.floor(s.total / 100) : 0,
-                      ],
-                    },
-                  ],
+                  $max: [0, { $subtract: ["$points", credit.points] }],
                 },
               },
             },
           ]);
-        }
-        await q.change("sales", { id: s.id }, { $set: { status: "Refunded" } });
+          if (!member) throw Error("Customer unavailable");
+        } else if (wallet) throw Error("Store credit requires a customer");
+        const note = {
+          ...credit,
+          reference: "CN-" + s.reference + "-" + (prior.length + 1),
+          created_at: new Date().toISOString(),
+        };
+        const status = full ? "Refunded" : "Partially refunded";
+        await q.change(
+          "sales",
+          { id: s.id },
+          {
+            $set: { status, credits: [...prior, note] },
+            $inc: { refundTotal: note.total },
+          },
+        );
         await q.change(
           "returns",
           { sale_id: s.id },
-          { $set: { state: "Refunded" } },
+          { $set: { state: status }, $setOnInsert: { created_at: new Date() } },
+          true,
         );
+        await audit(q, t.id, user.id, "creditNote", note.reference);
+        result = { ...note, status };
         break;
       }
       default:

@@ -182,10 +182,19 @@ test("Workspace install, scheduled snapshot, immediate refresh and revocation wo
                       {
                         text: JSON.stringify(
                           params.name === "read_sheet"
-                            ? {
-                                fields: ["product_id", "sku", "buyer.name"],
-                                rows: [[value, "001", "QA"]],
-                              }
+                            ? params.arguments.sheet === "Invoices"
+                              ? {
+                                  fields: ["status", "total", "refundTotal"],
+                                  rows: [
+                                    ["Completed", 500, ""],
+                                    ["Partially refunded", 600, 50],
+                                    ["Refunded", 500, 500],
+                                  ],
+                                }
+                              : {
+                                  fields: ["product_id", "sku", "buyer.name"],
+                                  rows: [[value, "001", "QA"]],
+                                }
                             : params.name === "sync_complete"
                               ? reports.push(params.arguments)
                               : { ok: true },
@@ -220,6 +229,10 @@ test("Workspace install, scheduled snapshot, immediate refresh and revocation wo
   assert.equal(sent, 1);
   assert.equal(Object.keys(tabs).length, 20);
   assert.equal(Object.keys(reports[0].counts).length, 19);
+  assert.equal(
+    tabs.Summary.values.find((r: any[]) => r[0] === "Net sales INR")[1],
+    10.5,
+  );
   assert.equal(tabs.Products.values[0].join(","), "Product ID,SKU,Buyer Name");
   value = "00015";
   context.syncLenlu();
@@ -281,4 +294,23 @@ test("DM Sans ticket expands to keep long fields clear of the QR on one page", a
     assert.ok(fonts.some((f) => f.includes("DMSans") && f.includes("Bold")));
   }
   assert.ok(sizes[1] > sizes[0] + 100);
+});
+
+test("long direct invoice drafts preserve totals and offer full item text without private fields", async () => {
+  const { invoiceMessage } = await import("../client/invoiceMessage");
+  const { billAmount } = await import("../shared/model");
+  const bill = billAmount(
+    Array.from({ length: 100 }, (_, i) => ({
+      label: "Item & \n " + (i + 1),
+      quantity: 1,
+      price: 100,
+      tax: 5,
+    })),
+  );
+  const { full, compact } = invoiceMessage("Store", "A1", "Paid", { ...bill });
+  assert.match(full, /Item & 100/);
+  assert.doesNotMatch(compact, /Item & 100/);
+  assert.match(compact, /more items/);
+  assert.match(compact, /Total ₹105.00/);
+  assert.ok(encodeURIComponent(compact).length < 1800);
 });

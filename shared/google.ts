@@ -122,7 +122,7 @@ function runLenlu_(install,force,scheduled){
  counts[name]=rows.length-1;
  summary.push([name,rows.length-1]);
  const col=k=>rows[0].indexOf(k);
- if(name==='Invoices')summary.push(['Completed sales INR',rows.slice(1).reduce((n,r)=>n+(r[col('status')]==='Completed'?Number(r[col('total')]):0),0)/100]);
+ if(name==='Invoices')summary.push(['Net sales INR',rows.slice(1).reduce((n,r)=>n+(['Completed','Partially refunded','Return requested'].includes(r[col('status')])?Number(r[col('total')])-Number(r[col('refundTotal')]||0):0),0)/100]);
  if(name==='Tickets')summary.push(['People admitted',rows.slice(1).reduce((n,r)=>n+(r[col('used_at')]?Number(r[col('admit')]):0),0)]);
  }
  writeTab_(book,'Summary',summary);

@@ -1,3 +1,4 @@
+import { shareOf } from "../shared/returns";
 import { checkTaxId } from "../shared/gst";
 import { delivery, whatsappWebhook } from "./delivery";
 import { workspace, mcp } from "./workspace";
@@ -412,15 +413,13 @@ app.post("/api/public/receipt/:token", async (req, res) => {
         },
       });
       if (!c) throw Error("Loyalty account not found");
-      await q.change(
-        "customers",
-        { id: c.id },
-        { $inc: { points: Math.floor(s.total / 100) } },
-      );
+      const earned = Math.floor(s.total / 100);
+      const awarded = earned - shareOf(earned, s.refundTotal || 0, s.total);
+      await q.change("customers", { id: c.id }, { $inc: { points: awarded } });
       await q.change(
         "sales",
         { id: v.id },
-        { $set: { loyalty_claimed: true, customer_id: c.id } },
+        { $set: { loyalty_claimed: true, customer_id: c.id, points: earned } },
       );
     } else throw Error("Unknown receipt action");
     await audit(q, v.t, "receipt holder", req.body.action, v.id);

@@ -1,3 +1,4 @@
+import { invoiceMessage, type InvoiceSummary } from "../invoiceMessage";
 import { confirmPdf, recipient } from "./direct";
 import { api } from "../offline";
 import { useState } from "react";
@@ -8,7 +9,8 @@ import { useWS } from "../ui";
 export function Share({
   path,
   reference,
-  total,
+  invoice,
+  status,
   seller,
   phone = "",
   email = "",
@@ -19,7 +21,8 @@ export function Share({
 }: {
   path: string;
   reference: string;
-  total: number;
+  invoice: InvoiceSummary;
+  status: string;
   seller: string;
   phone?: string;
   email?: string;
@@ -32,7 +35,8 @@ export function Share({
   const [to, setTo] = useState(phone),
     [address, setAddress] = useState(email),
     [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [link, setLink] = useState(false);
   const number = mobile(to.trim()),
     valid = /^\+?[0-9 ()-]+$/.test(to.trim()) && /^[1-9]\d{6,14}$/.test(number),
     validEmail = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(address.trim());
@@ -42,7 +46,8 @@ export function Share({
     path +
     "/pdf" +
     (width ? "?width=" + width : "");
-  const title = seller + " · " + reference;
+  const total = invoice.total;
+  const title = (seller + " · " + reference).replace(/[\r\n]/g, " ");
   const message = [
     "Thank you for choosing " + seller + "!",
     "Invoice #" + reference,
@@ -50,14 +55,57 @@ export function Share({
     "Savings " + money(saved),
     "Your invoice PDF is attached.",
   ].join("\n");
-  const draft = encodeURIComponent(message.split("\n").slice(0, -1).join("\n"));
-  const whatsapp = /Android/i.test(navigator.userAgent)
-    ? "intent://send?phone=" +
-      number +
-      "&text=" +
-      draft +
-      "#Intent;scheme=whatsapp;package=com.whatsapp.w4b;end"
-    : "https://wa.me/" + number + "?text=" + draft;
+  const { full, compact } = invoiceMessage(
+    seller,
+    reference,
+    status,
+    invoice,
+    link ? url : "",
+  );
+  const draft = encodeURIComponent(compact);
+  const whatsapp = "https://wa.me/" + number + "?text=" + draft;
+  const emailUrl =
+    "mailto:" +
+    encodeURIComponent(address.trim()).replace("%40", "@") +
+    "?subject=" +
+    encodeURIComponent(title) +
+    "&body=" +
+    draft;
+  const shareFile = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(url, { cache: "no-store" });
+      if (
+        !response.ok ||
+        !response.headers.get("content-type")?.includes("application/pdf")
+      )
+        throw Error("PDF unavailable. Reopen the invoice and try again.");
+      const file = new File([await response.blob()], reference + ".pdf", {
+        type: "application/pdf",
+      });
+      const data = {
+        title,
+        text: invoiceMessage(seller, reference, status, invoice).full,
+        files: [file],
+      };
+      if (!navigator.canShare?.(data))
+        throw Error(
+          "This browser cannot share a PDF file. Download it and attach it in your app.",
+        );
+      await navigator.share(data);
+    } catch (e: any) {
+      if (e.name !== "AbortError")
+        setError(
+          e.name === "NotAllowedError"
+            ? "File sharing was blocked. Download the PDF and attach it in your app."
+            : e.message,
+        );
+    } finally {
+      setBusy(false);
+    }
+  };
   const send = async (channel: "Email" | "WhatsApp") => {
     if (busy) return;
     setError("");
@@ -90,41 +138,12 @@ export function Share({
   return (
     <section className="form mt noprint">
       <h2>Share invoice</h2>
-      <div className="actions wrap">
-        <a className="btn" href={url} download>
-          <Download size={14} /> Download PDF
-        </a>
-        {typeof navigator.share === "function" && (
-          <button
-            className="btn"
-            onClick={async () => {
-              try {
-                const response = await fetch(url);
-                if (!response.ok) throw Error("PDF unavailable");
-                const file = new File(
-                  [await response.blob()],
-                  reference + ".pdf",
-                  { type: "application/pdf" },
-                );
-                if (!navigator.canShare?.({ files: [file] }))
-                  throw Error("Use Download PDF to attach the file manually");
-                await navigator.share({ title, text: message, files: [file] });
-              } catch (e: any) {
-                if (e.name !== "AbortError") setError(e.message);
-              }
-            }}
-          >
-            <Share2 size={14} /> Share PDF
-          </button>
-        )}
-      </div>
-      <h3>Send PDF directly</h3>
       <small>
-        Lenlu attaches the PDF through your connected sender. Check delivery
-        status in Settings → PDF delivery.
+        Open a prepared message, check the items and recipient, then tap Send in
+        your app.
       </small>
       <label>
-        WhatsApp Business mobile
+        WhatsApp mobile
         <input
           type="tel"
           value={to}
@@ -132,6 +151,110 @@ export function Share({
           onChange={(e) => setTo(e.target.value)}
         />
       </label>
+      {valid || !to.trim() ? (
+        <a
+          className="btn primary"
+          rel="noreferrer"
+          target="_blank"
+          href={whatsapp}
+        >
+          <MessageCircle size={15} />
+          Open WhatsApp
+        </a>
+      ) : (
+        <small role="alert">
+          Enter a valid number or clear it to choose a chat.
+        </small>
+      )}
+      <label>
+        Email receipt
+        <input
+          type="email"
+          value={address}
+          onChange={(e) => setAddress(e.target.value)}
+        />
+      </label>
+      {validEmail || !address.trim() ? (
+        <a className="btn primary" href={emailUrl}>
+          <Mail size={15} />
+          Open email app
+        </a>
+      ) : (
+        <small role="alert">
+          Enter one email address or clear it to choose a recipient.
+        </small>
+      )}
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={link}
+          onChange={(e) => setLink(e.target.checked)}
+        />
+        Include a private PDF link in the message
+      </label>
+      {link && (
+        <small>
+          Anyone with the link can open this invoice. Share only with the
+          intended customer.
+        </small>
+      )}
+      {compact !== full && (
+        <small role="status">
+          This invoice is long. App links include the first items and totals.
+          Copy the full text or share the PDF for every item.
+        </small>
+      )}
+      <details>
+        <summary>Preview message</summary>
+        <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+          {compact}
+        </p>
+        {compact !== full && (
+          <label>
+            All items for manual copying
+            <textarea
+              rows={8}
+              readOnly
+              value={full}
+              onFocus={(e) => e.target.select()}
+            />
+          </label>
+        )}
+      </details>
+      <div className="actions wrap">
+        <a className="btn" href={url} download>
+          <Download size={14} /> Download PDF
+        </a>
+        {typeof navigator.share === "function" && (
+          <button className="btn" disabled={busy} onClick={shareFile}>
+            <Share2 size={14} /> Share PDF and text
+          </button>
+        )}
+        <button
+          className="btn"
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(full);
+              notice("Invoice text copied");
+            } catch {
+              setError(
+                "Clipboard unavailable. Select the text in the preview.",
+              );
+            }
+          }}
+        >
+          Copy full text
+        </button>
+      </div>
+      <small>
+        For an attachment, share the PDF to WhatsApp, WhatsApp Business or email
+        using your device, or download it first.
+      </small>
+      <h3>Send PDF through connected providers</h3>
+      <small>
+        Lenlu attaches the file automatically. Check Settings → PDF delivery for
+        status.
+      </small>
       <button
         className="btn primary"
         disabled={!valid || busy || !d.integrations.WhatsApp}
@@ -145,14 +268,6 @@ export function Share({
           your device.
         </small>
       )}
-      <label>
-        Email receipt
-        <input
-          type="email"
-          value={address}
-          onChange={(e) => setAddress(e.target.value)}
-        />
-      </label>
       <button
         className="btn primary"
         disabled={!validEmail || busy || !d.integrations.Email}
@@ -177,40 +292,6 @@ export function Share({
           attachments.
         </small>
       )}
-      <details>
-        <summary>Use my WhatsApp Business or email app</summary>
-        <p>
-          Download the PDF first. These drafts include the invoice summary only.
-          Attach the file and send in your app. Choose WhatsApp Business if
-          prompted.
-        </p>
-        <div className="actions wrap">
-          {valid ? (
-            <a className="btn" rel="noreferrer" target="_blank" href={whatsapp}>
-              Open WhatsApp Business
-            </a>
-          ) : (
-            <small>Enter a mobile number above.</small>
-          )}
-          {validEmail ? (
-            <a
-              className="btn"
-              href={
-                "mailto:" +
-                encodeURIComponent(address.trim()) +
-                "?subject=" +
-                encodeURIComponent(title.replace(/[\r\n]/g, " ")) +
-                "&body=" +
-                draft
-              }
-            >
-              Open email app
-            </a>
-          ) : (
-            <small>Enter an email address above.</small>
-          )}
-        </div>
-      </details>
       {error && (
         <p className="error" role="alert">
           {error}

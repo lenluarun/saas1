@@ -1,3 +1,4 @@
+import { netPayments, netTotal, remaining } from "../../shared/returns";
 import { hsnReport } from "../../shared/gst";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -286,7 +287,7 @@ function Spark({
   );
 }
 function metrics(rows: Sale[]) {
-  const rev = sum(rows.map((x) => x.total));
+  const rev = sum(rows.map(netTotal));
   return [
     rev,
     rows.length,
@@ -345,7 +346,12 @@ export function Transactions({
                 <td>
                   <Status s={s.status} />
                 </td>
-                <td className="right num">{money(s.total)}</td>
+                <td className="right num">
+                  {money(s.total)}
+                  {s.status !== "Refunded" && !!s.refundTotal && (
+                    <small>Net {money(netTotal(s))}</small>
+                  )}
+                </td>
               </tr>
             );
           })}
@@ -417,14 +423,16 @@ export function Dashboard() {
     tints = ["peach", "purple", "sage", "blue"],
     ink = ["#da764d", "#9c86b9", "#6e9c7a", "#7998b8"];
   const salesByChannel = channels.map((c) =>
-    sum(cur.filter((s) => s.channel === c).map((s) => s.total)),
+    sum(cur.filter((s) => s.channel === c).map(netTotal)),
   );
   const products = d.products
     .map((p) => ({
       p,
       qty: sum(
         cur.flatMap((s) =>
-          s.items.filter((l) => l.product_id === p.id).map((l) => l.qty),
+          remaining(s)
+            .filter((l) => l.product_id === p.id)
+            .map((l) => l.qty),
         ),
       ),
     }))
@@ -646,7 +654,7 @@ export function Reports() {
   const totalBy = (key: (s: Sale) => string) =>
     Object.entries(
       clean.reduce((m: Record<string, number>, r) => {
-        m[key(r)] = (m[key(r)] || 0) + r.total;
+        m[key(r)] = (m[key(r)] || 0) + netTotal(r);
         return m;
       }, {}),
     ).sort((a, b) => b[1] - a[1]);
@@ -667,7 +675,9 @@ export function Reports() {
                 "Channel",
                 "Customer",
                 "Status",
-                "Total (" + (d.tenant.brand.currency || "INR") + ")",
+                "Original (INR)",
+                "Returned (INR)",
+                "Net (INR)",
               ],
               ...found.map((s) => [
                 s.reference,
@@ -676,6 +686,8 @@ export function Reports() {
                 s.customer,
                 s.status,
                 s.total / 100,
+                (s.total - netTotal(s)) / 100,
+                netTotal(s) / 100,
               ]),
             ])
           }
@@ -709,6 +721,54 @@ export function Reports() {
           <Download size={15} />
           HSN summary CSV
         </button>
+        {d.itemReturns && (
+          <button
+            className="btn"
+            disabled={!rows.some((s) => s.credits?.length || s.debits?.length)}
+            onClick={() =>
+              csv("invoice-notes.csv", [
+                [
+                  "Invoice",
+                  "Type",
+                  "Note",
+                  "Issued (UTC)",
+                  "Taxable (INR)",
+                  "Tax (INR)",
+                  "Total (INR)",
+                  "Replacement invoice",
+                  "Reason",
+                ],
+                ...rows.flatMap((s) => [
+                  ...(s.credits || []).map((c) => [
+                    s.reference,
+                    "Credit",
+                    c.reference,
+                    c.created_at,
+                    ((c.total - c.tax) / 100).toFixed(2),
+                    (c.tax / 100).toFixed(2),
+                    (c.total / 100).toFixed(2),
+                    c.replacement || "",
+                    "",
+                  ]),
+                  ...(s.debits || []).map((c) => [
+                    s.reference,
+                    "Debit",
+                    c.reference,
+                    c.created_at,
+                    (c.taxable / 100).toFixed(2),
+                    (c.tax / 100).toFixed(2),
+                    (c.total / 100).toFixed(2),
+                    "",
+                    c.reason,
+                  ]),
+                ]),
+              ])
+            }
+          >
+            <Download size={15} />
+            Invoice notes CSV
+          </button>
+        )}
       </Head>
       <div className="tabs">
         {["Transactions", "Performance", "Z-report"].map((s) => (
@@ -779,7 +839,7 @@ export function Reports() {
                 const n = sum(
                   clean
                     .filter((s) => new Date(s.created_at).getHours() === h)
-                    .map((s) => s.total),
+                    .map(netTotal),
                 );
                 return (
                   <div
@@ -810,7 +870,9 @@ function ZReport({ rows }: { rows: Sale[] }) {
   const [count, C] = useState("");
   const expected = sum(
     rows.flatMap((s) =>
-      s.payments.filter((p) => p.method === "Cash").map((p) => p.amount),
+      netPayments(s)
+        .filter((p) => p.method === "Cash")
+        .map((p) => p.amount),
     ),
   );
   return (
@@ -826,7 +888,9 @@ function ZReport({ rows }: { rows: Sale[] }) {
             {money(
               sum(
                 rows.flatMap((s) =>
-                  s.payments.filter((p) => p.method === k).map((p) => p.amount),
+                  netPayments(s)
+                    .filter((p) => p.method === k)
+                    .map((p) => p.amount),
                 ),
               ),
             )}

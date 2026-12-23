@@ -115,6 +115,7 @@ export type Pay = {
   amount: number;
 };
 export type SoldLine = Line & {
+  unit?: string;
   hsn?: string;
   category?: string;
   scheme?: string;
@@ -128,6 +129,10 @@ export type SoldLine = Line & {
   tax_amount: number;
 };
 export type Sale = {
+  debits?: import("./returns").DebitNote[];
+  credits?: import("./returns").CreditNote[];
+  refundTotal?: number;
+  replacementFor?: string;
   details?: {
     mobile?: string;
     balance?: number;
@@ -137,6 +142,7 @@ export type Sale = {
   };
   coupon?: string;
   points?: number;
+  loyalty_claimed?: boolean;
   seller?: { name: string; brand: any };
   id: string;
   reference: string;
@@ -178,6 +184,7 @@ export type OrderRow = {
 };
 export type Data = {
   testCatalog?: boolean;
+  itemReturns?: boolean;
   tenant: Tenant;
   user: User;
   products: Product[];
@@ -245,6 +252,7 @@ export function calculate(
       ...l,
       name: p.name,
       hsn: p.hsn,
+      unit: p.unit,
       category: p.category,
       scheme:
         p.promo?.type === "bogo"

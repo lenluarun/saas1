@@ -136,8 +136,25 @@ export function POS() {
     [coupon, U] = useState(""),
     [code, Q] = useState(""),
     [held, H] = useState(false);
+  const [exchange, setExchange] = useState("");
+  const notes =
+    d.itemReturns && ["owner", "cashier"].includes(d.user.role)
+      ? d.sales
+          .filter((s) => (s.customer_id || "") === customer)
+          .flatMap((s) =>
+            (s.credits || [])
+              .filter((n) => !n.replacement)
+              .map((n) => ({
+                id: s.id,
+                reference: n.reference,
+                total: n.total,
+              })),
+          )
+      : [];
+  const credit = notes.find((n) => n.reference === exchange);
   const selected = d.customers.find((c) => c.id === customer);
   const choose = (id: string) => {
+    setExchange("");
     C(id);
     setPhone(d.customers.find((c) => c.id === id)?.phone || "");
     setName("");
@@ -210,6 +227,7 @@ export function POS() {
   );
   const checkout = async () => {
     if (!amount) return;
+    if (exchange && !credit) return notice("Review the exchange credit note");
     if (phone && !/^\+?[0-9 ()-]{7,22}$/.test(phone))
       return notice("Check the mobile number");
     if (phone && !/^[1-9]\d{6,14}$/.test(mobile(phone)))
@@ -227,6 +245,7 @@ export function POS() {
           ...amount,
           id: "Pending",
           reference: "Preview",
+          replacementFor: credit?.reference,
           status: "Preview",
           payments: [],
           channel: "Retail POS",
@@ -240,6 +259,9 @@ export function POS() {
         }}
         confirm={async (payments, details, paper) => {
           const res = await act("sale", {
+            exchange: credit
+              ? { id: credit.id, reference: credit.reference }
+              : undefined,
             items: lines,
             ...details,
             coupon,
@@ -252,6 +274,7 @@ export function POS() {
           const sale = {
             id: res.id,
             reference: res.reference,
+            replacementFor: credit?.reference,
             details: res.details,
             cashier: d.user.name,
             channel: "Retail POS",
@@ -475,6 +498,7 @@ export function POS() {
                 onChange={(e) => {
                   const value = e.target.value;
                   setPhone(value);
+                  setExchange("");
                   C(
                     value
                       ? d.customers.find(
@@ -659,6 +683,28 @@ export function POS() {
             </button>
           )}
           <div className="cartfoot">
+            {!!notes.length && (
+              <label>
+                Exchange credit note
+                <select
+                  value={exchange}
+                  onChange={(e) => setExchange(e.target.value)}
+                >
+                  <option value="">New sale without exchange</option>
+                  {notes.map((n) => (
+                    <option key={n.reference} value={n.reference}>
+                      {n.reference} · {money(n.total)}
+                    </option>
+                  ))}
+                </select>
+                {credit && (
+                  <small>
+                    The return was recorded separately. Collect the full amount
+                    of this new sale.
+                  </small>
+                )}
+              </label>
+            )}
             {d.tenant.brand.couponCode && (
               <form
                 className="coupon"
