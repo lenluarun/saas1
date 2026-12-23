@@ -29,6 +29,9 @@ export default defineConfig(({ mode }) => ({
         ? { MEDIA: bindings.r2({ name: "lenlu-bm-media" }) }
         : {}),
       JOBS: bindings.queue({ name: "lenlu-bm-jobs" }),
+      NODE_ENV: bindings.text(
+        mode === "localtest" ? "development" : "production",
+      ),
       EDGE_RUNTIME: bindings.text("1"),
       EDGE_LOCAL: bindings.text(mode === "localtest" ? "1" : "0"),
       MONGODB_URI: bindings.secret(),

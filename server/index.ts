@@ -1,6 +1,9 @@
-import { entryPass, scanTicket } from "./tickets";
+import { workspace, mcp } from "./workspace";
+import { labels } from "../shared/invoice";
+import { dispatch } from "./dispatch";
+import { numberOf, entryPass, scanTicket } from "./tickets";
 import { ticketNumber } from "../shared/tickets";
-import { receiptPdf } from "./pdf";
+import { receiptPdf, ticketPdf } from "./pdf";
 import { mobile } from "../shared/model";
 import { enrollment, team } from "./enrollment";
 import { phone, register } from "./pair";
@@ -124,6 +127,7 @@ app.get("/api/public/plans", async (_req, res) => {
     plans.map((name) => configured.find((p) => p.name === name) ?? { name }),
   );
 });
+app.post("/api/workspace/mcp", mcp);
 app.use("/api/public/bill", digitalRoutes());
 app.use("/api/portal", bookingRoutes());
 type Context = { user: User; tenant: Tenant };
@@ -314,13 +318,24 @@ app.post("/api/logout", async (req, res) => {
   res.clearCookie("tm_session");
   res.json({ ok: true });
 });
+app.get("/api/public/ticket/:token/pdf", async (req, res) => {
+  const token = req.params.token,
+    { t } = open(token, "entry");
+  const pass = await transaction(t, (q) => entryPass(q, t, token));
+  if (!pass || pass.used_at) throw Error("Ticket unavailable");
+
+  res
+    .attachment("Ticket.pdf")
+    .send(await ticketPdf(pass, pass.encodedCode ? numberOf(pass) : token));
+});
 app.post("/api/public/pass", async (req, res) => {
   const token = z.string().max(3000).parse(req.body.token);
   const { t } = open(token, "entry");
   const pass = await transaction(t, (q) => entryPass(q, t, token));
   if (!pass) throw Error("Pass unavailable");
   res.set("Cache-Control", "no-store").json({
-    number: ticketNumber(pass.id),
+    number: numberOf(pass),
+    code: pass.encodedCode ? numberOf(pass) : token,
     name: pass.name,
     venue: pass.venue,
     tier: pass.tier,
@@ -345,6 +360,7 @@ app.get("/api/public/receipt/:token{/pdf}", async (req, res) => {
       sale,
       seller,
       base() + "/r/" + req.params.token,
+      z.enum(["58mm", "80mm", "A4"]).default("A4").parse(req.query.width),
     );
     return res.attachment(sale.reference + ".pdf").send(bytes);
   }
@@ -499,6 +515,8 @@ app.use("/api", async (req, res, next) => {
   Object.assign(res.locals, { user: u, tenant: t });
   next();
 });
+app.use("/api/workspace", workspace);
+app.use("/api/dispatch", dispatch);
 app.use("/api/team", team);
 app.use("/api/register", register);
 app.use("/api/security", security);
@@ -622,7 +640,7 @@ app.get("/api/passlist/:event", async (req, res) => {
   const rows = await transaction(tenant.id, (q) =>
     q.ticket(
       { event_id: req.params.event },
-      "id holder digest tier admit used_at gate",
+      "id holder digest shortHash tier admit used_at gate",
     ),
   );
   res.json(rows);
@@ -684,6 +702,34 @@ app.post("/api/settings", async (req, res) => {
   const schema = z.object({
     name: z.string().trim().min(1).max(80),
     brand: z.object({
+      invoice: z
+        .object({
+          legal: z.string().max(140).optional(),
+          cin: z.string().max(45).optional(),
+          fssai: z.string().max(45).optional(),
+          place: z.string().max(80).optional(),
+          store: z.string().max(40).optional(),
+          pos: z.string().max(40).optional(),
+          terms: z.string().max(700).optional(),
+          support: z.string().max(180).optional(),
+          fields: z
+            .array(
+              z.object({
+                key: z.string().refine((k) => Object.hasOwn(labels, k)),
+                label: z.string().trim().max(120),
+                hidden: z.boolean().optional(),
+              }),
+            )
+            .min(1)
+            .max(60)
+            .refine(
+              (a) =>
+                a.some((f) => !f.hidden) &&
+                new Set(a.filter((f) => f.key !== "custom").map((f) => f.key))
+                  .size === a.filter((f) => f.key !== "custom").length,
+            ),
+        })
+        .optional(),
       couponCode: z
         .string()
         .trim()
@@ -737,7 +783,10 @@ app.post("/api/settings", async (req, res) => {
     user.role === "manager" &&
     (a.name !== tenant.name ||
       Object.keys(a.brand).some(
-        (k) => k !== "template" && (a.brand as any)[k] !== tenant.brand[k],
+        (k) =>
+          k !== "template" &&
+          JSON.stringify((a.brand as any)[k]) !==
+            JSON.stringify(tenant.brand[k]),
       ))
   )
     throw Error("Permission denied");

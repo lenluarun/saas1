@@ -388,7 +388,7 @@ owner.post("/gateways", async (req, res) => {
     if (!(await q.find("tenants", { id })).length)
       throw Error("Business unavailable");
     const [row] = await q.find("integrations", { tenant_id: id });
-    const previous = row
+    const previous = row?.encrypted
       ? JSON.parse(reveal(row.encrypted))
       : { tenant: id, keys: {} };
     if (previous.tenant !== id) throw Error("Check the integration settings");

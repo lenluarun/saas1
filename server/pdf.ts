@@ -136,20 +136,321 @@ export async function renderPdf(
   return Buffer.from(await pdf.save());
 }
 
-export function receiptPdf(
+import { rollRows, invoiceRows } from "../shared/invoice";
+const ink = rgb(0.06, 0.12, 0.19),
+  muted = rgb(0.28, 0.34, 0.4),
+  gold = rgb(1, 0.85, 0.18),
+  light = rgb(0.93, 0.95, 0.96);
+async function canvas(title: string) {
+  const pdf = await PDFDocument.create();
+  pdf.setTitle(title);
+  const regular = await pdf.embedFont(StandardFonts.Helvetica),
+    bold = await pdf.embedFont(StandardFonts.HelveticaBold),
+    chars = new Set(regular.getCharacterSet());
+  const clean = (s: string) =>
+    Array.from(String(s).replace(/₹/g, "INR ").replace(/\s+/g, " "), (c) =>
+      chars.has(c.codePointAt(0)!) ? c : "?",
+    ).join("");
+  function wrap(value: string, width: number, size: number, strong = false) {
+    const font = strong ? bold : regular,
+      lines: string[] = [];
+    let text = clean(value);
+    do {
+      let i = Math.min(text.length, Math.ceil((width / size) * 5));
+      while (i > 1 && font.widthOfTextAtSize(text.slice(0, i), size) > width)
+        i--;
+      if (i < text.length && text.lastIndexOf(" ", i) > i * 0.58)
+        i = text.lastIndexOf(" ", i);
+      lines.push(text.slice(0, i));
+      text = text.slice(i).trimStart();
+    } while (text);
+    return lines;
+  }
+  return { pdf, regular, bold, wrap };
+}
+export async function ticketPdf(r: any, code: string) {
+  const { pdf, regular, bold, wrap } = await canvas("Admission ticket");
+  const page = pdf.addPage([450, 630]);
+  page.drawRectangle({ x: 26, y: 604, width: 398, height: 6, color: gold });
+  page.drawText("ENTRY PASS", {
+    x: 26,
+    y: 567,
+    size: 18,
+    font: bold,
+    color: ink,
+  });
+  page.drawText("ADMIT " + r.admit, {
+    x: 328,
+    y: 568,
+    size: 13,
+    font: bold,
+    color: ink,
+  });
+  let y = 532;
+  for (const [value, size, heavy] of [
+    [r.name, 18, true],
+    [r.venue, 12, false],
+    [
+      new Date(r.starts_at).toLocaleString("en-IN", {
+        timeZone: "Asia/Kolkata",
+      }) + " IST",
+      12,
+      false,
+    ],
+    [r.holder || "Guest", 13, true],
+    [r.tier, 12, false],
+  ] as const) {
+    const lines = wrap(value, 390, size, heavy);
+    for (const [i, s] of lines.slice(0, 2).entries()) {
+      page.drawText(i === 1 && lines.length > 2 ? s.slice(0, -3) + "..." : s, {
+        x: 28,
+        y,
+        size,
+        font: heavy ? bold : regular,
+        color: ink,
+      });
+      y -= size + 4;
+    }
+    y -= 4;
+  }
+  const image = await pdf.embedPng(
+    await QRCode.toBuffer(code, {
+      width: 510,
+      margin: 4,
+      errorCorrectionLevel: "M",
+    }),
+  );
+  page.drawImage(image, { x: 124, y: 96, width: 202, height: 202 });
+  if (code.length <= 20)
+    page.drawText(code, {
+      x: 225 - bold.widthOfTextAtSize(code, 20) / 2,
+      y: 78,
+      font: bold,
+      size: 20,
+      color: ink,
+    });
+  page.drawLine({
+    start: { x: 26, y: 59 },
+    end: { x: 424, y: 59 },
+    color: light,
+  });
+  page.drawText("Present at the gate  /  Single use  /  Keep your QR private", {
+    x: 68,
+    y: 34,
+    size: 11,
+    font: bold,
+    color: ink,
+  });
+  return Buffer.from(await pdf.save());
+}
+export async function receiptPdf(
   sale: Sale,
   seller: { name: string; brand: any },
   url: string,
+  width = "A4",
 ) {
-  return renderPdf(
-    sale,
-    seller,
-    new Date(sale.created_at).toLocaleString("en-IN", {
-      timeZone: "Asia/Kolkata",
-    }),
-    sale.status,
-    url,
-    "Digital receipt",
-    seller.brand.footer,
-  );
+  if (width === "58mm" || width === "80mm")
+    return rollPdf(sale, seller, url, width === "58mm" ? 58 : 80);
+  const { pdf, regular, bold, wrap } = await canvas(sale.reference);
+  let page = pdf.addPage([595, 842]),
+    y = 805;
+  page.drawRectangle({ x: 36, y: 813, width: 523, height: 6, color: gold });
+  function next(h: number) {
+    if (y - h >= 32) return;
+    page = pdf.addPage([595, 842]);
+    y = 800;
+    page.drawText(sale.reference + "   /   Continued", {
+      font: bold,
+      size: 9,
+      x: 36,
+      y,
+    });
+    y -= 18;
+  }
+  for (const { type, cells } of invoiceRows(sale, seller, url)) {
+    if (type === "qr") {
+      next(104);
+      const img = await pdf.embedPng(
+        await QRCode.toBuffer(cells[0], { width: 480, margin: 4 }),
+      );
+      page.drawImage(img, { x: 36, y: y - 98, width: 98, height: 98 });
+      page.drawText(wrap(cells[1], 390, 10, true)[0], {
+        x: 145,
+        y: y - 51,
+        font: bold,
+        size: 10,
+        color: ink,
+      });
+      y -= 103;
+      continue;
+    }
+    const table = type === "columns" || type === "header",
+      heavy = ["header", "name", "heading", "accent"].includes(type),
+      font = heavy ? bold : regular;
+    const size =
+      type === "name"
+        ? 16
+        : type === "accent"
+          ? 11
+          : table
+            ? 8
+            : type === "note"
+              ? 8.5
+              : 9;
+    const widths =
+      cells.length === 1
+        ? [523]
+        : cells.length === 2
+          ? [292, 231]
+          : cells.length === 6
+            ? [61, 128, 92, 88, 70, 84]
+            : cells[0].includes("%") ||
+                cells[0] === "Total" ||
+                cells[0] === "Slab"
+              ? [52, 111, 80, 70, 70, 55, 85]
+              : [166, 62, 60, 55, 60, 44, 76];
+    const parts = cells.map((c, i) => wrap(c, widths[i] - 12, size, heavy)),
+      h =
+        Math.max(...parts.map((p) => p.length)) * (size + 2) + (heavy ? 7 : 4);
+    next(h + (type === "heading" ? 20 : 0));
+    if (type === "heading" || type === "accent" || type === "header")
+      page.drawLine({
+        start: { x: 36, y },
+        end: { x: 559, y },
+        color: rgb(0.75, 0.78, 0.8),
+        thickness: 0.65,
+      });
+    let x = 36;
+    parts.forEach((lines, i) => {
+      lines.forEach((s, n) =>
+        page.drawText(s, {
+          x: i ? x + widths[i] - 6 - font.widthOfTextAtSize(s, size) : x + 6,
+          y: y - size - (heavy ? 2.5 : 1) - n * (size + 2),
+          size,
+          font,
+          color: type === "note" ? muted : ink,
+        }),
+      );
+      x += widths[i];
+    });
+    y -= h;
+  }
+  return Buffer.from(await pdf.save());
+}
+async function rollPdf(
+  sale: Sale,
+  seller: { name: string; brand: any },
+  url: string,
+  width: 58 | 80,
+) {
+  const { pdf, bold, regular, wrap } = await canvas(sale.reference);
+  const w = (width * 72) / 25.4,
+    margin = width === 58 ? 12 : 14,
+    area = w - 2 * margin;
+  type Line = {
+    text: string;
+    size: number;
+    right?: string;
+    strong: boolean;
+    center?: boolean;
+    rule?: boolean;
+    qr?: boolean;
+    height: number;
+  };
+  const lines: Line[] = [];
+  for (const { type, cells } of rollRows(invoiceRows(sale, seller, url))) {
+    const strong = ["heading", "accent", "name"].includes(type),
+      center = type === "heading" || type === "name";
+    if (type === "qr") {
+      lines.push({
+        text: cells[0],
+        size: 0,
+        strong: false,
+        qr: true,
+        height: 105,
+      });
+      lines.push({
+        text: cells[1],
+        size: 8,
+        strong: true,
+        center: true,
+        height: 12,
+      });
+      continue;
+    }
+    const size =
+      (width === 58 ? 8 : 9) +
+      (type === "name" ? 3 : type === "accent" ? 1 : 0);
+    const font = strong ? bold : regular;
+    const [left, right] = cells;
+    const parts = wrap(left, area, size, strong),
+      values = right ? wrap(right, area, size, strong) : [];
+    const fits =
+      parts.length === 1 &&
+      values.length === 1 &&
+      font.widthOfTextAtSize(parts[0] + "   " + values[0], size) < area;
+    for (const [i, text] of parts.entries())
+      lines.push({
+        text,
+        right: fits ? values[0] : undefined,
+        center,
+        strong,
+        rule: i === 0 && strong,
+        size,
+        height: size + (i === 0 && strong ? 8 : 3),
+      });
+    if (!fits)
+      for (const value of values)
+        lines.push({ text: "", right: value, strong, size, height: size + 3 });
+  }
+  let i = 0;
+  while (i < lines.length) {
+    let end = i,
+      h = 24;
+    while (end < lines.length && h + lines[end].height < 13500)
+      h += lines[end++].height;
+    const page = pdf.addPage([w, h]);
+    let y = h - 10;
+    for (const l of lines.slice(i, end)) {
+      if (l.qr) {
+        const img = await pdf.embedPng(
+          await QRCode.toBuffer(l.text, { width: 460, margin: 4 }),
+        );
+        page.drawImage(img, {
+          x: (w - 102) / 2,
+          y: y - 104,
+          width: 102,
+          height: 102,
+        });
+        y -= l.height;
+        continue;
+      }
+      const font = l.strong ? bold : regular;
+      if (l.rule)
+        page.drawLine({
+          start: { x: margin, y: y - 1 },
+          end: { x: w - margin, y: y - 1 },
+          thickness: 0.65,
+        });
+      y -= l.height;
+      if (l.text)
+        page.drawText(l.text, {
+          font,
+          size: l.size,
+          x: l.center
+            ? (w - font.widthOfTextAtSize(l.text, l.size)) / 2
+            : margin,
+          y: y + 2,
+        });
+      if (l.right)
+        page.drawText(l.right, {
+          font,
+          size: l.size,
+          x: w - margin - font.widthOfTextAtSize(l.right, l.size),
+          y: y + 2,
+        });
+    }
+    i = end;
+  }
+  return Buffer.from(await pdf.save());
 }

@@ -162,14 +162,19 @@ export async function checkOffline(
     m = tx.objectStore("manifests"),
     list = await m.get(key);
   if (!list) throw Error("Sync the event pass list while online");
-  const pass = list.find((p: any) => p.digest === hash);
+  const pass = list.find((p: any) => p.digest === hash || p.shortHash === hash);
   if (
     !pass ||
     Date.parse(pass.starts_at) > Date.now() ||
     Date.parse(pass.ends_at) <= Date.now()
   )
     return { status: "invalid" };
-  const number = pass.id ? ticketNumber(pass.id) : undefined;
+  const number =
+    pass.shortHash === hash
+      ? token
+      : pass.id
+        ? ticketNumber(pass.id)
+        : undefined;
   if (pass.used_at)
     return { status: "duplicate", number, time: pass.used_at, gate: pass.gate };
   if (!confirm)
@@ -194,7 +199,7 @@ export async function checkOffline(
         id,
         tenant: d.tenant.id,
         actor: d.user.id,
-        input: { token, gate, event_id: event },
+        input: { token, gate, event_id: event, offlineAt: pass.used_at },
       },
       time: Date.now(),
     },

@@ -935,3 +935,4 @@
 .businessstrip[role="status"] p {
   padding: 12px;
 }
+.eventname .show-intro{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font:400 14px/1.4 "DM Sans",sans-serif;max-width:56ch;margin:6px 0;overflow-wrap:anywhere}

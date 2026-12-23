@@ -1,5 +1,12 @@
-import { questions, validateAnswers, scanTicket } from "./tickets";
-import { ticketNumber } from "../shared/tickets";
+import {
+  newCode,
+  codeFields,
+  questions,
+  validateAnswers,
+  scanTicket,
+} from "./tickets";
+import { savings } from "../shared/invoice";
+import { invoiceMessage, stageTicket, deliveryState } from "./dispatch";
 import { installCatalog } from "./catalog";
 import { mobile } from "../shared/model";
 import { dayStart } from "./db";
@@ -23,6 +30,7 @@ const line = z.object({
   qty: z.number().positive().max(100000),
 });
 const pay = z.object({
+  ref: z.string().trim().max(80).optional(),
   method: z.enum(["Cash", "Card", "UPI", "Wallet", "Store credit"]),
   amount: z.number().int().nonnegative().max(2147483647).max(100000000),
 });
@@ -156,6 +164,10 @@ async function publish(q: Query, t: string, kind: string, payload: any) {
     id: randomUUID(),
     kind: kind,
     payload: payload,
+    created_at: new Date(),
+    ...(kind === "Email" || kind === "WhatsApp"
+      ? { state: await deliveryState(t, kind) }
+      : {}),
   });
 }
 export async function perform(
@@ -203,6 +215,9 @@ export async function perform(
             coupon: z.string().max(40).default(""),
             payments: z.array(pay).min(1).max(5),
             customer_id: z.string().nullable().optional(),
+            qr: z.boolean().default(true),
+            address: z.string().trim().max(180).optional(),
+            gstin: z.string().trim().max(30).optional(),
             phone: z
               .string()
               .trim()
@@ -267,6 +282,17 @@ export async function perform(
           a.payments.find((p) => p.method === "Store credit")?.amount || 0;
         if (credit && (!customer || customer.wallet < credit))
           throw Error("Insufficient customer credit");
+        const details = {
+          address: a.address,
+          gstin: a.gstin,
+          qr: a.qr,
+          mobile: customer?.phone
+            ? "******" + customer.phone.slice(-4)
+            : undefined,
+          balance: customer
+            ? customer.points + Math.floor(amount.total / 100)
+            : undefined,
+        };
         const ref = await invoiceNumber(q, t.id);
         await q.insert("sales", {
           tenant_id: t.id,
@@ -275,6 +301,7 @@ export async function perform(
           customer_id: customer?.id || null,
           customer: customer?.name || "Walk-in customer",
           channel: "Retail POS",
+          details,
           subtotal: amount.subtotal,
           discount: amount.discount,
           tax: amount.tax,
@@ -293,6 +320,9 @@ export async function perform(
             product_id: l.product_id,
             qty: l.qty,
             name: l.name,
+            hsn: l.hsn,
+            category: l.category,
+            scheme: l.scheme,
             price: l.price,
             regular: l.regular,
             coupon_discount: l.coupon_discount,
@@ -306,6 +336,7 @@ export async function perform(
             tenant_id: t.id,
             sale_id: id,
             method: p.method,
+            ref: p.ref,
             amount: p.amount,
           });
         if (customer)
@@ -327,6 +358,7 @@ export async function perform(
           id,
           reference: ref,
           customer_id: customer?.id,
+          details,
           customer: customer?.name,
           token: seal({
             p: "receipt",
@@ -387,6 +419,7 @@ export async function perform(
                     regular: z.number().nonnegative().optional(),
                     stock: z.number().nonnegative(),
                     category: text.default("General"),
+                    hsn: z.string().trim().max(16).optional(),
                     symbology: z
                       .enum(["code128", "ean13", "upca"])
                       .default("code128"),
@@ -415,6 +448,7 @@ export async function perform(
               barcode: text,
               symbology: z.enum(["ean13", "upca", "code128"]),
               category: text,
+              hsn: z.string().trim().max(16).optional(),
               regular: z
                 .number()
                 .int()
@@ -477,6 +511,7 @@ export async function perform(
             barcode: a.barcode,
             symbology: a.symbology,
             category: a.category,
+            hsn: a.hsn ?? existing?.hsn,
             price: a.price,
             regular: a.regular ?? a.price,
             tax: a.tax,
@@ -535,7 +570,7 @@ export async function perform(
         const channel = kind === "emailReceipt" ? "Email" : "WhatsApp";
         if (!(await connections(t.id))[channel])
           throw Error("Configure " + channel + " delivery first");
-        const [s] = await q.find("sales", {
+        const [s] = await q.sales({
           id: text.parse(input.id),
           channel: { $in: salesChannels(t) },
           created_at: { $gt: new Date(Date.now() - 60 * day) },
@@ -558,20 +593,20 @@ export async function perform(
                   .string()
                   .regex(/^[1-9]\d{6,14}$/)
                   .parse(input.to),
+          width: z
+            .enum(["58mm", "80mm", "A4"])
+            .default("A4")
+            .parse(input.width),
           pdf: base() + "/api/public/receipt/" + token + "/pdf",
           filename: s.reference + ".pdf",
           subject: t.name + " receipt " + s.reference,
-          message:
-            "Thank you for shopping at " +
-            t.name +
-            "! Your receipt " +
-            s.reference +
-            " · INR " +
-            (s.total / 100).toFixed(2) +
-            " · " +
-            base() +
-            "/r/" +
-            token,
+          message: invoiceMessage(
+            t.name,
+            s.reference,
+            s.total,
+            savings(s),
+            s.status,
+          ),
         });
         break;
       }
@@ -757,10 +792,11 @@ export async function perform(
           id,
           exp: new Date(e.ends_at).getTime(),
         });
+        const code = newCode();
         const channel = z
           .enum(["Download", "Email", "SMS", "WhatsApp"])
           .parse(input.delivery || "Download");
-        if (channel !== "Download" && !(await connections(t.id))[channel])
+        if (channel === "SMS" && !(await connections(t.id))[channel])
           throw Error("Delivery provider is not configured");
         const recipient =
           channel === "Download"
@@ -779,10 +815,23 @@ export async function perform(
           admit: tier.group,
           holder,
           answers,
-          recipient: recipient,
+          recipient,
+          ...codeFields(code),
+          issued_at: new Date(),
+          issued_by: user.name,
+          payment: input.payment || "Complimentary",
           digest: digest(token),
         });
-        if (channel !== "Download")
+        if (channel === "Email" || channel === "WhatsApp")
+          await stageTicket(
+            q,
+            t.id,
+            id,
+            channel,
+            recipient,
+            input.draft ? "draft" : "waiting",
+          );
+        if (channel === "SMS")
           await publish(q, t.id, channel, {
             to: recipient,
             subject: e.name + " ticket",
@@ -850,7 +899,8 @@ export async function perform(
         }
         result = {
           token,
-          number: ticketNumber(id),
+          id,
+          number: code,
           tier: tier.name,
           admit: tier.group,
         };
@@ -859,7 +909,7 @@ export async function perform(
       case "checkin": {
         allow(user, ["owner", "manager", "gate"]);
         roleFeature(t, "events");
-        result = await scanTicket(q, t.id, user.event_id, input, true);
+        result = await scanTicket(q, t.id, user.event_id, input, true, user);
         break;
       }
       case "staff": {

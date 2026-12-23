@@ -1,3 +1,5 @@
+import { ticketFile } from "./dispatch";
+import { digitalPdf } from "./digital";
 import { receiptPdf } from "./pdf";
 import { open } from "./crypto";
 import { createHmac } from "node:crypto";
@@ -19,7 +21,7 @@ export async function connections(tenant = "maple") {
       c.RAZORPAY_SECRET &&
       c.RAZORPAY_WEBHOOK_SECRET
     ),
-    Email: !!(c.SMTP_URL && c.MAIL_FROM),
+    Email: !!(c.SMTP_URL && c.MAIL_FROM) || c.GOOGLE_MAIL === "1",
     SMS: !!(c.TWILIO_SID && c.TWILIO_TOKEN && c.TWILIO_FROM),
     WhatsApp: !!(c.WA_PHONE_ID && c.WA_TOKEN),
     Accounting: !!(c.ACCOUNTING_URL && c.ACCOUNTING_SECRET),
@@ -33,7 +35,7 @@ async function send(url: string, init: RequestInit) {
 }
 // Generate the attachment in the job itself. A Worker cannot rely on
 // recursively fetching its own public origin or reading local file paths.
-async function attachment(tenant: string, link: string) {
+async function attachment(tenant: string, link: string, width?: string) {
   const url = new URL(link);
   const token = url.pathname.split("/").at(-2)!;
   const claim = open(token, "receipt");
@@ -48,23 +50,64 @@ async function attachment(tenant: string, link: string) {
   const seller =
     sale.seller ||
     (await query.find("tenants", { id: tenant }, {}, "name brand"))[0];
-  return receiptPdf(sale, seller, url.origin + "/r/" + token);
+  return receiptPdf(sale, seller, url.origin + "/r/" + token, width);
+}
+export async function fileFor(row: any) {
+  const t = row.tenant_id,
+    p = row.payload;
+  if (p.ticket) return ticketFile(t, p, row.id);
+  if (p.bill) {
+    const [b] = await query.find("bills", {
+      tenant_id: t,
+      id: p.bill,
+      version: p.version,
+    });
+    const [seller] = await query.find("tenants", { id: t }, {}, "name brand");
+    if (!b || !seller) throw Error("Invoice unavailable");
+    return digitalPdf(b, seller);
+  }
+  if (p.pdf) return attachment(t, p.pdf, p.width);
+}
+export function htmlBody(text: string) {
+  const escape = (s: string) =>
+    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return (
+    '<div style="font:16px Arial;color:#112338;line-height:1.7">' +
+    text
+      .split("\n")
+      .map(
+        (s, i) =>
+          '<div style="' +
+          (s.startsWith("*")
+            ? "background:#ffda24;padding:10px;font-weight:bold;font-size:22px"
+            : i === 0
+              ? "font-weight:bold;font-size:18px"
+              : "") +
+          '">' +
+          escape(s.replace(/^\*|\*$/g, "")) +
+          "</div>",
+      )
+      .join("") +
+    "</div>"
+  );
 }
 async function deliver(row: any) {
   const p = row.payload,
     c = await connections(row.tenant_id),
     env = await configFor(row.tenant_id);
-  if (row.kind === "Email" && c.Email) {
+  if (row.kind === "Email" && env.SMTP_URL && env.MAIL_FROM) {
+    const file = await fileFor(row);
     await nodemailer.createTransport(env.SMTP_URL!).sendMail({
       from: env.MAIL_FROM,
       to: p.to,
       subject: p.subject,
       text: p.message,
-      attachments: p.pdf
+      html: htmlBody(p.message),
+      attachments: file
         ? [
             {
               filename: p.filename,
-              content: await attachment(row.tenant_id, p.pdf),
+              content: file,
               contentType: "application/pdf",
             },
           ]
@@ -96,6 +139,28 @@ async function deliver(row: any) {
     return;
   }
   if (row.kind === "WhatsApp" && c.WhatsApp) {
+    const file = await fileFor(row);
+    let mediaId;
+    if (file) {
+      const form = new FormData();
+      form.append("messaging_product", "whatsapp");
+      form.append("type", "application/pdf");
+      form.append(
+        "file",
+        new Blob([new Uint8Array(file)], { type: "application/pdf" }),
+        p.filename,
+      );
+      const upload = await send(
+        "https://graph.facebook.com/v22.0/" + env.WA_PHONE_ID + "/media",
+        {
+          method: "POST",
+          headers: { Authorization: "Bearer " + env.WA_TOKEN },
+          body: form,
+        },
+      );
+      mediaId = ((await upload.json()) as any).id;
+      if (!mediaId) throw Error("Upload unavailable");
+    }
     await send(
       "https://graph.facebook.com/v22.0/" + env.WA_PHONE_ID + "/messages",
       {
@@ -107,11 +172,11 @@ async function deliver(row: any) {
         body: JSON.stringify({
           messaging_product: "whatsapp",
           to: p.to,
-          ...(p.pdf
+          ...(mediaId
             ? {
                 type: "document",
                 document: {
-                  link: p.pdf,
+                  id: mediaId,
                   filename: p.filename,
                   caption: p.message,
                 },
@@ -153,7 +218,7 @@ export async function dispatchJobs() {
       await query.change(
         "outbox",
         { tenant_id: r.tenant_id, id: r.id, state: "sending", lease: r.lease },
-        { $set: { state: "sent" } },
+        { $set: { state: "sent", sent_at: new Date() } },
       );
     } catch {
       await query.change(

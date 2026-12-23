@@ -223,9 +223,10 @@ export function POS() {
     modal(
       <Checkout
         total={amount.total}
-        confirm={async (payments) => {
+        confirm={async (payments, details) => {
           const res = await act("sale", {
             items: lines,
+            ...details,
             coupon,
             customer_id: customer || null,
             phone: phone || undefined,
@@ -236,6 +237,8 @@ export function POS() {
           const sale = {
             id: res.id,
             reference: res.reference,
+            details: res.details,
+            cashier: d.user.name,
             channel: "Retail POS",
             customer:
               res.customer || selected?.name || name || "Walk-in customer",
@@ -730,7 +733,10 @@ function Checkout({
   confirm,
 }: {
   total: number;
-  confirm: (p: Pay[]) => Promise<void>;
+  confirm: (
+    p: Pay[],
+    details: { qr: boolean; address: string; gstin: string },
+  ) => Promise<void>;
 }) {
   const { d } = useWS();
   const methods: Pay["method"][] = [
@@ -740,6 +746,11 @@ function Checkout({
     "Wallet",
     "Store credit",
   ];
+  const [qr, setQr] = useState(true),
+    [address, setAddress] = useState(""),
+    [gstin, setGstin] = useState(""),
+    [ref, setRef] = useState(""),
+    [ref2, setRef2] = useState("");
   const [a, A] = useState<Pay["method"]>("Cash"),
     [b, B] = useState<Pay["method"]>("Card"),
     [split, S] = useState(false),
@@ -773,10 +784,11 @@ function Checkout({
             await confirm(
               split
                 ? [
-                    { method: a, amount: cents },
-                    { method: b, amount: total - cents },
+                    { method: a, amount: cents, ref },
+                    { method: b, amount: total - cents, ref: ref2 },
                   ]
-                : [{ method: a, amount: total }],
+                : [{ method: a, amount: total, ref }],
+              { qr, address, gstin },
             );
           } catch (e) {
             E((e as Error).message);
@@ -845,6 +857,53 @@ function Checkout({
             </label>
           </>
         )}
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={qr}
+            onChange={(e) => setQr(e.target.checked)}
+          />
+          Include digital receipt QR on bill
+        </label>
+        <details>
+          <summary>Customer GSTIN, address & payment reference</summary>
+          <div className="form mt">
+            <label>
+              Customer GSTIN
+              <input
+                value={gstin}
+                maxLength={30}
+                onChange={(e) => setGstin(e.target.value.toUpperCase())}
+              />
+            </label>
+            <label>
+              Billing address and PIN
+              <input
+                value={address}
+                maxLength={180}
+                onChange={(e) => setAddress(e.target.value)}
+              />
+            </label>
+            <label>
+              {a} reference
+              <input
+                value={ref}
+                maxLength={80}
+                onChange={(e) => setRef(e.target.value)}
+              />
+            </label>
+            {split && (
+              <label>
+                {b} reference
+                <input
+                  value={ref2}
+                  maxLength={80}
+                  onChange={(e) => setRef2(e.target.value)}
+                />
+              </label>
+            )}
+          </div>
+        </details>
         {upi > 0 && (
           <div className="pad">
             {d.tenant.brand.upi ? (

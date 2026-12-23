@@ -567,6 +567,13 @@ export function Billing() {
           {saved && selected?.token && (
             <div className="card pad noprint">
               <Share
+                bill={{ id: selected.id, version: selected.version }}
+                saved={
+                  billAmount(
+                    selected.document.items,
+                    selected.document.couponPercent,
+                  ).discount
+                }
                 path={"bill/" + selected.token}
                 reference={selected.reference}
                 total={selected.total}

@@ -1,4 +1,5 @@
-import { validateAnswers } from "./tickets";
+import { stageTicket, buyerDelivery } from "./dispatch";
+import { newCode, codeFields, validateAnswers } from "./tickets";
 import { ip, limited } from "./security";
 import {
   randomUUID,
@@ -83,6 +84,7 @@ export async function settleBooking(
   const passes = [];
   for (let i = 0; i < b.quantity; i++) {
     const passId = randomUUID(),
+      code = newCode(),
       token = seal({ p: "entry", t, id: passId, exp: +new Date(e.ends_at) });
     await q.insert("tickets", {
       tenant_id: t,
@@ -91,11 +93,19 @@ export async function settleBooking(
       tier: b.tier,
       admit: b.admit,
       recipient: buyer.email,
+      issued_at: new Date(),
+      buyerName: buyer.name,
+      bookingId: b.id,
+      payment: provider,
+      ...codeFields(code),
       digest: digest(token),
       answers: b.answers?.[i] || [],
       holder: buyer.names?.[i] || buyer.name,
     });
+    if (!buyer.email.endsWith("@demo.invalid"))
+      await stageTicket(q, t, passId, "Email", buyer.email, "waiting");
     passes.push({
+      code,
       id: passId,
       token,
       admit: b.admit,
@@ -162,21 +172,6 @@ export async function settleBooking(
     { id: id },
     { $set: { state: "paid", passes: passes, invoice_id: id } },
   );
-  if ((await connections(t)).Email && !buyer.email.endsWith("@demo.invalid"))
-    await q.insert("outbox", {
-      tenant_id: t,
-      id: randomUUID(),
-      kind: "Email",
-      payload: {
-        to: buyer.email,
-        subject: e.name + " · Your tickets",
-        message: passes
-          .map(
-            (p, i) => "Pass " + (i + 1) + " — " + site() + "/pass/" + p.token,
-          )
-          .join("\n"),
-      },
-    });
   if ((await connections(t)).Accounting)
     await q.insert("outbox", {
       tenant_id: t,
@@ -436,6 +431,7 @@ export function bookingRoutes() {
         .map((p: any) => ({
           id: p.id,
           token: p.token,
+          code: p.code,
           admit: p.admit,
           holder: p.holder,
         }));
@@ -451,6 +447,7 @@ export function bookingRoutes() {
     }
     res.json(booked);
   });
+  r.post("/deliver", buyerDelivery);
   r.post("/share", async (req, res) => {
     const a = res.locals.buyer;
     if (a.role !== "business") throw Error("Business account required");
@@ -519,6 +516,7 @@ export function bookingRoutes() {
         p: "entry",
         exp: +new Date(ticket.ends_at),
       });
+      pass.code = newCode();
       pass.claimedBy = buyer.id;
       pass.holder = buyer.name;
       await q.change(
@@ -527,11 +525,20 @@ export function bookingRoutes() {
         {
           $set: {
             digest: digest(pass.token),
+            ...codeFields(pass.code),
             recipient: buyer.email,
             holder: buyer.name,
             answers: validateAnswers(ticket.questions, req.body.answers),
           },
         },
+      );
+      await stageTicket(
+        q,
+        v.tenant_id,
+        pass.id,
+        "Email",
+        buyer.email,
+        "waiting",
       );
       await q.change("bookings", { id: b.id }, { $set: { passes: b.passes } });
       await q.change(

@@ -1,3 +1,4 @@
+import { deliveryState, invoiceMessage } from "./dispatch";
 import { billAmount, upiUri } from "../shared/model";
 import { billToken } from "./digital";
 import express from "express";
@@ -72,6 +73,60 @@ export function studioRoutes() {
       ),
     ),
   );
+  r.post("/deliver", async (req, res) => {
+    const { user, tenant: t } = res.locals;
+    const { id, version, kind, to } = z
+      .object({
+        id: z.string().uuid(),
+        version: z.number().int(),
+        kind: z.enum(["WhatsApp", "Email"]),
+        to: z.string().trim().max(250),
+      })
+      .parse(req.body);
+    if (kind === "Email") z.string().email().parse(to);
+    else
+      z.string()
+        .regex(/^[1-9]\d{6,14}$/)
+        .parse(to);
+    const state = await deliveryState(t.id, kind);
+    await transaction(t.id, async (q) => {
+      const [b] = await q.find("bills", {
+        id,
+        version,
+        ...((user.department || "all") === "all"
+          ? {}
+          : { department: user.department }),
+      });
+      if (!b) throw Error("Reopen this invoice before sending");
+      const saved = billAmount(
+        b.document.items,
+        b.document.couponPercent,
+      ).discount;
+      await q.insert("outbox", {
+        tenant_id: t.id,
+        id: randomUUID(),
+        kind,
+        state,
+        created_at: new Date(),
+        payload: {
+          to,
+          bill: id,
+          version,
+          filename: b.reference + ".pdf",
+          subject: t.name + " · Invoice " + b.reference,
+          message: invoiceMessage(
+            t.name,
+            b.reference,
+            b.total,
+            saved,
+            b.paid_at ? "Paid" : "Invoice",
+          ),
+        },
+      });
+      await audit(q, t.id, user.id, "bill.delivery", id);
+    });
+    res.json({ ok: true });
+  });
   r.post("/bills", async (req, res) => {
     const { user, tenant } = res.locals,
       a = z
