@@ -159,10 +159,22 @@ owner.get("/overview", async (req, res) => {
             },
           },
           volume: {
-            $sum: { $cond: [{ $eq: ["$status", "Refunded"] }, 0, "$total"] },
+            $sum: {
+              $cond: [
+                { $eq: ["$status", "Refunded"] },
+                0,
+                { $subtract: ["$total", { $ifNull: ["$refundTotal", 0] }] },
+              ],
+            },
           },
           refunds: {
-            $sum: { $cond: [{ $eq: ["$status", "Refunded"] }, "$total", 0] },
+            $sum: {
+              $cond: [
+                { $eq: ["$status", "Refunded"] },
+                "$total",
+                { $ifNull: ["$refundTotal", 0] },
+              ],
+            },
           },
         },
       },

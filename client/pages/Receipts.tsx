@@ -1,3 +1,4 @@
+import { DebitAdjustment, Returns } from "./Returns";
 import { passDate, passQR } from "../../shared/tickets";
 import {
   rollRows,
@@ -441,7 +442,8 @@ export function ReceiptView({
         >
           ESC/POS
         </button>
-        {sale.status !== "Refunded" &&
+        {!d.itemReturns &&
+          sale.status !== "Refunded" &&
           sale.channel === "Retail POS" &&
           ["owner", "cashier"].includes(d.user.role) && (
             <button
@@ -464,11 +466,21 @@ export function ReceiptView({
             </button>
           )}
       </div>
+      {d.itemReturns &&
+        sale.status !== "Refunded" &&
+        sale.channel === "Retail POS" &&
+        ["owner", "cashier"].includes(d.user.role) && <Returns sale={sale} />}
+      {d.itemReturns &&
+        sale.status !== "Refunded" &&
+        sale.channel === "Retail POS" &&
+        d.user.role === "owner" && <DebitAdjustment sale={sale} />}
       {token && (
         <Share
           path={"receipt/" + token}
           reference={sale.reference}
-          total={sale.total}
+          key={sale.id}
+          invoice={sale}
+          status={sale.status}
           seller={sale.seller?.name || d.tenant.name}
           phone={phone || member?.phone}
           email={contactEmail || member?.email}
@@ -814,7 +826,13 @@ export function PublicView({ type, token }: { type: string; token: string }) {
             >
               Download PDF
             </a>
-            <b>{data.sale.status === "Refunded" ? "Refunded" : "Paid"}</b>
+            <b>
+              {data.sale.status === "Refunded"
+                ? "Refunded"
+                : data.sale.refundTotal
+                  ? "Partially refunded"
+                  : "Paid"}
+            </b>
             <button className="btn" onClick={() => M("claim")}>
               Claim points
             </button>

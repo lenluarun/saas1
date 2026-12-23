@@ -466,11 +466,32 @@ try {
   console.log(
     "Unpaid preview, three sizes, preserved stock and UPI confirmation passed",
   );
+  await shop.evaluate(() => {
+    Object.defineProperties(navigator, {
+      canShare: {
+        configurable: true,
+        value() {
+          return true;
+        },
+      },
+      share: {
+        configurable: true,
+        async value(data: ShareData) {
+          const file = data.files![0];
+          (window as any).sharedPdf = {
+            type: file.type,
+            signature: await file.slice(0, 4).text(),
+            text: data.text,
+          };
+        },
+      },
+    });
+  });
   await shop.getByLabel(/I verified/).check();
   await shop.getByText("Complete sale").click();
   await shop.getByText("Transaction details").waitFor();
   assert.equal(
-    await shop.getByLabel("WhatsApp Business mobile").inputValue(),
+    await shop.getByLabel("WhatsApp mobile").inputValue(),
     "9876543210",
   );
   for (const w of ["58mm", "80mm", "A4"]) {
@@ -507,11 +528,10 @@ try {
     await shop.getByText("Send PDF by email", { exact: true }).isDisabled(),
     true,
   );
-  await shop.getByLabel("WhatsApp Business mobile").fill("9876543210");
+  await shop.getByLabel("WhatsApp mobile").fill("9876543210");
   await shop.getByLabel("Email receipt").fill("draft@example.invalid");
-  await shop.getByText("Use my WhatsApp Business or email app").click();
   const chat = await shop
-    .getByText("Open WhatsApp Business", { exact: true })
+    .getByText("Open WhatsApp", { exact: true })
     .getAttribute("href");
   assert.match(chat!, /^https:\/\/wa.me\/919876543210\?text=/);
   const mailto = await shop.getByText("Open email app").getAttribute("href");
@@ -520,6 +540,26 @@ try {
     decodeURIComponent(chat! + mailto!),
     /attached|api\/public/,
   );
+  for (const draft of [chat!, mailto!]) {
+    const body = decodeURIComponent(draft);
+    assert.match(body, /3 × ₹100.00/);
+    assert.match(body, /Total ₹318.60/);
+    assert.doesNotMatch(body, /TEST-UPI|QA Market Road/);
+  }
+  await shop.getByLabel("Include a private PDF link").check();
+  assert.ok(
+    decodeURIComponent(
+      (await shop.getByText("Open email app").getAttribute("href"))!,
+    ).includes(pdfPath!),
+  );
+  await shop.getByLabel("Include a private PDF link").uncheck();
+  await shop.getByText("Share PDF and text", { exact: true }).click();
+  await shop.waitForFunction(() => !!(window as any).sharedPdf);
+  const shared = await shop.evaluate(() => (window as any).sharedPdf);
+  assert.equal(shared.type, "application/pdf");
+  assert.equal(shared.signature, "%PDF");
+  assert.match(shared.text, /Total ₹318.60/);
+  assert.doesNotMatch(shared.text, /api\/public|TEST-UPI/);
   const pdf = await shop.request.get(pdfPath!);
   assert.equal((await pdf.body()).subarray(0, 4).toString(), "%PDF");
   const sale = await (await shop.request.get("/api/data")).json();
@@ -587,6 +627,14 @@ try {
   await shop.getByText("Download PDF").waitFor();
   const [bill] = await (await shop.request.get("/api/studio/bills")).json();
   assert.equal(bill.total, 9558);
+  for (const target of ["Open WhatsApp", "Open email app"]) {
+    const draft = decodeURIComponent(
+      (await shop.getByText(target, { exact: true }).getAttribute("href"))!,
+    );
+    assert.match(draft, /Delivery/);
+    assert.match(draft, /Total ₹95.58/);
+    assert.doesNotMatch(draft, /corner@bank|api\/public/);
+  }
   assert.equal(
     new URL(bill.document.payment).searchParams.get("pa"),
     "corner@bank",
@@ -862,6 +910,24 @@ try {
   await shop.getByText("Add to checkout").click();
   await shop.locator(".cartitem").getByText("Camera test").waitFor();
   console.log("Mobile shelf QR result to checkout passed");
+  await shop.goto("/reports");
+  const saleRow = shop
+    .locator(".tx-table tbody tr")
+    .filter({ hasText: sale.sales[0].reference });
+  await saleRow.click();
+  await dialog.getByText("Return items or start an exchange").click();
+  await dialog.getByPlaceholder("0", { exact: true }).fill("1");
+  await dialog.getByText("Refund ₹106.20", { exact: true }).waitFor();
+  shop.once("dialog", (prompt) => prompt.accept());
+  await dialog.getByText("Record return and issue credit note").click();
+  await saleRow.getByText("Partially refunded").waitFor();
+  await saleRow.click();
+  await dialog
+    .getByText(/Credit note CN-/)
+    .first()
+    .waitFor();
+  assert.equal((await state()).customers[0].points, 212);
+  console.log("Prorated POS return, stock credit and invoice note passed");
   await phone.close();
   await shop.close();
   assert.deepEqual(errors, []);

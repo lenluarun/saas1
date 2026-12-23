@@ -347,6 +347,47 @@ export function invoiceRows(
         break;
     }
   }
+  field = "adjustments";
+  if (s.replacementFor) row("note", "Replacement sale for " + s.replacementFor);
+  for (const c of s.credits || []) {
+    row("heading", "Credit note " + c.reference);
+    row(
+      "note",
+      new Date(c.created_at).toLocaleDateString("en-GB", {
+        timeZone: "Asia/Kolkata",
+      }) +
+        " · Against " +
+        s.reference,
+    );
+    for (const l of c.items) {
+      const item = s.items.find((x) => x.product_id === l.product_id);
+      money((item?.name || "Item") + " × " + l.qty, l.total);
+    }
+    money("Allocated discount", c.discount);
+    money("Tax credited", c.tax);
+    money("Refund recorded", c.total);
+    for (const p of c.payments) money(p.method, p.amount);
+    if (c.points) row("note", "Points reversed " + c.points);
+    if (c.replacement) row("note", "Replacement invoice " + c.replacement);
+  }
+  for (const debit of s.debits || []) {
+    const item = s.items.find((l) => l.product_id === debit.product_id);
+    row("heading", "Debit note " + debit.reference);
+    row(
+      "note",
+      new Date(debit.created_at).toLocaleDateString("en-GB", {
+        timeZone: "Asia/Kolkata",
+      }) +
+        " · Against " +
+        s.reference,
+    );
+    row("note", (item?.name || "Item") + " · " + debit.reason);
+    money("Additional taxable amount", debit.taxable);
+    money("Additional tax", debit.tax);
+    money("Separate debit · unpaid at issue", debit.total);
+  }
+  if (s.credits?.length)
+    money("Retained after returns", s.total - (s.refundTotal || 0));
   return rows;
 }
 // Tables become labelled pairs on rolls so HSN, prices and taxes never drift

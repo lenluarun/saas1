@@ -659,7 +659,13 @@ export class Query {
           _id: "$tenant_id",
           transactions: { $sum: 1 },
           volume: {
-            $sum: { $cond: [{ $eq: ["$status", "Refunded"] }, 0, "$total"] },
+            $sum: {
+              $cond: [
+                { $eq: ["$status", "Refunded"] },
+                0,
+                { $subtract: ["$total", { $ifNull: ["$refundTotal", 0] }] },
+              ],
+            },
           },
         },
       },
@@ -675,20 +681,18 @@ export class Query {
   async revokeGoogleJobs() {
     if (!this.tenant || !this.session)
       throw Error("Tenant transaction required");
-    await db
-      .collection("outbox")
-      .updateMany(
-        this.where("outbox", { state: { $in: ["google", "leased"] } }),
-        {
-          $set: {
-            state: "failed",
-            problem:
-              "Google connection replaced or disconnected. Check delivery before retrying.",
-          },
-          $unset: { lease: "", leaseUntil: "" },
+    await db.collection("outbox").updateMany(
+      this.where("outbox", { state: { $in: ["google", "leased"] } }),
+      {
+        $set: {
+          state: "failed",
+          problem:
+            "Google connection replaced or disconnected. Check delivery before retrying.",
         },
-        { session: this.session },
-      );
+        $unset: { lease: "", leaseUntil: "" },
+      },
+      { session: this.session },
+    );
   }
   async claimJobs() {
     const rows = await this.find(

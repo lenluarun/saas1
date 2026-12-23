@@ -1,3 +1,4 @@
+import { remaining } from "./returns";
 import type { Sale } from "./model";
 
 // Standard PAN-based GST registrations. A checksum does not establish
@@ -40,8 +41,9 @@ export function hsnReport(sales: Sale[]) {
     { code: string; rate: number; taxable: number; tax: number; total: number }
   >();
   for (const sale of sales) {
-    if (sale.status !== "Completed") continue;
-    for (const line of sale.items) {
+    if (sale.status === "Refunded" || sale.status === "Preview") continue;
+    for (const line of remaining(sale)) {
+      if (!line.qty) continue;
       const code = line.hsn?.trim().toUpperCase() || "Unclassified";
       const key = JSON.stringify([code, line.tax]);
       const group = groups.get(key) ?? {

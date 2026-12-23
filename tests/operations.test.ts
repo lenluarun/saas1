@@ -394,3 +394,156 @@ test("custom fields, gate preview, deletion, restoration and retail isolation", 
   assert.equal(restored.published, false);
   assert.deepEqual(await retail(), before);
 });
+
+test("partial returns conserve original paise, stock, customer balances and one linked replacement sale", async () => {
+  const { quoteReturn, remaining, netTotal, netPayments } =
+    await import("../shared/returns");
+  const product_id = "return-coffee";
+  const scoped = (table: string, filter: any) =>
+    transaction(tenant.id, (q) => q.find(table, filter));
+  const customer = async () => (await scoped("customers", { id: "c1" }))[0];
+  const before = await customer();
+  const [p] = await transaction(tenant.id, (q) =>
+    q.insert("products", {
+      id: product_id,
+      price: 1001,
+      stock: 0,
+      name: "Return example",
+      sku: product_id,
+      barcode: product_id,
+      unit: "ea",
+      tax: 1800,
+      promo: { type: "bogo" },
+    }),
+  );
+  for (const [batch, quantity] of [
+    ["A", 1],
+    ["B", 3],
+  ])
+    await run("receive", { product_id, batch, quantity, expiry: null });
+  const items = [{ product_id, qty: 3 }],
+    bill = calculate([p], items);
+  const sold = await run("sale", {
+    items,
+    customer_id: "c1",
+    payments: [
+      { method: "Cash", amount: bill.total - 103 },
+      { method: "Store credit", amount: 103 },
+    ],
+  });
+  const sale = async () =>
+    (await transaction(tenant.id, (q) => q.sales({ id: sold.id })))[0] as any;
+  await transaction(tenant.id, (q) =>
+    q.change("products", { id: product_id }, { $set: { price: 3000 } }),
+  );
+  const one = [{ product_id, qty: 1 }];
+  const debit = {
+    id: sold.id,
+    product_id,
+    taxable: 101,
+    amount: 119,
+    reason: "Correct unit price",
+    revision: 0,
+    confirmed: true,
+  };
+  await assert.rejects(
+    run("debitNote", debit, randomUUID(), { ...owner, role: "cashier" }),
+    /Permission/,
+  );
+  await assert.rejects(run("debitNote", { ...debit, amount: 120 }), /amount/);
+  const issued = await run("debitNote", debit);
+  assert.equal(issued.tax, 18);
+  await assert.rejects(run("debitNote", debit), /Reopen/);
+  const original = await sale();
+  assert.equal(original.total, bill.total);
+  assert.equal(original.debits.length, 1);
+  const first = quoteReturn(original, one);
+  assert.equal(first.total, 787);
+  assert.throws(() => quoteReturn(original, [...one, ...one]));
+  assert.throws(() => quoteReturn(original, [{ product_id, qty: 0.5 }]));
+  assert.throws(() =>
+    quoteReturn(
+      { ...original, payments: [{ method: "Cash", amount: 1 }] },
+      one,
+    ),
+  );
+  const data = {
+    id: sold.id,
+    items: one,
+    amount: first.total,
+    revision: 0,
+    confirmed: true,
+  };
+  await assert.rejects(run("returnItems", { ...data, amount: 1 }), /amount/);
+  await assert.rejects(
+    run("returnItems", { ...data, confirmed: false }),
+    /confirm/,
+  );
+  await assert.rejects(
+    run("returnItems", data, randomUUID(), {
+      ...owner,
+      role: "cashier",
+      id: "other",
+    }),
+    /unavailable/,
+  );
+  const id = randomUUID();
+  const note = await run("returnItems", data, id);
+  assert.deepEqual(await run("returnItems", data, id), note);
+  await assert.rejects(run("returnItems", data), /Reopen/);
+  await assert.rejects(run("refund", { id: sold.id }), /Reopen/);
+  const partial = await sale();
+  assert.equal(partial.status, "Partially refunded");
+  assert.equal(netTotal(partial), bill.total - first.total);
+  assert.equal(remaining(partial)[0].qty, 2);
+  const next = {
+    ...data,
+    revision: 1,
+    amount: quoteReturn(partial, one).total,
+  };
+  const race = await Promise.allSettled([
+    run("returnItems", next),
+    run("returnItems", next),
+  ]);
+  assert.equal(race.filter((r) => r.status === "fulfilled").length, 1);
+  const last = await sale();
+  await run("returnItems", {
+    ...data,
+    revision: 2,
+    amount: quoteReturn(last, one).total,
+  });
+  const complete = await sale();
+  assert.equal(complete.status, "Refunded");
+  assert.equal(complete.refundTotal, bill.total);
+  const { invoiceRows } = await import("../shared/invoice");
+  const printed = invoiceRows(complete, complete.seller, "")
+    .flatMap((r) => r.cells)
+    .join(" ");
+  assert.match(printed, /Credit note CN-/);
+  assert.match(printed, /Debit note DN-/);
+  assert.equal(
+    netPayments(complete).every((p) => !p.amount),
+    true,
+  );
+  for (const field of ["tax", "discount"])
+    assert.equal(
+      remaining(complete)[0][field === "tax" ? "tax_amount" : "discount"],
+      0,
+    );
+  assert.deepEqual(await customer(), before);
+  assert.equal((await scoped("products", { id: product_id }))[0].stock, 4);
+  assert.deepEqual(
+    (await scoped("lots", { product_id })).map((l) => l.quantity).sort(),
+    [1, 3],
+  );
+  const replacement = {
+    items: one,
+    customer_id: "c1",
+    payments: [{ method: "Cash", amount: 3540 }],
+    exchange: { id: sold.id, reference: note.reference },
+  };
+  const exchanged = await run("sale", replacement);
+  assert.equal((await sale()).credits[0].replacement, exchanged.reference);
+  await assert.rejects(run("sale", replacement), /unused/);
+  assert.equal((await scoped("products", { id: product_id }))[0].stock, 3);
+});
