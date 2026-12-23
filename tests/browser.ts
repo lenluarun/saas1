@@ -368,12 +368,19 @@ try {
       const context = canvas.getContext("2d")!;
       context.fillStyle = "white";
       context.fillRect(0, 0, 800, 600);
-      const draw = context.drawImage.bind(
-        context,
-        image,
-        (800 - image.width) / 2,
-        (600 - image.height) / 2,
-      ) as () => void;
+      // Fit the full printed code and quiet zone inside the simulated camera.
+      // A high-density ticket PNG is larger than the 800 x 600 video frame.
+      const scale = Math.min(1, 740 / image.width, 510 / image.height);
+      const w = Math.round(image.width * scale);
+      const h = Math.round(image.height * scale);
+      const draw = () =>
+        context.drawImage(
+          image,
+          Math.floor((800 - w) / 2),
+          Math.floor((600 - h) / 2),
+          w,
+          h,
+        );
       draw();
       Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
         configurable: true,
