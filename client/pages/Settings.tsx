@@ -1,3 +1,4 @@
+import { Google } from "./Google";
 import { QR } from "./Receipts";
 import { upiUri } from "../../shared/model";
 import { Branches, Invitation } from "./Enrollment";
@@ -42,6 +43,7 @@ export function Settings() {
               "Team",
               ...(d.tenant.parent_id ? [] : ["Branches"]),
               "Integrations",
+              "Google Workspace",
               "Offline sync",
             ]
           : ["Team", "Offline sync"]
@@ -55,7 +57,9 @@ export function Settings() {
           </button>
         ))}
       </div>
-      {tab === "Branding" ? (
+      {tab === "Google Workspace" ? (
+        <Google />
+      ) : tab === "Branding" ? (
         <section className="card compact">
           <CardHead
             title="Workspace branding"

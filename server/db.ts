@@ -270,7 +270,7 @@ export class Query {
     return this.aggregate("sales", filter, [
       { $sort: { created_at: -1 } },
       this.join("sale_lines", "id", "sale_id", "items"),
-      this.join("payments", "id", "sale_id", "payments", "method amount"),
+      this.join("payments", "id", "sale_id", "payments", "method amount ref"),
       { $project: { _id: 0, "items.tenant_id": 0, "items.sale_id": 0 } },
     ]);
   }

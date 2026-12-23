@@ -63,6 +63,7 @@ type Booking = {
   starts_at: string;
   expires_at: string;
   passes: {
+    code?: string;
     id: string;
     token: string;
     admit: number;
@@ -180,6 +181,11 @@ function EventList({ events }: { events: Show[] }) {
             <div className="eventname">
               <small>{e.category}</small>
               <h3>{e.name}</h3>
+              {e.description && <p className="show-intro">{e.description}</p>}
+              <small>
+                {e.organizer} ·{" "}
+                {date(e.starts_at, { hour: "numeric", minute: "2-digit" })}
+              </small>
               <span>
                 <MapPin size={13} />
                 {e.venue}
@@ -754,31 +760,53 @@ function Wallet({
                           ) : (
                             <>
                               <a href={"/pass/" + p.token} className="passtile">
-                                <QR value={p.token} size={105} />
+                                <QR value={p.code || p.token} size={105} />
                                 <b>
                                   Pass {i + 1} <ArrowUpRight size={14} />
                                 </b>
                                 <small>
                                   {p.holder} · Admit {p.admit} ·{" "}
-                                  {ticketNumber(p.id)}
+                                  {p.code || ticketNumber(p.id)}
                                 </small>
                               </a>
-                              {!business && (
-                                <a
+                              <a
+                                className="presslink"
+                                href={"/api/public/ticket/" + p.token + "/pdf"}
+                                download
+                              >
+                                Download ticket PDF
+                              </a>
+                              {["Email", "WhatsApp"].map((channel) => (
+                                <button
+                                  key={channel}
                                   className="presslink"
-                                  href={
-                                    "mailto:?subject=Event%20ticket&body=" +
-                                    encodeURIComponent(
-                                      "Your private pass: " +
-                                        location.origin +
-                                        "/pass/" +
-                                        p.token,
+                                  onClick={async () => {
+                                    if (
+                                      !confirm(
+                                        "Send the ticket PDF to your registered " +
+                                          (channel === "Email"
+                                            ? "email"
+                                            : "mobile") +
+                                          "?",
+                                      )
                                     )
-                                  }
+                                      return;
+                                    try {
+                                      await api("/portal/deliver", {
+                                        id: r.id,
+                                        ticket: p.id,
+                                        channel,
+                                        confirmed: true,
+                                      });
+                                      alert("Ticket PDF queued for " + channel);
+                                    } catch (e: any) {
+                                      E(e.message);
+                                    }
+                                  }}
                                 >
-                                  Email ticket
-                                </a>
-                              )}
+                                  {channel} PDF
+                                </button>
+                              ))}
                               {business && (
                                 <button
                                   className="presslink"

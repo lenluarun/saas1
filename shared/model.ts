@@ -81,6 +81,7 @@ export type Tenant = {
   features: Record<string, boolean>;
 };
 export type Product = {
+  hsn?: string;
   regular?: number;
   id: string;
   name: string;
@@ -109,10 +110,14 @@ export type Customer = {
 };
 export type Line = { product_id: string; qty: number };
 export type Pay = {
+  ref?: string;
   method: "Cash" | "Card" | "UPI" | "Wallet" | "Store credit";
   amount: number;
 };
 export type SoldLine = Line & {
+  hsn?: string;
+  category?: string;
+  scheme?: string;
   regular?: number;
   coupon_discount?: number;
   name: string;
@@ -123,6 +128,13 @@ export type SoldLine = Line & {
   tax_amount: number;
 };
 export type Sale = {
+  details?: {
+    mobile?: string;
+    balance?: number;
+    qr?: boolean;
+    address?: string;
+    gstin?: string;
+  };
   coupon?: string;
   points?: number;
   seller?: { name: string; brand: any };
@@ -232,6 +244,14 @@ export function calculate(
     return {
       ...l,
       name: p.name,
+      hsn: p.hsn,
+      category: p.category,
+      scheme:
+        p.promo?.type === "bogo"
+          ? "Buy one get one"
+          : p.promo?.type === "bundle"
+            ? "Bundle of " + p.promo.count
+            : undefined,
       regular: p.regular || p.price,
       coupon_discount: discount - saving,
       price: p.price,

@@ -1,3 +1,10 @@
+import {
+  rollRows,
+  defaultFields,
+  type Field,
+  savings,
+  invoiceRows,
+} from "../../shared/invoice";
 import { Share } from "./Share";
 import { invoiceSummary } from "../../shared/model";
 import { Publisher } from "../Publisher";
@@ -21,8 +28,8 @@ export function QR({ value, size = 132 }: { value: string; size?: number }) {
   useEffect(() => {
     let live = true;
     QRCode.toDataURL(value, {
-      width: size * 2,
-      margin: 3,
+      width: size * 4,
+      margin: 4,
       errorCorrectionLevel: "M",
     }).then((v) => {
       if (live) I(v);
@@ -46,96 +53,143 @@ export function Paper({
   tenant,
   token,
   blocks,
+  width = "A4",
 }: {
   sale: Sale;
   tenant: any;
   token?: string;
   blocks: string[];
+  width?: string;
 }) {
   tenant = sale.seller || tenant;
-  const currency = tenant.brand.currency || "INR",
-    format = (n: number) => money(n, 2, currency),
-    regime = tenant.brand.taxSystem || "Sales tax";
+  const raw = invoiceRows(
+    sale,
+    tenant,
+    token ? location.origin + "/r/" + token : "",
+  );
+  const rows =
+    width === "A4"
+      ? raw
+      : raw.flatMap((r, i) =>
+          r.field !== "breakdown" || r.type === "heading"
+            ? [r]
+            : r.type === "header" && r.cells[0] !== "Total"
+              ? []
+              : rollRows([
+                  raw.find(
+                    (x) => x.field === "breakdown" && x.type === "header",
+                  )!,
+                  r,
+                ]).slice(1),
+        );
+  const format = (v: number) => money(v, 2, tenant.brand.currency || "INR");
+  const compact = width !== "A4";
+  let item = 0;
   return (
     <article
-      className="paper printarea"
-      style={{ borderTopColor: tenant.brand.primary }}
+      className="paper printarea taxpaper"
+      style={{
+        borderTopColor: tenant.brand.primary,
+        maxWidth: compact ? width : "100%",
+        margin: "auto",
+      }}
     >
-      {blocks.map((b) =>
-        b === "Brand" ? (
-          <header key={b}>
-            {tenant.brand.logo ? (
-              <img className="printlogo" src={tenant.brand.logo} alt="" />
-            ) : (
-              <ReceiptText size={24} />
-            )}
-            <h2>{tenant.name}</h2>
-            <p>{tenant.brand.address}</p>
-            {tenant.brand.taxId && <p>Tax ID {tenant.brand.taxId}</p>}
-            <hr />
-            <strong>Tax invoice #{sale.reference}</strong>
-            <p>
-              {new Date(sale.created_at).toLocaleString()}
-              <br />
-              {sale.customer}
-            </p>
-          </header>
-        ) : b === "Items" ? (
-          <section key={b}>
-            {sale.items.map((l) => (
-              <div className="receiptline" key={l.product_id}>
-                <div>
-                  {l.name}
-                  {l.regular && l.regular > l.price ? (
-                    <small>
-                      Regular <s>{format(l.regular)}</s>
-                    </small>
-                  ) : null}
-                  {!!l.discount && <small>Discount {format(l.discount)}</small>}
+      {rows.map(({ type, cells, field }, i) => {
+        if (type === "qr")
+          return (
+            <div key={i} className="qrblock">
+              <QR value={cells[0]} size={128} />
+              <small>{cells[1]}</small>
+            </div>
+          );
+        if (field === "store")
+          return (
+            <header key={i}>
+              {tenant.brand.logo ? (
+                <img className="printlogo" src={tenant.brand.logo} alt="" />
+              ) : (
+                <ReceiptText size={24} />
+              )}
+              <h2>{cells[0]}</h2>
+            </header>
+          );
+        if (
+          ["address", "registration", "legal", "food", "supply"].includes(
+            field || "",
+          )
+        )
+          return (
+            <header key={i}>
+              <p>{cells.join("  ")}</p>
+            </header>
+          );
+        if (field === "footer") return <footer key={i}>{cells[0]}</footer>;
+        if (field === "items" && type === "columns") {
+          const line = sale.items[item++];
+          return (
+            <div className="receiptline" key={i}>
+              <div>
+                {line.name}
+                {line.regular && line.regular > line.price ? (
                   <small>
-                    {l.qty} × {format(l.price)} · Tax {(l.tax / 100).toFixed(2)}
-                    % · {format(l.tax_amount)}
+                    MRP <s>{format(line.regular)}</s>
                   </small>
-                </div>
-                <b>{format(l.total)}</b>
+                ) : null}
+                <small>
+                  {line.hsn ? "HSN " + line.hsn + " · " : ""}
+                  {line.qty} × {format(line.price)} · Tax {line.tax / 100}% ·{" "}
+                  {format(line.tax_amount)}
+                </small>
+                {Number(cells[3]) > 0 && (
+                  <small>
+                    Item discount ₹{cells[3]} · Net ₹{cells[4]}
+                  </small>
+                )}
               </div>
-            ))}
-          </section>
-        ) : b === "Tax summary" ? (
-          <section key={b}>
-            <hr />
-            {invoiceSummary(sale, regime).map(([l, v]) => (
-              <div
-                className={"receiptline " + (l === "Total" ? "total" : "")}
-                key={l}
-              >
-                <span>{l}</span>
-                <b>{format(Number(v))}</b>
-              </div>
-            ))}
-            {!!sale.points && sale.status !== "Refunded" && (
-              <small>Points earned · {sale.points}</small>
-            )}
-            {sale.payments.map((p) => (
-              <div className="receiptline" key={p.method}>
-                <small>{p.method}</small>
-                <small>{format(p.amount)}</small>
-              </div>
-            ))}
-          </section>
-        ) : b === "QR code" ? (
-          <div className="qrblock" key={b}>
-            {token && (
-              <>
-                <QR value={location.origin + "/r/" + token} size={94} />
-                <small>Digital receipt</small>
-              </>
-            )}
+              <b>{format(line.total)}</b>
+            </div>
+          );
+        }
+        if (field === "items" && type === "header")
+          return (
+            <div key={i}>
+              <hr />
+              <strong>{cells[0]}</strong>
+            </div>
+          );
+        if (type === "heading")
+          return (
+            <header key={i}>
+              <hr />
+              <strong>{cells[0]}</strong>
+            </header>
+          );
+        if (type === "note") return <small key={i}>{cells[0]}</small>;
+        if (cells.length > 2)
+          return (
+            <div
+              className={"taxrow row-" + type}
+              key={i}
+              style={{
+                gridTemplateColumns:
+                  "repeat(" + cells.length + ",minmax(0,1fr))",
+              }}
+            >
+              {cells.map((x, k) => (
+                <span key={k}>{x}</span>
+              ))}
+            </div>
+          );
+        return (
+          <div
+            key={i}
+            className={"receiptline " + (type === "accent" ? "total" : "")}
+          >
+            <span>{cells[0]}</span>
+            <b>{cells[1]}</b>
           </div>
-        ) : (
-          <footer key={b}>{tenant.brand.footer}</footer>
-        ),
-      )}
+        );
+      })}
     </article>
   );
 }
@@ -148,39 +202,29 @@ function escpos(sale: Sale, t: any, token: string, width: string) {
     length = url.length + 3;
   const bytes: number[] = [27, 64];
   const write = (text: string) => bytes.push(...enc.encode(text + "\n"));
-  for (const block of brand.template || [
-    "Brand",
-    "Items",
-    "Tax summary",
-    "QR code",
-    "Footer",
-  ]) {
-    if (block === "Brand") {
-      bytes.push(27, 97, 1);
-      write(seller.name);
-      write(brand.address || "");
-      if (brand.taxId) write("Tax ID " + brand.taxId);
-      write("Invoice " + sale.reference);
-      write(new Date(sale.created_at).toLocaleString());
-      write(sale.customer);
-    } else if (block === "Items") {
-      bytes.push(27, 97, 0);
-      for (const item of sale.items) {
-        write(item.name);
-        write(
-          item.qty + " x " + format(item.price) + "  " + format(item.total),
-        );
+  for (const row of rollRows(
+    invoiceRows(sale, seller, location.origin + "/r/" + token),
+  )) {
+    if (row.type !== "qr") {
+      const heavy = ["name", "heading", "accent"].includes(row.type),
+        columns = width === "58mm" ? 32 : 48;
+      bytes.push(27, 97, row.type === "name" ? 1 : 0, 27, 69, heavy ? 1 : 0);
+      const [l, r] = row.cells.map((s) =>
+        s.replace(/₹/g, "INR ").replace(/[^ -~]/g, " "),
+      );
+      if (heavy) write("-".repeat(columns));
+      const wrap = (s: string) => {
+        for (let i = 0; i < s.length; i += columns)
+          write(s.slice(i, i + columns));
+      };
+      if (r && l.length + r.length + 1 <= columns)
+        write(l + r.padStart(columns - l.length));
+      else {
+        wrap(l);
+        if (r) wrap(r.padStart(columns));
       }
-    } else if (block === "Tax summary") {
-      bytes.push(27, 97, 0);
-      for (const [label, value] of invoiceSummary(
-        sale,
-        brand.taxSystem || "Tax",
-      ))
-        write(label + " " + format(value));
-      for (const payment of sale.payments)
-        write(payment.method + " " + format(payment.amount));
-    } else if (block === "QR code") {
+      bytes.push(27, 69, 0);
+    } else {
       bytes.push(
         27,
         97,
@@ -221,9 +265,6 @@ function escpos(sale: Sale, t: any, token: string, width: string) {
         48,
         10,
       );
-    } else if (block === "Footer") {
-      bytes.push(27, 97, 1);
-      write(brand.footer || "");
     }
   }
   bytes.push(10, 10, 10, 29, 86, 0);
@@ -273,7 +314,7 @@ export function ReceiptView({
       <style>
         {"@media print{@page{size:" +
           (width === "A4" ? "A4" : width + " 270mm") +
-          ";margin:4mm}.paper{width:" +
+          ";margin:3mm}.paper{width:" +
           (width === "A4" ? "100%" : "100%") +
           "!important}}"}
       </style>
@@ -281,6 +322,7 @@ export function ReceiptView({
         sale={sale}
         tenant={d.tenant}
         token={token}
+        width={width}
         blocks={sale.seller?.brand.template || d.template}
       />
       {error && <p className="error">{error}</p>}
@@ -331,6 +373,8 @@ export function ReceiptView({
           seller={sale.seller?.name || d.tenant.name}
           phone={phone || member?.phone}
           email={contactEmail || member?.email}
+          width={width}
+          saved={savings(sale)}
           saleId={sale.id}
         />
       )}
@@ -339,85 +383,173 @@ export function ReceiptView({
 }
 export function ReceiptStudio() {
   const { d, refresh, notice } = useWS(),
-    [blocks, B] = useState(d.template),
-    [drag, D] = useState(""),
-    [width, W] = useState("80mm"),
-    [token, T] = useState("");
-  const sale = d.sales[0];
+    brand = d.tenant.brand,
+    owner = d.user.role === "owner";
+  const [fields, setFields] = useState<Field[]>(
+      () => brand.invoice?.fields || defaultFields(brand.template),
+    ),
+    [info, setInfo] = useState<Record<string, string>>(brand.invoice || {}),
+    [width, W] = useState("A4"),
+    [token, T] = useState(""),
+    [busy, B] = useState(false);
+  const invoice = { ...info, fields },
+    tenant = { ...d.tenant, brand: { ...brand, invoice } },
+    sale = d.sales[0];
   useEffect(() => {
-    if (d.sales[0])
-      api("/tokens/receipt/" + d.sales[0].id)
+    if (sale)
+      api("/tokens/receipt/" + sale.id)
         .then((r) => T(r.token))
         .catch(() => {});
-  }, []);
-  function move(s: string, to: number) {
-    const next = blocks.filter((v) => v !== s);
-    next.splice(to, 0, s);
-    B(next);
+  }, [sale?.id]);
+  const change = (i: number, delta: Partial<Field>) =>
+    setFields(fields.map((v, j) => (i === j ? { ...v, ...delta } : v)));
+  const move = (i: number, n: number) => {
+    const copy = [...fields];
+    copy.splice(n, 0, ...copy.splice(i, 1));
+    setFields(copy);
+  };
+  async function save() {
+    B(true);
+    try {
+      await api("/settings", { name: tenant.name, brand: tenant.brand });
+      await refresh();
+      notice("Invoice layout saved for new sales");
+    } catch (e: any) {
+      notice(e.message);
+    } finally {
+      B(false);
+    }
   }
   return (
     <>
       <Head
         title="Receipt studio"
-        sub="Arrange receipt sections and preview your print layout."
+        sub="Customize new POS invoices. Existing bills keep their original layout."
       >
-        <button
-          className="btn primary"
-          onClick={async () => {
-            try {
-              await api("/settings", {
-                name: d.tenant.name,
-                brand: { ...d.tenant.brand, template: blocks },
-              });
-              await refresh();
-              notice("Receipt template saved");
-            } catch (e) {
-              notice((e as Error).message);
-            }
-          }}
-        >
-          <Save size={15} />
-          Save template
-        </button>
+        {owner && (
+          <button className="btn primary" disabled={busy} onClick={save}>
+            <Save size={16} />
+            Save template
+          </button>
+        )}
       </Head>
-      <div className="twocol">
+      <div className="twocol invstudio">
         <section className="card pad">
-          <h2>Receipt sections</h2>
-          <p className="muted">Drag to reorder, or use the arrow buttons.</p>
-          {blocks.map((b, i) => (
-            <div
-              className="block"
-              key={b}
-              draggable
-              onDragStart={() => D(b)}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={() => {
-                if (drag) move(drag, i);
-                D("");
-              }}
-            >
-              <GripVertical size={16} />
-              <b>{b}</b>
+          {!owner && <p>Only the owner can change the invoice layout.</p>}
+          <fieldset
+            disabled={!owner}
+            style={{ border: 0, minWidth: 0, padding: 0 }}
+          >
+            <details open>
+              <summary>Business & legal details</summary>
+              <div className="form mt">
+                {Object.entries({
+                  legal: "Company legal name",
+                  cin: "CIN",
+                  fssai: "FSSAI",
+                  place: "Place of supply and state code",
+                  store: "Store code",
+                  pos: "POS ID",
+                  support: "Customer care phone / email",
+                }).map(([k, label]) => (
+                  <label key={k}>
+                    {label}
+                    <input
+                      value={info[k] || ""}
+                      onChange={(e) =>
+                        setInfo({ ...info, [k]: e.target.value })
+                      }
+                    />
+                  </label>
+                ))}
+                <label>
+                  Terms & conditions
+                  <textarea
+                    rows={3}
+                    value={info.terms || ""}
+                    maxLength={700}
+                    onChange={(e) =>
+                      setInfo({ ...info, terms: e.target.value })
+                    }
+                  />
+                </label>
+                <small>
+                  Change store name, GSTIN, address and footer in Settings →
+                  Branding.
+                </small>
+              </div>
+            </details>
+            <h3 className="mt">Invoice rows</h3>
+            <p className="muted">
+              Edit labels, reorder or hide rows. Keep all legally required
+              details visible.
+            </p>
+            {fields.map((f, i) => (
+              <div className="invfield" key={i}>
+                <input
+                  type="checkbox"
+                  checked={!f.hidden}
+                  aria-label={"Show " + f.label}
+                  onChange={(e) => change(i, { hidden: !e.target.checked })}
+                />
+                <input
+                  aria-label={"Label " + (i + 1)}
+                  value={f.label}
+                  maxLength={120}
+                  onChange={(e) => change(i, { label: e.target.value })}
+                />
+                <button
+                  className="iconbtn"
+                  aria-label={"Move up " + f.label}
+                  disabled={!i}
+                  onClick={() => move(i, i - 1)}
+                >
+                  <ArrowUp size={15} />
+                </button>
+                <button
+                  className="iconbtn"
+                  aria-label={"Move down " + f.label}
+                  disabled={i === fields.length - 1}
+                  onClick={() => move(i, i + 1)}
+                >
+                  <ArrowDown size={15} />
+                </button>
+                {f.key === "custom" && (
+                  <button
+                    className="btn"
+                    onClick={() => setFields(fields.filter((_, n) => n !== i))}
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+            ))}
+            <div className="actions wrap mt">
               <button
-                className="icon"
-                aria-label={"Move " + b + " up"}
-                disabled={!i}
-                onClick={() => move(b, i - 1)}
+                className="btn"
+                disabled={fields.length >= 60}
+                onClick={() =>
+                  setFields([
+                    ...fields,
+                    { key: "custom", label: "Custom text" },
+                  ])
+                }
               >
-                <ArrowUp size={14} />
+                Add text row
               </button>
               <button
-                className="icon"
-                aria-label={"Move " + b + " down"}
-                disabled={i === blocks.length - 1}
-                onClick={() => move(b, i + 1)}
+                className="btn"
+                onClick={() => {
+                  if (confirm("Restore the default row order and labels?"))
+                    setFields(defaultFields());
+                }}
               >
-                <ArrowDown size={14} />
+                Reset rows
               </button>
             </div>
-          ))}
+          </fieldset>
         </section>
-        <section className="previewpaper">
+        <section className="card pad">
           <div className="receiptbar">
             <h2>Print preview</h2>
             <select value={width} onChange={(e) => W(e.target.value)}>
@@ -428,22 +560,48 @@ export function ReceiptStudio() {
           </div>
           <div
             style={{
-              maxWidth: width === "58mm" ? 250 : width === "80mm" ? 330 : 540,
+              maxWidth: width === "58mm" ? 250 : width === "80mm" ? 330 : 570,
               margin: "auto",
             }}
           >
-            {sale ? (
-              <Paper
-                sale={sale}
-                tenant={d.tenant}
-                blocks={blocks}
-                token={token}
-              />
-            ) : (
-              <p className="muted">
-                Complete a sale to preview its receipt here.
-              </p>
-            )}
+            <Paper
+              width={width}
+              tenant={tenant}
+              sale={
+                sale
+                  ? { ...sale, seller: tenant }
+                  : {
+                      id: "PREVIEW",
+                      reference: "SAMPLE-001",
+                      customer: "Sample customer",
+                      customer_id: null,
+                      created_at: new Date().toISOString(),
+                      cashier: d.user.name,
+                      channel: "Retail POS",
+                      items: [
+                        {
+                          name: "Sample item",
+                          qty: 1,
+                          price: 10000,
+                          regular: 12000,
+                          tax: 1800,
+                          discount: 0,
+                          tax_amount: 1800,
+                          total: 11800,
+                          product_id: "sample",
+                        },
+                      ],
+                      total: 11800,
+                      status: "Preview",
+                      subtotal: 10000,
+                      tax: 1800,
+                      discount: 0,
+                      payments: [{ method: "UPI", amount: 11800 }],
+                    }
+              }
+              blocks={d.template}
+              token={token || "preview"}
+            />
           </div>
         </section>
       </div>
@@ -455,7 +613,8 @@ export function PublicView({ type, token }: { type: string; token: string }) {
     [error, E] = useState(""),
     [value, V] = useState(""),
     [mode, M] = useState(""),
-    [msg, G] = useState("");
+    [msg, G] = useState(""),
+    [width, W] = useState("A4");
   useEffect(() => {
     if (type === "pass")
       api("/public/pass", { token })
@@ -486,24 +645,22 @@ export function PublicView({ type, token }: { type: string; token: string }) {
           {data?.used ? (
             <p>Already checked in</p>
           ) : (
-            <QR value={token} size={230} />
+            data && <QR value={data.code || token} size={230} />
           )}
           {error && <p className="error">{error}</p>}
           {!data?.used && !error && <p>Present this code at the event gate.</p>}
           <button className="btn noprint" onClick={() => window.print()}>
             Print pass
           </button>
-          <a
-            className="btn noprint"
-            href={
-              "mailto:?subject=Entry%20pass&body=" +
-              encodeURIComponent(
-                "Show this private ticket at entry: " + location.href,
-              )
-            }
-          >
-            Email ticket
-          </a>
+          {data && !data.used && (
+            <a
+              className="btn noprint"
+              href={"/api/public/ticket/" + token + "/pdf"}
+              download
+            >
+              Download ticket PDF
+            </a>
+          )}
           <Publisher />
         </div>
       </main>
@@ -532,16 +689,31 @@ export function PublicView({ type, token }: { type: string; token: string }) {
             sale={data.sale}
             tenant={data.tenant}
             token={token}
+            width={width}
             blocks={data.template}
           />
           <div className="actions wrap">
+            <select
+              aria-label="Receipt width"
+              value={width}
+              onChange={(e) => W(e.target.value)}
+            >
+              <option>A4</option>
+              <option>58mm</option>
+              <option>80mm</option>
+            </select>
+            <style>
+              {"@media print{@page{size:" +
+                (width === "A4" ? "A4" : width + " 270mm") +
+                ";margin:3mm}}"}
+            </style>
             <button className="btn" onClick={() => print()}>
               <Printer size={14} />
               Print / PDF
             </button>
             <a
               className="btn"
-              href={"/api/public/receipt/" + token + "/pdf"}
+              href={"/api/public/receipt/" + token + "/pdf?width=" + width}
               download
             >
               Download PDF

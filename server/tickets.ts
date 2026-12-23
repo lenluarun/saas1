@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { fieldTypes, ticketNumber, type Question } from "../shared/tickets";
-import { digest, open } from "./crypto";
+import { randomBytes } from "node:crypto";
+import { digest, open, protect, reveal } from "./crypto";
 import type { Query } from "./db";
 
 const unique = (values: string[]) =>
@@ -59,8 +60,44 @@ export function validateAnswers(fields: Question[] = [], input: unknown) {
   });
 }
 
+// Only authenticated, tenant-scoped admission accepts the short code.
+// Signed private links remain valid, and transfers rotate both credentials.
+export function newCode() {
+  const alphabet =
+    "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789_-!+";
+  for (;;) {
+    const code = Array.from(randomBytes(18))
+      .filter((n) => n < 256 - (256 % alphabet.length))
+      .slice(0, 10)
+      .map((n) => alphabet[n % alphabet.length])
+      .join("");
+    if (
+      code.length === 10 &&
+      /[0-9]/.test(code) &&
+      /[A-Za-z]/.test(code) &&
+      /[_!+-]/.test(code)
+    )
+      return code;
+  }
+}
+export const codeFields = (code: string) => ({
+  shortHash: digest(code),
+  encodedCode: protect(code),
+});
+export const numberOf = (row: any) =>
+  row.encodedCode ? reveal(row.encodedCode) : ticketNumber(row.id);
 export async function entryPass(q: Query, tenant: string, token: unknown) {
   if (typeof token !== "string" || token.length > 3000) return;
+  if (/^[A-Za-z0-9_!+-]{10}$/.test(token)) {
+    const found = await q.ticket({ shortHash: digest(token) });
+    if (
+      found.length === 1 &&
+      found[0].tenant_id === tenant &&
+      +new Date(found[0].ends_at) > Date.now()
+    )
+      return found[0];
+    return;
+  }
   let claim;
   try {
     claim = open(token, "entry");
@@ -78,6 +115,7 @@ export async function scanTicket(
   assigned: string | undefined,
   input: any,
   confirm: boolean,
+  actor?: { id: string; name: string },
 ) {
   const pass = await entryPass(q, tenant, input.token);
   if (
@@ -87,7 +125,7 @@ export async function scanTicket(
     +new Date(pass.starts_at) > Date.now()
   )
     return { status: "invalid" };
-  const number = ticketNumber(pass.id);
+  const number = numberOf(pass);
   if (pass.used_at)
     return { status: "duplicate", number, time: pass.used_at, gate: pass.gate };
   const info = {
@@ -106,10 +144,24 @@ export async function scanTicket(
       })),
     };
   const gate = z.string().trim().min(1).max(250).parse(input.gate);
+  const now = new Date(),
+    offline = input.offlineAt ? new Date(input.offlineAt) : undefined;
+  const reported =
+    offline && +offline >= +new Date(pass.starts_at) && +offline <= +now
+      ? offline
+      : undefined;
   const updated = await q.change(
     "tickets",
     { id: pass.id, digest: pass.digest, used_at: null },
-    { $set: { used_at: new Date(), gate } },
+    {
+      $set: {
+        used_at: now,
+        gate,
+        scanner_id: actor?.id,
+        scanner: actor?.name,
+        reported_at: reported,
+      },
+    },
   );
   if (!updated.length) throw Error("Scan again to verify admission");
   return { ...info, status: "valid" };

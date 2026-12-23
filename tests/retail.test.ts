@@ -159,6 +159,15 @@ test("store signup, tenant boundaries, device queue, GST, loyalty, PDFs, branche
     );
   };
   await pdf("receipt/" + sold.token);
+  for (const width of [58, 80]) {
+    const response = await call(
+      "/public/receipt/" + sold.token + "/pdf?width=" + width + "mm",
+    );
+    const doc = await PDFDocument.load(await response.arrayBuffer());
+    assert.equal(doc.getPageCount(), 1);
+    assert.ok(Math.abs((doc.getPage(0).getWidth() * 25.4) / 72 - width) < 0.01);
+  }
+
   // Verify outbox routing only. No messages leave the test replica.
   process.env.TENANT_CONNECTIONS = JSON.stringify({
     [tenant.id]: {
@@ -199,6 +208,17 @@ test("store signup, tenant boundaries, device queue, GST, loyalty, PDFs, branche
   try {
     globalThis.fetch = async (url, init) => {
       assert.match(String(url), /^https:\/\/graph.facebook.com\//);
+      if (String(url).endsWith("/media")) {
+        const file = (init?.body as FormData).get("file") as File;
+        assert.equal(file.type, "application/pdf");
+        assert.equal(
+          Buffer.from(await file.arrayBuffer())
+            .subarray(0, 4)
+            .toString(),
+          "%PDF",
+        );
+        return Response.json({ id: "uploaded-test" });
+      }
       whatsapp = JSON.parse(String(init?.body));
       return Response.json({ messages: [{ id: "test" }] });
     };
@@ -214,7 +234,10 @@ test("store signup, tenant boundaries, device queue, GST, loyalty, PDFs, branche
   }
   assert.equal(whatsapp.type, "document");
   assert.equal(whatsapp.to, "919876543210");
-  assert.match(whatsapp.document.link, /\/pdf$/);
+  assert.equal(whatsapp.document.id, "uploaded-test");
+  assert.ok(!whatsapp.document.link);
+  assert.match(whatsapp.document.caption, /Savings/);
+  assert.doesNotMatch(whatsapp.document.caption, /https?:/);
   assert.equal(
     mailJob.attachments[0].content.subarray(0, 4).toString(),
     "%PDF",
@@ -289,9 +312,66 @@ test("store signup, tenant boundaries, device queue, GST, loyalty, PDFs, branche
   const mail = await db
     .collection("outbox")
     .findOne({ tenant_id: tenant.id, "payload.to": "ticket@example.invalid" });
-  assert.match(mail?.payload.message, /\/pass\/tm1\./);
+  assert.equal(mail?.state, "waiting");
+  const list = "/dispatch/" + a.id;
+  const [issued] = await (await call(list, owner)).json();
+  assert.match(issued.number, /^[A-Za-z0-9!_+-]{10}$/);
+  const waitJobs = { ids: [issued.id], jobs: [issued.job] };
+  await call(list, owner, { ...waitJobs, action: "draft" });
+  await call(
+    list,
+    owner,
+    { ...waitJobs, action: "send", confirmed: true },
+    400,
+  );
+  await call(list, owner, { ...waitJobs, action: "waiting" });
+  await call(list, owner, { ...waitJobs, action: "send" }, 400);
+  const ticketFile = await call(list, owner, { ...waitJobs, action: "file" });
+  assert.equal(
+    Buffer.from(await ticketFile.arrayBuffer())
+      .subarray(0, 4)
+      .toString(),
+    "%PDF",
+  );
+  await call(list, owner, { ...waitJobs, action: "send", confirmed: true });
+  await call(
+    list,
+    owner,
+    { ...waitJobs, action: "send", confirmed: true },
+    400,
+  );
+  try {
+    nodemailer.createTransport = (() => ({
+      sendMail: async (job: any) => {
+        mailJob = job;
+      },
+    })) as any;
+    await dispatchJobs();
+  } finally {
+    nodemailer.createTransport = transport;
+  }
+  assert.equal(mailJob.to, "ticket@example.invalid");
+  assert.doesNotMatch(mailJob.text, /https?:/);
+  assert.equal(
+    mailJob.attachments[0].content.subarray(0, 4).toString(),
+    "%PDF",
+  );
   const gate = await join("gate@example.invalid", "gate", a.id);
   const gateData = await data(gate);
+  await call(list, gate, undefined, 403);
+  assert.equal(
+    (
+      await action(gate, gateData.user.id, "checkin", {
+        token: issued.number,
+        event_id: a.id,
+        gate: "North 1",
+      })
+    ).status,
+    "valid",
+  );
+  const [entry] = await (await call(list, owner)).json();
+  assert.equal(entry.scanner, gateData.user.name);
+  assert.equal(entry.gate, "North 1");
   assert.equal(gateData.events.length, 1);
   assert.equal(gateData.events[0].id, a.id);
   await call("/passlist/" + b.id, gate, undefined, 403);
@@ -310,6 +390,122 @@ test("store signup, tenant boundaries, device queue, GST, loyalty, PDFs, branche
     ).status,
     "invalid",
   );
+  // A Google connector can read this business only and claim explicitly confirmed mail.
+  await call("/workspace", gate, undefined, 403);
+  await call(
+    "/workspace",
+    owner,
+    { action: "connect", mail: true, password: "incorrect" },
+    400,
+  );
+  const { key } = await (
+    await call("/workspace", owner, {
+      action: "connect",
+      mail: true,
+      password: credentials.password,
+    })
+  ).json();
+  async function rpc(
+    auth: string,
+    method: string,
+    params: any = {},
+    expected = 200,
+  ) {
+    const res = await fetch(base + "/api/workspace/mcp", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + auth,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+    assert.equal(res.status, expected);
+    if (expected !== 200) return;
+    const result = (await res.json()).result;
+    if (method === "tools/call")
+      return result.isError ? false : JSON.parse(result.content[0].text);
+    return result;
+  }
+  const conn = (await rpc(key, "lenlu/pair")).token;
+  await rpc(key, "lenlu/pair", {}, 401);
+  await rpc(conn, "initialize");
+  const tool = (name: string, args: any = {}) =>
+    rpc(conn, "tools/call", { name, arguments: args });
+  const sheets = (await rpc(conn, "tools/list")).tools.find(
+    (v: any) => v.name === "read_sheet",
+  ).inputSchema.properties.sheet.enum;
+  for (const sheet of sheets) {
+    const page = await tool("read_sheet", { sheet });
+    assert.ok(page.fields, sheet);
+    assert.equal(
+      page.rows.every((r: any) => r.length === page.fields.length),
+      true,
+    );
+    if (sheet === "Products") assert.equal(page.rows.length, 50);
+    if (sheet === "Admissions")
+      assert.ok(JSON.stringify(page).includes("North 1"));
+    assert.equal(JSON.stringify(page).includes(issued.number), false);
+  }
+  assert.equal(await tool("read_sheet", { sheet: "integrations" }), false);
+  assert.equal(await tool("claim_email"), null);
+  const stage = await action(owner, user.id, "issue", {
+    event_id: a.id,
+    tier: "Pass",
+    delivery: "Email",
+    to: "script@example.invalid",
+  });
+  assert.equal(await tool("claim_email"), null);
+  const queued = (await (await call(list, owner)).json()).find(
+    (v: any) => v.id === stage.id,
+  );
+  await call(list, owner, {
+    ids: [stage.id],
+    jobs: [queued.job],
+    action: "send",
+    confirmed: true,
+  });
+  const letter = await tool("claim_email");
+  assert.equal(letter.to, "script@example.invalid");
+  assert.equal(
+    Buffer.from(letter.bytes, "base64").subarray(0, 4).toString(),
+    "%PDF",
+  );
+  assert.equal(await tool("claim_email"), null);
+  assert.equal(
+    await tool("finish_email", {
+      job: letter.job,
+      lease: randomUUID(),
+      ok: true,
+    }),
+    false,
+  );
+  assert.equal(
+    (
+      await tool("finish_email", {
+        job: letter.job,
+        lease: letter.lease,
+        ok: true,
+      })
+    ).ok,
+    true,
+  );
+  await call("/studio/deliver", owner, {
+    id: bill.id,
+    version: bill.version,
+    kind: "Email",
+    to: "client@example.invalid",
+  });
+  const attachment = await tool("claim_email");
+  assert.equal(attachment.to, "client@example.invalid");
+  assert.equal(
+    Buffer.from(attachment.bytes, "base64").subarray(0, 4).toString(),
+    "%PDF",
+  );
+  await call("/workspace", owner, {
+    action: "disconnect",
+    password: credentials.password,
+  });
+  await rpc(conn, "tools/list", {}, 401);
   await action(owner, user.id, "starter", { confirm: tenant.id });
   await action(owner, user.id, "refund", { id: sold.id });
   const refreshed = await data(owner);

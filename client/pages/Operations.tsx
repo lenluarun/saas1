@@ -1,3 +1,4 @@
+import { GuestList } from "./GuestList";
 import { ItemCapture } from "../ItemCapture";
 import { QRDownloads } from "../QRDownloads";
 import { QuestionEditor, TicketFields } from "../TicketForm";
@@ -108,6 +109,12 @@ export function ProductForm({ p, code }: { p?: Product; code?: string }) {
           value: p?.symbology || "code128",
         },
         { name: "category", label: "Category", value: p?.category || "Pantry" },
+        {
+          name: "hsn",
+          label: "HSN / SAC",
+          value: p?.hsn || "",
+          required: false,
+        },
         {
           name: "price",
           label:
@@ -1149,8 +1156,10 @@ function Issue({ ev }: { ev: EventRow }) {
   const { d, act } = useWS(),
     [holder, Holder] = useState(""),
     [answers, Answers] = useState<string[]>([]),
+    [issuedId, Id] = useState(""),
     [number, NumberLabel] = useState(""),
     [tier, T] = useState(ev.tiers[0].name),
+    [draft, Draft] = useState(false),
     [delivery, D] = useState("Download"),
     [payment, Pay] = useState("Complimentary"),
     [to, V] = useState(""),
@@ -1171,25 +1180,37 @@ function Issue({ ev }: { ev: EventRow }) {
         </p>
         <p>{holder}</p>
         <strong>{number}</strong>
-        <QR value={token} size={220} />
+        <QR value={number} size={220} />
         <p>
           {delivery === "Download"
             ? "Present at entry."
-            : "Ticket queued for " + delivery + " delivery."}
+            : delivery === "SMS"
+              ? "SMS queued."
+              : draft
+                ? "Saved to drafts."
+                : "On the waiting list. Confirm sending in View tickets."}
         </p>
-        <a
+        <button
           className="btn noprint"
-          href={
-            "mailto:?subject=" +
-            encodeURIComponent(ev.name + " ticket") +
-            "&body=" +
-            encodeURIComponent(
-              "Your private entry pass: " + location.origin + "/pass/" + token,
-            )
-          }
+          onClick={async () => {
+            const r = await fetch("/api/dispatch/" + ev.id, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "file", ids: [issuedId] }),
+            });
+            if (r.ok) {
+              const url = URL.createObjectURL(await r.blob());
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = "Ticket-" + number + ".pdf";
+              a.click();
+              setTimeout(() => URL.revokeObjectURL(url), 30000);
+            } else E((await r.json()).error);
+          }}
         >
-          Email ticket link
-        </a>
+          Download ticket PDF
+        </button>
+        {err && <p className="error">{err}</p>}
         <button className="btn noprint" onClick={() => print()}>
           Print / save pass
         </button>
@@ -1225,10 +1246,12 @@ function Issue({ ev }: { ev: EventRow }) {
               answers,
               tier,
               delivery,
+              draft,
               to,
               payment,
             });
             NumberLabel(r.number);
+            Id(r.id);
             K(r.token);
           } catch (e) {
             E((e as Error).message);
@@ -1273,12 +1296,28 @@ function Issue({ ev }: { ev: EventRow }) {
           Delivery
           <select value={delivery} onChange={(e) => D(e.target.value)}>
             {["Download", "Email", "SMS", "WhatsApp"].map((s) => (
-              <option disabled={s !== "Download" && !d.integrations[s]} key={s}>
+              <option disabled={s === "SMS" && !d.integrations[s]} key={s}>
                 {s}
               </option>
             ))}
           </select>
         </label>
+        {["WhatsApp", "Email"].includes(delivery) && (
+          <>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={draft}
+                onChange={(e) => Draft(e.target.checked)}
+              />
+              Save to drafts
+            </label>
+            <small>
+              Otherwise the PDF goes to the waiting list. Review and send it
+              from View tickets.
+            </small>
+          </>
+        )}
         {delivery !== "Download" && (
           <label>
             Recipient
@@ -1453,6 +1492,12 @@ export function Events() {
                 }}
               >
                 Scan tickets
+              </button>
+              <button
+                className="btn"
+                onClick={() => modal(<GuestList event={ev} />)}
+              >
+                View tickets
               </button>
               <button
                 className="btn"

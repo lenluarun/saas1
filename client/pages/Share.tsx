@@ -1,3 +1,4 @@
+import { api } from "../offline";
 import { useState } from "react";
 import { Download, Mail, Share2 } from "lucide-react";
 import { mobile, money } from "../../shared/model";
@@ -11,6 +12,9 @@ export function Share({
   phone = "",
   email = "",
   saleId,
+  bill,
+  saved = 0,
+  width,
 }: {
   path: string;
   reference: string;
@@ -18,7 +22,10 @@ export function Share({
   seller: string;
   phone?: string;
   email?: string;
+  width?: string;
   saleId?: string;
+  bill?: { id: string; version: number };
+  saved?: number;
 }) {
   const { d, act, notice } = useWS();
   const [to, setTo] = useState(phone),
@@ -27,27 +34,46 @@ export function Share({
     [busy, setBusy] = useState(false);
   const number = mobile(to),
     valid = /^[1-9]\d{6,14}$/.test(number);
-  const url = location.origin + "/api/public/" + path + "/pdf";
+  const url =
+    location.origin +
+    "/api/public/" +
+    path +
+    "/pdf" +
+    (width ? "?width=" + width : "");
   const title = seller + " · " + reference;
-  const message =
-    "Thank you for choosing " +
-    seller +
-    "! Your " +
-    (saleId ? "receipt" : "invoice") +
-    " " +
-    reference +
-    " totals " +
-    money(total) +
-    ". Download your PDF: " +
-    url;
+  const message = [
+    "Thank you for choosing " + seller + "!",
+    "Invoice #" + reference,
+    "Amount " + money(total),
+    "Savings " + money(saved),
+    "Your invoice PDF is attached.",
+  ].join("\n");
   const send = async (channel: "Email" | "WhatsApp") => {
+    if (
+      !confirm(
+        "Send this PDF to " +
+          (channel === "Email" ? address : number) +
+          " via " +
+          channel +
+          "?",
+      )
+    )
+      return;
     setBusy(true);
     setError("");
     try {
-      await act(channel === "Email" ? "emailReceipt" : "whatsappReceipt", {
-        id: saleId,
-        to: channel === "Email" ? address : number,
-      });
+      if (bill)
+        await api("/studio/deliver", {
+          ...bill,
+          kind: channel,
+          to: channel === "Email" ? address : number,
+        });
+      else
+        await act(channel === "Email" ? "emailReceipt" : "whatsappReceipt", {
+          id: saleId,
+          width,
+          to: channel === "Email" ? address : number,
+        });
       notice("PDF queued for " + channel);
     } catch (e) {
       setError((e as Error).message);
@@ -95,33 +121,19 @@ export function Share({
           onChange={(e) => setTo(e.target.value)}
         />
       </label>
-      <div className="actions wrap">
-        <button
-          className="btn"
-          disabled={!valid}
-          onClick={() =>
-            window.open(
-              "https://wa.me/" +
-                number +
-                "?text=" +
-                encodeURIComponent(message),
-              "_blank",
-              "noopener,noreferrer",
-            )
-          }
-        >
-          WhatsApp PDF link
-        </button>
-        {saleId && d.integrations.WhatsApp && (
-          <button
-            className="btn primary"
-            disabled={!valid || busy}
-            onClick={() => void send("WhatsApp")}
-          >
-            Send WhatsApp PDF
-          </button>
-        )}
-      </div>
+      <button
+        className="btn primary"
+        disabled={!valid || busy || !d.integrations.WhatsApp}
+        onClick={() => void send("WhatsApp")}
+      >
+        Send WhatsApp PDF
+      </button>
+      {!d.integrations.WhatsApp && (
+        <small>
+          Connect WhatsApp Business in provider settings or share the PDF using
+          your device.
+        </small>
+      )}
       <label>
         Email receipt
         <input
@@ -130,34 +142,19 @@ export function Share({
           onChange={(e) => setAddress(e.target.value)}
         />
       </label>
-      <div className="actions wrap">
-        <a
-          className="btn"
-          href={
-            "mailto:" +
-            encodeURIComponent(address) +
-            "?subject=" +
-            encodeURIComponent(title) +
-            "&body=" +
-            encodeURIComponent(message)
-          }
-        >
-          <Mail size={14} /> Email PDF link
-        </a>
-        {saleId && d.integrations.Email && (
-          <button
-            className="btn primary"
-            disabled={!address || busy}
-            onClick={() => void send("Email")}
-          >
-            Send PDF by email
-          </button>
-        )}
-      </div>
-      <small>
-        Anyone with the link can view this invoice. Check the recipient before
-        sending.
-      </small>
+      <button
+        className="btn primary"
+        disabled={!address || busy || !d.integrations.Email}
+        onClick={() => void send("Email")}
+      >
+        Send PDF by email
+      </button>
+      {!d.integrations.Email && (
+        <small>
+          Connect Google Workspace or configure a mail provider to send
+          attachments.
+        </small>
+      )}
       {error && <p className="error">{error}</p>}
     </section>
   );

@@ -17,6 +17,13 @@ export async function configFor(
   const base = environmentFor(tenant);
   const [row] = await query.find("integrations", { tenant_id: tenant });
   if (!row) return base;
+  if (
+    row.workspace?.mail &&
+    row.workspace.active &&
+    row.workspace.expires > new Date()
+  )
+    base.GOOGLE_MAIL = "1";
+  if (!row.encrypted) return base;
   const values = JSON.parse(reveal(row.encrypted));
   if (values.tenant !== tenant)
     throw Error("Provider configuration unavailable");

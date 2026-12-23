@@ -434,20 +434,29 @@ try {
     await shop.getByLabel("WhatsApp mobile").inputValue(),
     "9876543210",
   );
+  for (const w of ["58mm", "80mm", "A4"]) {
+    await shop.getByLabel("Paper size").selectOption(w);
+    const url = await shop.getByText("Download PDF").getAttribute("href");
+    assert.ok(url?.endsWith("width=" + w));
+    const response = await shop.request.get(url!);
+    assert.equal((await response.body()).subarray(0, 4).toString(), "%PDF");
+    assert.equal(
+      await shop
+        .locator(".taxpaper")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      true,
+    );
+  }
   const pdfPath = await shop.getByText("Download PDF").getAttribute("href");
-  // Check the target and default text without opening another service.
-  await shop.evaluate(() => {
-    window.open = (...args) => {
-      document.body.dataset.share = String(args[0]);
-      return null;
-    };
-  });
-  await shop.getByText("WhatsApp PDF link").click();
-  const whatsapp = new URL(
-    (await shop.locator("body").getAttribute("data-share"))!,
+  // A new business has no credentials. Never send to a real provider.
+  assert.equal(
+    await shop.getByText("Send WhatsApp PDF", { exact: true }).isDisabled(),
+    true,
   );
-  assert.equal(whatsapp.pathname, "/919876543210");
-  assert.ok(whatsapp.searchParams.get("text")!.includes(pdfPath!));
+  assert.equal(
+    await shop.getByText("Send PDF by email", { exact: true }).isDisabled(),
+    true,
+  );
   const pdf = await shop.request.get(pdfPath!);
   assert.equal((await pdf.body()).subarray(0, 4).toString(), "%PDF");
   const sale = await (await shop.request.get("/api/data")).json();
@@ -457,7 +466,19 @@ try {
   console.log(
     "Business signup, two-device EAN and mobile QR camera checkout, GST, coupon, loyalty, UPI and PDF passed",
   );
+  await shop.goto("/staff/owner#receipt-studio");
+  await shop
+    .getByLabel("Company legal name", { exact: true })
+    .fill("Example business");
+  await shop.getByText("Add text row").click();
+  await shop.getByRole("button", { name: "Move up Custom text" }).click();
+  await shop.getByRole("button", { name: "Save template" }).click();
+  await shop.getByText("Invoice layout saved for new sales").waitFor();
   await shop.goto("/settings");
+  await shop.getByText("Google Workspace", { exact: true }).click();
+  await shop.getByText("Generate private script").waitFor();
+  await shop.getByText("Branding", { exact: true }).click();
+  console.log("Thermal widths, receipt editor and Workspace settings passed");
   const merchantQr = await (
     await import("qrcode")
   ).default.toBuffer("upi://pay?pa=corner%40bank&pn=Market&am=26.50", {
@@ -499,7 +520,7 @@ try {
     bill.document.payment,
   );
   console.log(
-    "Merchant QR import, discounted bill, payment link and WhatsApp draft passed",
+    "Merchant QR import, discounted bill, payment link and disconnected delivery controls passed",
   );
   await shop.goto("/settings");
   await shop.getByText("Team", { exact: true }).click();
@@ -593,19 +614,28 @@ try {
   await shop.getByText(/2 passes saved/).waitFor();
   await shop.context().setOffline(true);
   await shop.waitForFunction(() => !navigator.onLine);
-  await shop.getByLabel("Scanner or manual input").fill(second.token);
+  await shop.getByLabel("Scanner or manual input").fill(second.number);
   await shop.getByText("Verify code").click();
   await shop.getByText("Review ticket").waitFor();
   await shop.getByText(second.number).waitFor();
   await shop.getByText("Cancel", { exact: true }).click();
   await shop.waitForTimeout(1600);
-  await shop.getByLabel("Scanner or manual input").fill(second.token);
+  await shop.getByLabel("Scanner or manual input").fill(second.number);
   await shop.getByText("Verify code").click();
   await shop.getByText("Confirm entry", { exact: false }).click();
   await shop.getByText(/Offline check-in/).waitFor();
   await shop.context().setOffline(false);
   await waitForSync(async () => (await state()).events[0].admitted === 2);
   assert.deepEqual((await state()).products, sale.products);
+  await shop.goto("/events/manage");
+  await card.getByText("View tickets").click();
+  await dialog
+    .getByRole("button", { name: "Entered (2)", exact: true })
+    .click();
+  await dialog.getByText("Gate 1", { exact: true }).first().waitFor();
+  await dialog.getByText(/Test Owner.*2 tickets/).waitFor();
+  await dialog.getByLabel("Close dialog").click();
+  console.log("Grouped online and offline gate entries passed");
   console.log(
     "Event form, cash ticket, delete/restore, private pass, camera QR review, confirmation and duplicate denial passed",
   );
@@ -633,15 +663,13 @@ try {
   );
   await qrDialog.getByText("Start camera").click();
   await qrDialog.getByText(/Camera access is blocked/).waitFor();
-  await qrDialog
-    .getByLabel("Read product code from image")
-    .setInputFiles({
-      name: "qr.png",
-      mimeType: "image/png",
-      buffer: Buffer.from(
-        pack[Object.keys(pack).find((name) => name.startsWith("PNG/0001-"))!],
-      ),
-    });
+  await qrDialog.getByLabel("Read product code from image").setInputFiles({
+    name: "qr.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      pack[Object.keys(pack).find((name) => name.startsWith("PNG/0001-"))!],
+    ),
+  });
   await qrDialog.getByText("Edit product", { exact: true }).waitFor();
   await qrDialog.getByLabel("Close dialog").click();
   const newQR = await (

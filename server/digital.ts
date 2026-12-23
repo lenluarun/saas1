@@ -85,22 +85,7 @@ export function digitalRoutes() {
     delete tenant.brand.couponCode;
     delete tenant.brand.couponPercent;
     if (req.path.endsWith("/pdf")) {
-      const d = b.document;
-      const bytes = await renderPdf(
-        {
-          ...billAmount(d.items, d.couponPercent),
-          coupon: d.coupon,
-          customer: d.customer + " " + d.address,
-          reference: b.reference,
-          payments: [],
-        },
-        tenant,
-        d.date + "   Due " + d.due,
-        b.paid_at ? "Paid" : b.total ? "Payment pending" : "No payment due",
-        !b.paid_at && b.total ? d.payment : "",
-        "Scan to pay",
-        d.notes,
-      );
+      const bytes = await digitalPdf(b, tenant);
       return res.attachment(b.reference + ".pdf").send(bytes);
     }
     res.json({
@@ -194,4 +179,23 @@ export function maintainBills() {
       ),
     60000,
   ).unref();
+}
+
+export async function digitalPdf(b: any, tenant: any) {
+  const d = b.document;
+  return renderPdf(
+    {
+      ...billAmount(d.items, d.couponPercent),
+      coupon: d.coupon,
+      customer: d.customer + " " + d.address,
+      reference: b.reference,
+      payments: [],
+    },
+    tenant,
+    d.date + "   Due " + d.due,
+    b.paid_at ? "Paid" : b.total ? "Payment pending" : "No payment due",
+    !b.paid_at && b.total ? d.payment : "",
+    "Scan to pay",
+    d.notes,
+  );
 }
