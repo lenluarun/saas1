@@ -25,9 +25,24 @@ export const invoiceMessage = (
     "Your itemised PDF is attached.",
   ].join("\n");
 const channel = z.enum(["Email", "WhatsApp"]);
-export async function deliveryState(t: string, kind: string) {
+export async function deliveryState(q: Query, t: string, kind: string) {
   const cfg = await configFor(t);
-  if (kind === "Email" && cfg.GOOGLE_MAIL === "1") return "google";
+  if (kind === "Email" && cfg.GOOGLE_MAIL === "1") {
+    // A write conflict with disconnect forces a retry. No queued mail can
+    // slip between revocation and pairing a different Google account.
+    const [active] = await q.change(
+      "integrations",
+      {
+        "workspace.active": true,
+        "workspace.mail": true,
+        "workspace.expires": { $gt: new Date() },
+      },
+      { $inc: { "workspace.queueRevision": 1 } },
+    );
+    if (!active)
+      throw Error("Google mail disconnected. Review the sender in Settings.");
+    return "google";
+  }
   if (
     kind === "Email"
       ? cfg.SMTP_URL && cfg.MAIL_FROM
@@ -36,13 +51,45 @@ export async function deliveryState(t: string, kind: string) {
     return "pending";
   throw Error("Connect " + kind + " in Settings before sending.");
 }
+// One tenant-scoped pointer per document, version, channel and destination.
+// Updating it in the same transaction as the outbox serializes double clicks.
+export async function reservePdf(
+  q: Query,
+  t: string,
+  document: string,
+  kind: string,
+  to: string,
+) {
+  const id =
+    "pdf/" + digest(JSON.stringify([document, kind, to.trim().toLowerCase()]));
+  const [last] = await q.find("operations", { id });
+  if (last) {
+    const [job] = await q.find("outbox", { id: last.job });
+    if (
+      job &&
+      (["pending", "google", "leased", "sending"].includes(job.state) ||
+        Date.now() - new Date(job.sent_at || job.created_at).getTime() < 60000)
+    )
+      throw Error(
+        "This PDF was recently queued. Check PDF delivery before retrying.",
+      );
+  }
+  const job = randomUUID();
+  await q.change(
+    "operations",
+    { tenant_id: t, id },
+    { $set: { kind: "pdf", job } },
+    true,
+  );
+  return job;
+}
 export async function stageTicket(
   q: Query,
   t: string,
   id: string,
   kind: string,
   to: string,
-  state: "waiting" | "draft",
+  state: "waiting" | "draft" | "pending" | "google",
 ) {
   const [row] = await q.ticket({ id });
   if (!row || row.used_at || +new Date(row.ends_at) <= Date.now())
@@ -139,7 +186,7 @@ dispatch.get("/:event", async (req, res) => {
           "outbox",
           { id: { $in: tickets.map((r) => r.job).filter(Boolean) } },
           {},
-          "id state kind payload.to",
+          "id state kind payload.to providerStatus",
         )
       ).map((r) => [r.id, r]),
     );
@@ -149,10 +196,12 @@ dispatch.get("/:event", async (req, res) => {
         ...r,
         number: numberOf({ ...r, encodedCode }),
         state: j?.state,
+        providerStatus: j?.providerStatus,
         channel: j?.kind,
         to: j?.payload?.to,
         fields: (e.questions || []).map((f: any, i: number) => ({
           label: f.label,
+          type: f.type,
           value: r.answers?.[i] || "",
         })),
       };
@@ -174,10 +223,13 @@ dispatch.post("/:event", async (req, res) => {
         .refine((ids) => new Set(ids).size === ids.length),
       channel: channel.optional(),
       to: z.string().max(255).optional(),
+      direct: z.boolean().optional(),
       confirmed: z.boolean().optional(),
       jobs: z.array(z.string().uuid()).max(100).optional(),
     })
     .parse(req.body);
+  if (a.direct && (a.action !== "stage" || !a.confirmed || !a.jobs))
+    throw Error("Confirm this ticket and recipient first");
   if (a.action === "send" && !a.confirmed)
     throw Error("Confirm the waiting list first");
   const result = await transaction(t.id, async (q) => {
@@ -210,13 +262,25 @@ dispatch.post("/:event", async (req, res) => {
       if (a.action === "stage") {
         if (rows.length !== 1 || !a.to || !a.channel)
           throw Error("Provide a recipient");
+        if (
+          a.jobs &&
+          (r.job ? a.jobs.length !== 1 || a.jobs[0] !== r.job : a.jobs.length)
+        )
+          throw Error("Delivery changed. Refresh and review the ticket again.");
         const [old] = r.job ? await q.find("outbox", { id: r.job }) : [];
         if (
           old &&
           ["pending", "google", "leased", "sending"].includes(old.state)
         )
           throw Error("Delivery already confirmed");
-        await stageTicket(q, t.id, r.id, a.channel, a.to, "waiting");
+        await stageTicket(
+          q,
+          t.id,
+          r.id,
+          a.channel,
+          a.to,
+          a.direct ? await deliveryState(q, t.id, a.channel) : "waiting",
+        );
       } else {
         const [job] = await q.find("outbox", {
           id: r.job || "",
@@ -241,7 +305,7 @@ dispatch.post("/:event", async (req, res) => {
           )
             throw Error("Remove used or expired passes from the waiting list.");
           if (!states.has(job.kind))
-            states.set(job.kind, await deliveryState(t.id, job.kind));
+            states.set(job.kind, await deliveryState(q, t.id, job.kind));
           state = states.get(job.kind)!;
         }
         const changed = await q.change(
@@ -259,7 +323,13 @@ dispatch.post("/:event", async (req, res) => {
         );
         if (!changed.length) throw Error("List changed. Try again.");
       }
-      await audit(q, t.id, u.id, "ticket." + a.action, r.id);
+      await audit(
+        q,
+        t.id,
+        u.id,
+        a.direct ? "ticket.send" : "ticket." + a.action,
+        r.id,
+      );
     }
     return null;
   });
@@ -267,7 +337,7 @@ dispatch.post("/:event", async (req, res) => {
     return res
       .attachment("Ticket.pdf")
       .send(await ticketPdf(result.ticket, result.code));
-  res.json({ ok: true });
+  res.json({ ok: true, queued: a.direct || a.action === "send" });
 });
 export async function buyerDelivery(req: Request, res: Response) {
   const a = z
@@ -297,7 +367,7 @@ export async function buyerDelivery(req: Request, res: Response) {
         ? buyer.email
         : r.answers?.[r.questions?.findIndex((f: any) => f.type === "tel")];
     if (!to) throw Error("No mobile number registered on this ticket");
-    const state = await deliveryState(t, kind);
+    const state = await deliveryState(q, t, kind);
     const [prior] = r.job ? await q.find("outbox", { id: r.job }) : [];
     if (
       prior &&

@@ -1,3 +1,4 @@
+import { hsnReport, validGstin } from "../shared/gst";
 import nodemailer from "nodemailer";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -81,8 +82,25 @@ test("store signup, tenant boundaries, device queue, GST, loyalty, PDFs, branche
     couponPercent: 10,
     upi: "test@bank",
   };
+  assert.ok(validGstin("27AAPFU0939F1ZV"));
+  assert.equal(validGstin("27AAPFU0939F1ZW"), false);
+  await call(
+    "/settings",
+    owner,
+    {
+      name: tenant.name,
+      brand: { ...brand, taxSystem: "GST", taxId: "27AAPFU0939F1ZW" },
+    },
+    400,
+  );
   await call("/settings", owner, { name: tenant.name, brand });
-  const product = { ...products[0], price: 10000, regular: 12000, tax: 1800 };
+  const product = {
+    ...products[0],
+    hsn: "0901",
+    price: 10000,
+    regular: 12000,
+    tax: 1800,
+  };
   await action(owner, user.id, "product", product);
   async function join(email: string, role: string, event_id?: string) {
     const { token } = await (
@@ -123,6 +141,13 @@ test("store signup, tenant boundaries, device queue, GST, loyalty, PDFs, branche
     phone: "9876543210",
     payments: [{ method: "UPI", amount: 10620 }],
   };
+  await action(
+    cashier,
+    clerk.id,
+    "sale",
+    { ...sale, gstin: "27AAPFU0939F1ZW" },
+    400,
+  );
   const op = randomUUID();
   const sold = await action(cashier, clerk.id, "sale", sale, 200, op);
   assert.deepEqual(
@@ -134,6 +159,10 @@ test("store signup, tenant boundaries, device queue, GST, loyalty, PDFs, branche
     phone: "+91 98765 43210",
   });
   const now = await data(owner);
+  assert.deepEqual(
+    hsnReport([...now.sales, { ...now.sales[0], status: "Refunded" }]),
+    [{ code: "0901", rate: 1800, taxable: 18000, tax: 3240, total: 21240 }],
+  );
   assert.equal(now.customers.length, 1);
   assert.equal(now.customers[0].points, 212);
   assert.equal(now.products[0].stock, 22);
@@ -185,6 +214,20 @@ test("store signup, tenant boundaries, device queue, GST, loyalty, PDFs, branche
     id: sold.id,
     to: "customer@example.invalid",
   });
+  await action(
+    cashier,
+    clerk.id,
+    "whatsappReceipt",
+    { id: sold.id, to: "919876543210" },
+    400,
+  );
+  await action(
+    cashier,
+    clerk.id,
+    "emailReceipt",
+    { id: sold.id, to: "CUSTOMER@example.invalid" },
+    400,
+  );
   const jobs = await db
     .collection("outbox")
     .find({ tenant_id: tenant.id })
@@ -315,7 +358,11 @@ test("store signup, tenant boundaries, device queue, GST, loyalty, PDFs, branche
   await call("/delivery/connect", owner, { ...setup, password: "wrong" }, 400);
   await call("/delivery/connect", cashier, setup, 403);
   const endpoint = base + "/webhooks/whatsapp/" + tenant.id;
-  async function statusUpdate(status: string, key: string = testWA.appSecret) {
+  async function statusUpdate(
+    status: string,
+    key: string = testWA.appSecret,
+    id = "test",
+  ) {
     const body = JSON.stringify({
       object: "whatsapp_business_account",
       entry: [
@@ -325,7 +372,7 @@ test("store signup, tenant boundaries, device queue, GST, loyalty, PDFs, branche
             {
               value: {
                 metadata: { phone_number_id: testWA.phone },
-                statuses: [{ id: "test", status }],
+                statuses: [{ id, status }],
               },
             },
           ],
@@ -421,6 +468,15 @@ test("store signup, tenant boundaries, device queue, GST, loyalty, PDFs, branche
     assert.equal(
       (await db.collection("outbox").findOne(filter))?.state,
       "sent",
+    );
+    for (const next of ["delivered", "read", "sent", "failed"])
+      assert.equal(
+        (await statusUpdate(next, testWA.appSecret, "resent")).status,
+        200,
+      );
+    assert.equal(
+      (await db.collection("outbox").findOne(filter))?.providerStatus,
+      "read",
     );
     nodemailer.createTransport = (() => ({
       verify: async () => true,
@@ -671,17 +727,97 @@ test("store signup, tenant boundaries, device queue, GST, loyalty, PDFs, branche
     kind: "Email",
     to: "client@example.invalid",
   });
+  await call(
+    "/studio/deliver",
+    owner,
+    {
+      id: bill.id,
+      version: bill.version,
+      kind: "Email",
+      to: "client@example.invalid",
+    },
+    400,
+  );
   const attachment = await tool("claim_email");
   assert.equal(attachment.to, "client@example.invalid");
   assert.equal(
     Buffer.from(attachment.bytes, "base64").subarray(0, 4).toString(),
     "%PDF",
   );
+  const issueDirect = {
+    event_id: a.id,
+    tier: "Pass",
+    delivery: "Email",
+    to: "direct@example.invalid",
+    direct: true,
+  };
+  await action(owner, user.id, "issue", issueDirect, 400);
+  const directId = randomUUID();
+  const direct = await action(
+    owner,
+    user.id,
+    "issue",
+    { ...issueDirect, confirmed: true },
+    200,
+    directId,
+  );
+  assert.equal(direct.queued, true);
+  assert.deepEqual(
+    await action(
+      owner,
+      user.id,
+      "issue",
+      { ...issueDirect, confirmed: true },
+      200,
+      directId,
+    ),
+    direct,
+  );
+  const googleLetter = await tool("claim_email");
+  assert.equal(googleLetter.to, issueDirect.to);
+  assert.equal(await tool("claim_email"), null);
+  const request = {
+    action: "stage",
+    ids: [ticket.id],
+    jobs: [],
+    channel: "WhatsApp",
+    to: "+919876543210",
+    direct: true,
+  };
+  const south = "/dispatch/" + b.id;
+  await call(south, owner, request, 400);
+  const confirmed = { ...request, confirmed: true };
+  await call(south, gate, confirmed, 403);
+  await call(south, second, confirmed, 400);
+  await call(
+    list,
+    owner,
+    { ...confirmed, ids: [issued.id], jobs: [issued.job] },
+    400,
+  );
+  assert.equal(
+    (await (await call(south, owner, confirmed)).json()).queued,
+    true,
+  );
+  await call(south, owner, confirmed, 400);
+  const active = await db
+    .collection("outbox")
+    .find({ tenant_id: tenant.id, "payload.ticket": ticket.id })
+    .toArray();
+  assert.equal(active.length, 1);
+  assert.equal(active[0].state, "pending");
+  assert.equal(active[0].payload.to, "919876543210");
+  assert.equal(active[0].kind, "WhatsApp");
   await call("/workspace", owner, {
     action: "disconnect",
     password: credentials.password,
   });
   await rpc(conn, "tools/list", {}, 401);
+  const stopped = await db
+    .collection("outbox")
+    .findOne({ tenant_id: tenant.id, id: googleLetter.job });
+  assert.equal(stopped?.state, "failed");
+  assert.equal(stopped?.lease, undefined);
   await action(owner, user.id, "starter", { confirm: tenant.id });
   await action(owner, user.id, "refund", { id: sold.id });
   const refreshed = await data(owner);

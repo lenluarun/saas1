@@ -1,4 +1,4 @@
-import { deliveryState, invoiceMessage } from "./dispatch";
+import { deliveryState, invoiceMessage, reservePdf } from "./dispatch";
 import { billAmount, upiUri } from "../shared/model";
 import { billToken } from "./digital";
 import express from "express";
@@ -88,8 +88,8 @@ export function studioRoutes() {
       z.string()
         .regex(/^[1-9]\d{6,14}$/)
         .parse(to);
-    const state = await deliveryState(t.id, kind);
     await transaction(t.id, async (q) => {
+      const state = await deliveryState(q, t.id, kind);
       const [b] = await q.find("bills", {
         id,
         version,
@@ -104,7 +104,7 @@ export function studioRoutes() {
       ).discount;
       await q.insert("outbox", {
         tenant_id: t.id,
-        id: randomUUID(),
+        id: await reservePdf(q, t.id, "bill/" + id + "/" + version, kind, to),
         kind,
         state,
         created_at: new Date(),

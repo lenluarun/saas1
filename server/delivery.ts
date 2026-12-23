@@ -259,8 +259,8 @@ delivery.post("/retry", async (req, res) => {
   const [r] = await query.find("outbox", { tenant_id: t.id, ...filter });
   if (!r || !r.payload.to || !r.payload.filename || !(await fileFor(r)))
     throw Error("This delivery is unavailable or has already been retried.");
-  const state = await deliveryState(t.id, r.kind);
   await transaction(t.id, async (q) => {
+    const state = await deliveryState(q, t.id, r.kind);
     const [changed] = await q.change(
       "outbox",
       { ...filter, "payload.to": r.payload.to },

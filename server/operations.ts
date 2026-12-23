@@ -1,3 +1,4 @@
+import { validGstin } from "../shared/gst";
 import {
   newCode,
   codeFields,
@@ -6,7 +7,12 @@ import {
   scanTicket,
 } from "./tickets";
 import { savings } from "../shared/invoice";
-import { invoiceMessage, stageTicket, deliveryState } from "./dispatch";
+import {
+  invoiceMessage,
+  stageTicket,
+  deliveryState,
+  reservePdf,
+} from "./dispatch";
 import { installCatalog } from "./catalog";
 import { mobile } from "../shared/model";
 import { dayStart } from "./db";
@@ -158,15 +164,23 @@ export async function snapshot(user: User, tenant: Tenant) {
     };
   });
 }
-async function publish(q: Query, t: string, kind: string, payload: any) {
+async function publish(
+  q: Query,
+  t: string,
+  kind: string,
+  payload: any,
+  receipt?: string,
+) {
   await q.insert("outbox", {
     tenant_id: t,
-    id: randomUUID(),
+    id: receipt
+      ? await reservePdf(q, t, "receipt/" + receipt, kind, payload.to)
+      : randomUUID(),
     kind: kind,
     payload: payload,
     created_at: new Date(),
     ...(kind === "Email" || kind === "WhatsApp"
-      ? { state: await deliveryState(t, kind) }
+      ? { state: await deliveryState(q, t, kind) }
       : {}),
   });
 }
@@ -217,7 +231,7 @@ export async function perform(
             customer_id: z.string().nullable().optional(),
             qr: z.boolean().default(true),
             address: z.string().trim().max(180).optional(),
-            gstin: z.string().trim().max(30).optional(),
+            gstin: z.string().trim().toUpperCase().max(15).optional(),
             phone: z
               .string()
               .trim()
@@ -227,6 +241,8 @@ export async function perform(
             email: z.string().trim().email().max(250).optional(),
           })
           .parse(input);
+        if (a.gstin && !validGstin(a.gstin))
+          throw Error("Check the customer GSTIN format and check digit.");
         const products = await q.find<Product>(
           "products",
           {
@@ -585,29 +601,35 @@ export async function perform(
           id: s.id,
           exp: Date.now() + 365 * day,
         });
-        await publish(q, t.id, channel, {
-          to:
-            channel === "Email"
-              ? z.string().email().parse(input.to)
-              : z
-                  .string()
-                  .regex(/^[1-9]\d{6,14}$/)
-                  .parse(input.to),
-          width: z
-            .enum(["58mm", "80mm", "A4"])
-            .default("A4")
-            .parse(input.width),
-          pdf: base() + "/api/public/receipt/" + token + "/pdf",
-          filename: s.reference + ".pdf",
-          subject: t.name + " receipt " + s.reference,
-          message: invoiceMessage(
-            t.name,
-            s.reference,
-            s.total,
-            savings(s),
-            s.status,
-          ),
-        });
+        await publish(
+          q,
+          t.id,
+          channel,
+          {
+            to:
+              channel === "Email"
+                ? z.string().email().parse(input.to)
+                : z
+                    .string()
+                    .regex(/^[1-9]\d{6,14}$/)
+                    .parse(input.to),
+            width: z
+              .enum(["58mm", "80mm", "A4"])
+              .default("A4")
+              .parse(input.width),
+            pdf: base() + "/api/public/receipt/" + token + "/pdf",
+            filename: s.reference + ".pdf",
+            subject: t.name + " receipt " + s.reference,
+            message: invoiceMessage(
+              t.name,
+              s.reference,
+              s.total,
+              savings(s),
+              s.status,
+            ),
+          },
+          s.id,
+        );
         break;
       }
       case "customer": {
@@ -796,6 +818,14 @@ export async function perform(
         const channel = z
           .enum(["Download", "Email", "SMS", "WhatsApp"])
           .parse(input.delivery || "Download");
+        const direct = input.direct === true;
+        if (
+          direct &&
+          (input.confirmed !== true ||
+            input.draft ||
+            !["Email", "WhatsApp"].includes(channel))
+        )
+          throw Error("Confirm the PDF delivery first");
         if (channel === "SMS" && !(await connections(t.id))[channel])
           throw Error("Delivery provider is not configured");
         const recipient =
@@ -829,8 +859,13 @@ export async function perform(
             id,
             channel,
             recipient,
-            input.draft ? "draft" : "waiting",
+            direct
+              ? await deliveryState(q, t.id, channel)
+              : input.draft
+                ? "draft"
+                : "waiting",
           );
+        if (direct) await audit(q, t.id, user.id, "ticket.send", id);
         if (channel === "SMS")
           await publish(q, t.id, channel, {
             to: recipient,
@@ -901,6 +936,7 @@ export async function perform(
           token,
           id,
           number: code,
+          ...(direct ? { queued: true } : {}),
           tier: tier.name,
           admit: tier.group,
         };

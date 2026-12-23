@@ -1,3 +1,4 @@
+import { checkTaxId } from "../../shared/gst";
 import { Delivery } from "./Delivery";
 import { Google } from "./Google";
 import { QR } from "./Receipts";
@@ -79,6 +80,11 @@ export function Settings() {
               const values = Object.fromEntries(new FormData(e.currentTarget));
               const { name, ...brand } = values;
               try {
+                brand.taxId = checkTaxId(
+                  String(brand.taxId),
+                  String(brand.taxSystem),
+                  d.tenant.brand,
+                );
                 await api("/settings", {
                   name,
                   brand: { ...d.tenant.brand, ...brand },

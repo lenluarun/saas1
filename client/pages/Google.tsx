@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { googleScript } from "../../shared/google";
 import { api } from "../offline";
 import { download, useWS } from "../ui";
@@ -10,13 +10,17 @@ export function Google() {
     [error, E] = useState(""),
     [busy, B] = useState(false),
     [copied, C] = useState(false);
+  const sequence = useRef(0);
   const load = async () => {
+    const current = ++sequence.current;
     try {
       const status = await api("/workspace");
+      if (current !== sequence.current) return;
       I(status);
       if (!status.pending) S("");
       E("");
-      await refresh();
+      if (status.active !== info.active || status.mail !== info.mail)
+        await refresh();
     } catch (e: any) {
       E(e.message);
     }
@@ -31,9 +35,11 @@ export function Google() {
     }, 15000);
     return () => clearInterval(timer);
   }, [info.pending, info.active, info.synced]);
+  const expired =
+    !info.active && !info.pending && (info.pendingUntil || info.expires);
   const overdue =
     info.active &&
-    Date.now() - Date.parse(info.lastSeen || info.synced) > 65 * 60000;
+    Date.now() - Date.parse(info.synced || info.lastSeen) > 65 * 60000;
   return (
     <section className="card compact pad">
       <h2>Google Workspace</h2>
@@ -44,25 +50,36 @@ export function Google() {
       <div className="guest">
         <b>
           {info.active
-            ? "Connected"
+            ? info.synced
+              ? "Connected"
+              : "Paired · First sync pending"
             : info.pending
               ? "Awaiting Google setup"
-              : "Disconnected"}
+              : expired
+                ? "Connection expired"
+                : "Disconnected"}
         </b>
         {info.active && (
           <p>
             {info.mail ? "Mail enabled" : "Sheets only"} ·{" "}
             {info.synced
               ? "Last sync " + new Date(info.synced).toLocaleString()
-              : "First sync pending"}{" "}
+              : "Waiting for the workbook"}{" "}
             · Expires {new Date(info.expires).toLocaleDateString()}
           </p>
         )}
         {info.pending && (
           <p>
-            Run installLenlu by{" "}
-            {new Date(info.pendingUntil).toLocaleTimeString()}. This page checks
-            automatically.
+            {info.mail ? "Sheets and email" : "Sheets only"} · Run installLenlu
+            by {new Date(info.pendingUntil).toLocaleTimeString()}. This page
+            checks automatically.
+          </p>
+        )}
+        {!info.active && !info.pending && (
+          <p role="status">
+            {expired ? "The previous code or connection expired. " : ""}
+            Generate a private script below. In Google Apps Script, save it and
+            run <b>installLenlu</b> within 15 minutes.
           </p>
         )}
         {info.lastSeen && (
@@ -125,6 +142,21 @@ export function Google() {
           Replacing a connection stops pending Google deliveries.
         </p>
       )}
+      <details>
+        <summary>Fix “Google sync disconnected”</summary>
+        <p>
+          Open the newest private project for this business. If setup is
+          pending, run <b>installLenlu</b> and approve access. If already
+          paired, run
+          <b> refreshLenlu</b> in the original project. A copy has no saved key.
+        </p>
+        <p>
+          If the key was lost or revoked, review pending mail in PDF delivery,
+          then generate a new script and use a new private project. Run
+          <b> stopLenlu</b> in the old project to remove its timer. Existing
+          Drive files stay in place.
+        </p>
+      </details>
       <form
         className="form mt"
         onSubmit={async (e) => {
@@ -141,6 +173,7 @@ export function Google() {
             )
           )
             return;
+          sequence.current++;
           B(true);
           E("");
           C(false);

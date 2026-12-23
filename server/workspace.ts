@@ -139,6 +139,7 @@ workspace.use((_req, res, next) => {
   if (
     user.role !== "owner" ||
     user.support ||
+    user.event_id ||
     (user.department || "all") !== "all" ||
     !tenant.id
   )
@@ -202,15 +203,9 @@ workspace.post("/", async (req, res) => {
       },
       true,
     );
+    await q.revokeGoogleJobs();
     await audit(q, t.id, u.id, "workspace." + action, t.id);
   });
-  // Removing or rotating a connection must never forward old jobs to another account.
-  await db
-    .collection("outbox")
-    .updateMany(
-      { tenant_id: t.id, state: { $in: ["google", "leased"] } },
-      { $set: { state: "failed" } },
-    );
   res.json(connecting ? { key } : { ok: true });
 });
 function cell(value: any) {
@@ -345,17 +340,33 @@ async function runTool(name: string, args: any, t: any, w: any) {
         { tenant_id, state: "leased", leaseUntil: { $lt: new Date() } },
         { $set: { state: "failed" } },
       );
-    const [row] = await query.change(
-      "outbox",
-      { tenant_id, kind: "Email", state: "google" },
-      {
-        $set: {
-          state: "leased",
-          lease,
-          leaseUntil: new Date(Date.now() + 600000),
+    const [row] = await transaction(tenant_id, async (q) => {
+      // Recheck the connection in the lease transaction. An old request
+      // cannot claim work submitted after its credential was rotated.
+      const [active] = await q.find(
+        "integrations",
+        {
+          "workspace.hash": w.hash,
+          "workspace.active": true,
+          "workspace.mail": true,
+          "workspace.expires": { $gt: new Date() },
         },
-      },
-    );
+        {},
+        "tenant_id",
+      );
+      if (!active) return [];
+      return q.change(
+        "outbox",
+        { kind: "Email", state: "google" },
+        {
+          $set: {
+            state: "leased",
+            lease,
+            leaseUntil: new Date(Date.now() + 600000),
+          },
+        },
+      );
+    });
     if (!row) return null;
     try {
       const file = await fileFor(row);
@@ -445,9 +456,9 @@ export async function mcp(req: Request, res: Response) {
     "staff",
     { tenant_id: t.id, id: w.owner, role: "owner" },
     {},
-    "department",
+    "department event_id",
   );
-  if (!owner || (owner.department || "all") !== "all")
+  if (!owner || owner.event_id || (owner.department || "all") !== "all")
     return res.sendStatus(403);
   if (method === "initialize") {
     await query.change(

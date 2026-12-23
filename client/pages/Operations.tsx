@@ -1,3 +1,4 @@
+import { confirmPdf, recipient, sendWaiting } from "./direct";
 import { GuestList } from "./GuestList";
 import { ItemCapture } from "../ItemCapture";
 import { QRDownloads } from "../QRDownloads";
@@ -1159,13 +1160,16 @@ function Issue({ ev }: { ev: EventRow }) {
     [issuedId, Id] = useState(""),
     [number, NumberLabel] = useState(""),
     [tier, T] = useState(ev.tiers[0].name),
-    [draft, Draft] = useState(false),
+    [mode, Mode] = useState("waiting"),
+    [queued, Queued] = useState(false),
     [delivery, D] = useState("Download"),
     [payment, Pay] = useState("Complimentary"),
     [to, V] = useState(""),
     [token, K] = useState(""),
     [busy, B] = useState(false),
     [err, E] = useState("");
+  const pdf = ["WhatsApp", "Email"].includes(delivery);
+  const direct = pdf && mode === "direct";
   if (token)
     return (
       <div className="text-center printarea classic-pass">
@@ -1187,9 +1191,11 @@ function Issue({ ev }: { ev: EventRow }) {
             ? "Present at entry."
             : delivery === "SMS"
               ? "SMS queued."
-              : draft
-                ? "Saved to drafts."
-                : "On the waiting list. Confirm sending in View tickets."}
+              : queued
+                ? "PDF queued. Check Delivery in View tickets."
+                : mode === "draft"
+                  ? "Saved to drafts."
+                  : "On the waiting list. Confirm sending in View tickets."}
         </p>
         <button
           className="btn noprint"
@@ -1217,8 +1223,11 @@ function Issue({ ev }: { ev: EventRow }) {
         </button>
         <button
           className="btn noprint"
+          disabled={busy}
           onClick={() => {
             K("");
+            Queued(false);
+            Mode("waiting");
             Holder("");
             Answers([]);
             V("");
@@ -1241,19 +1250,46 @@ function Issue({ ev }: { ev: EventRow }) {
           if (busy) return;
           B(true);
           try {
+            E("");
+            const address = pdf ? recipient(delivery, to) : to;
+            if (
+              direct &&
+              !confirmPdf(ev.name + " ticket for " + holder, delivery, address)
+            )
+              return;
             const r = await act("issue", {
               event_id: ev.id,
               holder,
               answers,
               tier,
               delivery,
-              draft,
-              to,
+              draft: mode === "draft",
+              direct,
+              confirmed: direct,
+              to: address,
               payment,
             });
             NumberLabel(r.number);
             Id(r.id);
             K(r.token);
+            if (direct) {
+              if (!r.queued) {
+                try {
+                  await sendWaiting(
+                    "/dispatch/" + ev.id,
+                    r.id,
+                    delivery,
+                    address,
+                  );
+                } catch {
+                  E(
+                    "Ticket issued. Delivery unconfirmed. Check View tickets before retrying.",
+                  );
+                  return;
+                }
+              }
+              Queued(true);
+            }
           } catch (e) {
             E((e as Error).message);
           } finally {
@@ -1295,27 +1331,43 @@ function Issue({ ev }: { ev: EventRow }) {
         </label>
         <label>
           Delivery
-          <select value={delivery} onChange={(e) => D(e.target.value)}>
+          <select
+            value={delivery}
+            onChange={(e) => {
+              D(e.target.value);
+              V("");
+              Mode("waiting");
+            }}
+          >
             {["Download", "Email", "SMS", "WhatsApp"].map((s) => (
-              <option disabled={s === "SMS" && !d.integrations[s]} key={s}>
-                {s}
+              <option
+                value={s}
+                disabled={s === "SMS" && !d.integrations[s]}
+                key={s}
+              >
+                {s === "WhatsApp" ? "WhatsApp Business" : s}
               </option>
             ))}
           </select>
         </label>
-        {["WhatsApp", "Email"].includes(delivery) && (
+        {pdf && (
           <>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={draft}
-                onChange={(e) => Draft(e.target.checked)}
-              />
-              Save to drafts
+            <label>
+              PDF delivery
+              <select value={mode} onChange={(e) => Mode(e.target.value)}>
+                <option value="waiting">Waiting list</option>
+                <option value="draft">Save to drafts</option>
+                <option value="direct" disabled={!d.integrations[delivery]}>
+                  Send directly
+                </option>
+              </select>
             </label>
             <small>
-              Otherwise the PDF goes to the waiting list. Review and send it
-              from View tickets.
+              {!d.integrations[delivery]
+                ? "Connect a sender in Settings → PDF delivery to send directly."
+                : direct
+                  ? "Review the recipient before issuing. The connected provider will send the PDF."
+                  : "Review and send from View tickets."}
             </small>
           </>
         )}
@@ -1332,7 +1384,7 @@ function Issue({ ev }: { ev: EventRow }) {
         )}
         {err && <p className="error">{err}</p>}
         <button className="btn primary" disabled={busy}>
-          {busy ? "Issuing…" : "Issue ticket"}
+          {busy ? "Issuing…" : direct ? "Issue and send PDF" : "Issue ticket"}
         </button>
       </form>
     </>

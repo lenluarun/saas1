@@ -672,6 +672,24 @@ export class Query {
       ...map.get(t.id),
     }));
   }
+  async revokeGoogleJobs() {
+    if (!this.tenant || !this.session)
+      throw Error("Tenant transaction required");
+    await db
+      .collection("outbox")
+      .updateMany(
+        this.where("outbox", { state: { $in: ["google", "leased"] } }),
+        {
+          $set: {
+            state: "failed",
+            problem:
+              "Google connection replaced or disconnected. Check delivery before retrying.",
+          },
+          $unset: { lease: "", leaseUntil: "" },
+        },
+        { session: this.session },
+      );
+  }
   async claimJobs() {
     const rows = await this.find(
       "outbox",

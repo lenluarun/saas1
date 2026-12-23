@@ -470,7 +470,7 @@ try {
   await shop.getByText("Complete sale").click();
   await shop.getByText("Transaction details").waitFor();
   assert.equal(
-    await shop.getByLabel("WhatsApp mobile").inputValue(),
+    await shop.getByLabel("WhatsApp Business mobile").inputValue(),
     "9876543210",
   );
   for (const w of ["58mm", "80mm", "A4"]) {
@@ -507,6 +507,19 @@ try {
     await shop.getByText("Send PDF by email", { exact: true }).isDisabled(),
     true,
   );
+  await shop.getByLabel("WhatsApp Business mobile").fill("9876543210");
+  await shop.getByLabel("Email receipt").fill("draft@example.invalid");
+  await shop.getByText("Use my WhatsApp Business or email app").click();
+  const chat = await shop
+    .getByText("Open WhatsApp Business", { exact: true })
+    .getAttribute("href");
+  assert.match(chat!, /^https:\/\/wa.me\/919876543210\?text=/);
+  const mailto = await shop.getByText("Open email app").getAttribute("href");
+  assert.match(decodeURIComponent(mailto!), /^mailto:draft@example.invalid/);
+  assert.doesNotMatch(
+    decodeURIComponent(chat! + mailto!),
+    /attached|api\/public/,
+  );
   const pdf = await shop.request.get(pdfPath!);
   assert.equal((await pdf.body()).subarray(0, 4).toString(), "%PDF");
   const sale = await (await shop.request.get("/api/data")).json();
@@ -527,6 +540,8 @@ try {
   await shop.goto("/settings");
   await shop.getByText("Google Workspace", { exact: true }).click();
   await shop.getByText("Generate private script").waitFor();
+  await shop.getByText("Fix “Google sync disconnected”").click();
+  await shop.getByText(/A copy has no saved key/).waitFor();
   await shop.getByRole("button", { name: "PDF delivery", exact: true }).click();
   await shop.getByText("Configure WhatsApp Business").click();
   await shop.getByLabel("Phone number ID").waitFor();
@@ -700,6 +715,71 @@ try {
   await dialog.getByText(/Test Owner.*2 tickets/).waitFor();
   await dialog.getByLabel("Close dialog").click();
   console.log("Grouped online and offline gate entries passed");
+  // Isolated app has no delivery worker. Only inspect the confirmed outbox.
+  process.env.TENANT_CONNECTIONS = JSON.stringify({
+    [account.tenant.id]: {
+      SMTP_URL: "smtps://example.invalid",
+      MAIL_FROM: "test@example.invalid",
+      WA_PHONE_ID: "12345678",
+      WA_TOKEN: "local-test",
+    },
+  });
+  await shop.reload();
+  await card.getByText("Issue ticket").click();
+  await dialog.getByLabel("Ticket holder").fill("Direct email");
+  await dialog.getByLabel("Meal").selectOption("Standard");
+  await dialog.getByLabel("Delivery").selectOption("Email");
+  await dialog.getByLabel("PDF delivery").selectOption("direct");
+  await dialog.getByLabel("Recipient").fill("direct@example.invalid");
+  const send = dialog.getByRole("button", { name: "Issue and send PDF" });
+  shop.once("dialog", (prompt) => prompt.dismiss());
+  await send.click();
+  assert.equal(
+    await db
+      .collection("outbox")
+      .countDocuments({ "payload.to": "direct@example.invalid" }),
+    0,
+  );
+  shop.once("dialog", (prompt) => prompt.accept());
+  await send.click();
+  await dialog.getByText(/PDF queued/).waitFor();
+  await dialog.getByLabel("Close dialog").click();
+  const emailJob = await db
+    .collection("outbox")
+    .findOne({ "payload.to": "direct@example.invalid" });
+  assert.equal(emailJob?.state, "pending");
+  assert.equal(emailJob?.kind, "Email");
+  const extra = await shop.request.post("/api/action/issue", {
+    data: {
+      id: randomUUID(),
+      actor: account.user.id,
+      tenant: account.tenant.id,
+      input: {
+        event_id: ev.id,
+        tier: ev.tiers[0].name,
+        holder: "Direct WhatsApp",
+        answers: ["Standard"],
+      },
+    },
+  });
+  assert.equal(extra.status(), 200);
+  await card.getByText("View tickets").click();
+  await dialog.getByText("Send PDF or change recipient").click();
+  await dialog.getByLabel("Via").selectOption("WhatsApp");
+  await dialog.getByLabel("Recipient", { exact: true }).fill("9876543210");
+  shop.once("dialog", (prompt) => prompt.accept());
+  await dialog.getByText("Send directly via WhatsApp Business").click();
+  await dialog.getByText(/PDF queued/).waitFor();
+  const waJob = await db
+    .collection("outbox")
+    .findOne({ "payload.to": "919876543210" });
+  assert.equal(waJob?.state, "pending");
+  assert.equal(waJob?.kind, "WhatsApp");
+  await dialog.getByLabel("Close dialog").click();
+  delete process.env.TENANT_CONNECTIONS;
+  console.log(
+    "Direct ticket email and WhatsApp confirmations and local queue passed",
+  );
   console.log(
     "Event form, cash ticket, delete/restore, private pass, camera QR review, confirmation and duplicate denial passed",
   );

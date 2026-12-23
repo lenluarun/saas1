@@ -17,6 +17,7 @@ const { seed } = await import("../server/seed"),
   { bookingRoutes, bookingWebhook, seedProgramme } =
     await import("../server/bookings"),
   { studioRoutes } = await import("../server/studio");
+const { gatewayWebhook } = await import("../server/gateways");
 const { digitalRoutes, expirePaidBills } = await import("../server/digital");
 let server: Server, base: string;
 const nativeFetch = globalThis.fetch;
@@ -39,6 +40,11 @@ before(async () => {
     "/stripe",
     express.raw({ type: "application/json" }),
     bookingWebhook,
+  );
+  app.post(
+    "/webhooks/:provider",
+    express.raw({ type: "application/json" }),
+    gatewayWebhook,
   );
   app.use(express.json());
   app.use("/p", bookingRoutes());
@@ -419,4 +425,90 @@ test("public form validates every pass, keeps answers out of wallets and replace
     200,
   );
   assert.deepEqual(await read(ticket), ["Events"]);
+});
+
+test("Razorpay orders require a signed full payment for the assigned link and record a single reference", async () => {
+  const id = randomUUID(),
+    secret = randomUUID(),
+    tenant_id = "maple";
+  process.env.RAZORPAY_WEBHOOK_SECRET = secret;
+  try {
+    const [order] = await query.find("orders", { tenant_id });
+    await query.insert("gateway_sessions", {
+      id,
+      tenant_id,
+      order_id: order.id,
+      provider: "Razorpay",
+      external_id: "plink_local",
+      actor: "test",
+      bill: {
+        currency: "INR",
+        subtotal: 10501,
+        total: 10501,
+        tax: 0,
+        discount: 0,
+        items: [],
+      },
+    });
+    const webhook = async (
+      changes: object = {},
+      event = "payment_link.paid",
+      key: string = secret,
+    ) => {
+      const entity = {
+        id: "plink_local",
+        reference_id: id,
+        status: "paid",
+        currency: "INR",
+        amount: 10501,
+        amount_paid: 10501,
+        ...changes,
+      };
+      const body = JSON.stringify({
+        event,
+        payload: { payment_link: { entity } },
+      });
+      const response = await nativeFetch(base + "/webhooks/razorpay", {
+        method: "POST",
+        body,
+        headers: {
+          "Content-Type": "application/json",
+          "x-razorpay-signature": createHmac("sha256", key)
+            .update(body)
+            .digest("hex"),
+        },
+      });
+      return response.status;
+    };
+    assert.equal(await webhook({}, undefined, "invalid"), 401);
+    assert.equal(await webhook({}, "payment.failed"), 204);
+    for (const wrong of [
+      { status: "created" },
+      { status: "failed" },
+      { amount: 10500 },
+      { amount_paid: 10500 },
+      { currency: "USD" },
+      { id: "plink_other" },
+    ])
+      assert.equal(await webhook(wrong), 409);
+    assert.equal(
+      (await query.find("gateway_sessions", { id }))[0].state,
+      "pending",
+    );
+    assert.equal(
+      (await query.find("payments", { tenant_id, sale_id: id })).length,
+      0,
+    );
+    assert.deepEqual(await Promise.all([webhook(), webhook()]), [204, 204]);
+    assert.equal(
+      (await query.find("gateway_sessions", { id }))[0].state,
+      "paid",
+    );
+    const payments = await query.find("payments", { tenant_id, sale_id: id });
+    assert.equal(payments.length, 1);
+    assert.equal(payments[0].ref, "plink_local");
+    assert.equal(payments[0].amount, 10501);
+  } finally {
+    delete process.env.RAZORPAY_WEBHOOK_SECRET;
+  }
 });

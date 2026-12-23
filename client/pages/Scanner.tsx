@@ -100,16 +100,23 @@ export function Scanner() {
     A(false);
     Starting(false);
     T(false);
+    Z(1);
     Cap({});
   }
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const background = () => {
+      if (document.hidden) off();
+    };
+    document.addEventListener("visibilitychange", background);
+    window.addEventListener("pagehide", off);
+    return () => {
+      document.removeEventListener("visibilitychange", background);
+      window.removeEventListener("pagehide", off);
       gen.current++;
       stop.current();
       track.current?.stop();
-    },
-    [],
-  );
+    };
+  }, []);
   function feedback(r: any) {
     R(r);
     if (r.status !== "review") beep(r.status);
@@ -250,7 +257,14 @@ export function Scanner() {
       }
       stop.current = () => controls.stop();
       const t = (video.current?.srcObject as MediaStream)?.getVideoTracks()[0];
+      if (!t || t.readyState === "ended")
+        throw Error("Camera unavailable. Start it again or enter the code.");
       track.current = t;
+      t.onended = () => {
+        if (gen.current !== generation) return;
+        off();
+        notice("Camera disconnected. Start it again or enter the code.");
+      };
       const caps: any = t?.getCapabilities?.() || {};
       Cap(caps);
       A(true);
@@ -261,7 +275,11 @@ export function Scanner() {
     } catch (e) {
       if (gen.current === generation) {
         off();
-        notice((e as Error).message);
+        notice(
+          (e as Error).name === "NotAllowedError"
+            ? "Allow camera access in browser settings, or enter a code manually."
+            : (e as Error).message,
+        );
       }
     } finally {
       if (gen.current === generation) Starting(false);
