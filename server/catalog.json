@@ -1,0 +1,452 @@
+[
+  {
+    "barcode": "8901719134852",
+    "name": "Parle-G 90 g",
+    "category": "Biscuits",
+    "regular": 1000,
+    "price": 1000,
+    "image": "/products/8901719134852.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/171/913/4852/front_en.25.200.jpg"
+  },
+  {
+    "barcode": "8901063139329",
+    "name": "Britannia Bourbon 50 g",
+    "category": "Biscuits",
+    "regular": 1000,
+    "price": 1000,
+    "image": "/products/8901063139329.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/106/313/9329/front_en.14.200.jpg"
+  },
+  {
+    "barcode": "8901063093522",
+    "name": "Good Day Cashew 52.5 g",
+    "category": "Biscuits",
+    "regular": 1000,
+    "price": 1000,
+    "image": "/products/8901063093522.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/106/309/3522/front_en.28.200.jpg"
+  },
+  {
+    "barcode": "8901063162914",
+    "name": "Marie Gold 64 g",
+    "category": "Biscuits",
+    "regular": 1000,
+    "price": 1000,
+    "image": "/products/8901063162914.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/106/316/2914/front_en.3.200.jpg"
+  },
+  {
+    "barcode": "7622202225512",
+    "name": "Oreo Original 41.75 g",
+    "category": "Biscuits",
+    "regular": 1000,
+    "price": 1000,
+    "image": "/products/7622202225512.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/762/220/222/5512/front_en.28.200.jpg"
+  },
+  {
+    "barcode": "8901719129988",
+    "name": "Parle Happy Happy 31.5 g",
+    "category": "Biscuits",
+    "regular": 500,
+    "price": 500,
+    "image": "/products/8901719129988.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/171/912/9988/front_en.14.200.jpg"
+  },
+  {
+    "barcode": "8901063029255",
+    "name": "Britannia Jim Jam 57 g",
+    "category": "Biscuits",
+    "regular": 1000,
+    "price": 1000,
+    "image": "/products/8901063029255.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/106/302/9255/front_en.9.200.jpg"
+  },
+  {
+    "barcode": "8901063023901",
+    "name": "Marie Gold 250 g",
+    "category": "Biscuits",
+    "regular": 4000,
+    "price": 3800,
+    "image": "/products/8901063023901.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/106/302/3901/front_en.6.200.jpg"
+  },
+  {
+    "barcode": "8901719135118",
+    "name": "Parle Monaco",
+    "category": "Biscuits",
+    "regular": 1000,
+    "price": 1000,
+    "image": "/products/8901719135118.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/171/913/5118/front_en.24.200.jpg"
+  },
+  {
+    "barcode": "8901725016258",
+    "name": "Dark Fantasy Bourbon",
+    "category": "Biscuits",
+    "regular": 1500,
+    "price": 1500,
+    "image": "/products/8901725016258.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/172/501/6258/front_en.20.200.jpg"
+  },
+  {
+    "barcode": "8906032018513",
+    "name": "Patanjali Doodh 35 g",
+    "category": "Biscuits",
+    "regular": 500,
+    "price": 500,
+    "image": "/products/8906032018513.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/603/201/8513/front_en.3.200.jpg"
+  },
+  {
+    "barcode": "8901719121630",
+    "name": "Parle 20-20",
+    "category": "Biscuits",
+    "regular": 1000,
+    "price": 1000,
+    "image": "/products/8901719121630.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/171/912/1630/front_en.7.200.jpg"
+  },
+  {
+    "barcode": "8901719105913",
+    "name": "Parle Hide & Seek 120 g",
+    "category": "Biscuits",
+    "regular": 3000,
+    "price": 2850,
+    "image": "/products/8901719105913.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/171/910/5913/front_en.22.200.jpg"
+  },
+  {
+    "barcode": "7622202225550",
+    "name": "Oreo Choco",
+    "category": "Biscuits",
+    "regular": 1000,
+    "price": 1000,
+    "image": "/products/7622202225550.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/762/220/222/5550/front_en.3.200.jpg"
+  },
+  {
+    "barcode": "8901719135217",
+    "name": "Parle KrackJack 28.35 g",
+    "category": "Biscuits",
+    "regular": 500,
+    "price": 500,
+    "image": "/products/8901719135217.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/171/913/5217/front_en.4.200.jpg"
+  },
+  {
+    "barcode": "8902080000227",
+    "name": "Sting Energy 250 ml",
+    "category": "Drinks",
+    "regular": 2000,
+    "price": 2000,
+    "image": "/products/8902080000227.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/208/000/0227/front_en.81.200.jpg"
+  },
+  {
+    "barcode": "8901764042911",
+    "name": "Thums Up 250 ml",
+    "category": "Drinks",
+    "regular": 2000,
+    "price": 2000,
+    "image": "/products/8901764042911.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/176/404/2911/front_en.41.200.jpg"
+  },
+  {
+    "barcode": "8901764032912",
+    "name": "Sprite 250 ml",
+    "category": "Drinks",
+    "regular": 2000,
+    "price": 2000,
+    "image": "/products/8901764032912.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/176/403/2912/front_en.48.200.jpg"
+  },
+  {
+    "barcode": "8906017290040",
+    "name": "Bisleri Water 1 L",
+    "category": "Drinks",
+    "regular": 2000,
+    "price": 2000,
+    "image": "/products/8906017290040.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/601/729/0040/front_en.8.200.jpg"
+  },
+  {
+    "barcode": "8901764092206",
+    "name": "Maaza 600 ml",
+    "category": "Drinks",
+    "regular": 4000,
+    "price": 3800,
+    "image": "/products/8901764092206.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/176/409/2206/front_en.98.200.jpg"
+  },
+  {
+    "barcode": "8901764082405",
+    "name": "Kinley Water 1 L",
+    "category": "Drinks",
+    "regular": 2000,
+    "price": 2000,
+    "image": "/products/8901764082405.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/176/408/2405/front_en.40.200.jpg"
+  },
+  {
+    "barcode": "8901764032707",
+    "name": "Sprite 600 ml",
+    "category": "Drinks",
+    "regular": 4000,
+    "price": 3800,
+    "image": "/products/8901764032707.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/176/403/2707/front_en.20.200.jpg"
+  },
+  {
+    "barcode": "8902080104581",
+    "name": "Pepsi 400 ml",
+    "category": "Drinks",
+    "regular": 2500,
+    "price": 2500,
+    "image": "/products/8902080104581.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/208/010/4581/front_en.3.200.jpg"
+  },
+  {
+    "barcode": "8901764061257",
+    "name": "Diet Coke Can",
+    "category": "Drinks",
+    "regular": 4000,
+    "price": 3800,
+    "image": "/products/8901764061257.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/176/406/1257/front_en.15.200.jpg"
+  },
+  {
+    "barcode": "8901764362804",
+    "name": "Minute Maid Pulpy Orange 250 ml",
+    "category": "Drinks",
+    "regular": 2000,
+    "price": 2000,
+    "image": "/products/8901764362804.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/176/436/2804/front_en.40.200.jpg"
+  },
+  {
+    "barcode": "5999884034469",
+    "name": "Hell Energy 250 ml",
+    "category": "Drinks",
+    "regular": 6000,
+    "price": 5700,
+    "image": "/products/5999884034469.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/599/988/403/4469/front_en.61.200.jpg"
+  },
+  {
+    "barcode": "8906010500559",
+    "name": "Balaji Mung Dal 25 g",
+    "category": "Snacks",
+    "regular": 500,
+    "price": 500,
+    "image": "/products/8906010500559.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/601/050/0559/front_es.15.200.jpg"
+  },
+  {
+    "barcode": "8906010500245",
+    "name": "Balaji Masala Sev Murmura 40 g",
+    "category": "Snacks",
+    "regular": 500,
+    "price": 500,
+    "image": "/products/8906010500245.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/601/050/0245/front_en.20.200.jpg"
+  },
+  {
+    "barcode": "8906010502232",
+    "name": "Balaji Panjabi Tadka 22 g",
+    "category": "Snacks",
+    "regular": 500,
+    "price": 500,
+    "image": "/products/8906010502232.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/601/050/2232/front_en.6.200.jpg"
+  },
+  {
+    "barcode": "8906010500900",
+    "name": "Balaji Wheelos Masala 22 g",
+    "category": "Snacks",
+    "regular": 500,
+    "price": 500,
+    "image": "/products/8906010500900.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/601/050/0900/front_en.20.200.jpg"
+  },
+  {
+    "barcode": "8906010500337",
+    "name": "Balaji Aloo Sev 22 g",
+    "category": "Snacks",
+    "regular": 500,
+    "price": 500,
+    "image": "/products/8906010500337.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/601/050/0337/front_en.4.200.jpg"
+  },
+  {
+    "barcode": "8901491100519",
+    "name": "Kurkure Masala Munch 78 g",
+    "category": "Snacks",
+    "regular": 2000,
+    "price": 2000,
+    "image": "/products/8901491100519.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/149/110/0519/front_en.48.200.jpg"
+  },
+  {
+    "barcode": "8901491366052",
+    "name": "Kurkure Playz Puffcorn 58 g",
+    "category": "Snacks",
+    "regular": 2000,
+    "price": 2000,
+    "image": "/products/8901491366052.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/149/136/6052/front_en.32.200.jpg"
+  },
+  {
+    "barcode": "8906010501570",
+    "name": "Balaji Crunchex 32 g",
+    "category": "Snacks",
+    "regular": 1000,
+    "price": 1000,
+    "image": "/products/8906010501570.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/601/050/1570/front_en.13.200.jpg"
+  },
+  {
+    "barcode": "8901725118938",
+    "name": "Bingo Tedhe Medhe 19.2 g",
+    "category": "Snacks",
+    "regular": 500,
+    "price": 500,
+    "image": "/products/8901725118938.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/172/511/8938/front_en.29.200.jpg"
+  },
+  {
+    "barcode": "8904004400236",
+    "name": "Haldiram’s Soya Sticks 22 g",
+    "category": "Snacks",
+    "regular": 500,
+    "price": 500,
+    "image": "/products/8904004400236.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/400/440/0236/front_en.14.200.jpg"
+  },
+  {
+    "barcode": "8901491101844",
+    "name": "Lay’s Magic Masala 50 g",
+    "category": "Snacks",
+    "regular": 2000,
+    "price": 2000,
+    "image": "/products/8901491101844.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/149/110/1844/front_en.32.200.jpg"
+  },
+  {
+    "barcode": "8904004403732",
+    "name": "Haldiram’s Moong Dal 200 g",
+    "category": "Snacks",
+    "regular": 6000,
+    "price": 5700,
+    "image": "/products/8904004403732.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/400/440/3732/front_en.8.200.jpg"
+  },
+  {
+    "barcode": "8904043901015",
+    "name": "Tata Salt 1 kg",
+    "category": "Pantry",
+    "regular": 2800,
+    "price": 2800,
+    "image": "/products/8904043901015.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/404/390/1015/front_en.34.200.jpg"
+  },
+  {
+    "barcode": "8901058000290",
+    "name": "Maggi Masala Noodles 70 g",
+    "category": "Pantry",
+    "regular": 1500,
+    "price": 1500,
+    "image": "/products/8901058000290.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/105/800/0290/front_en.36.200.jpg"
+  },
+  {
+    "barcode": "8901030535895",
+    "name": "Bru Instant Coffee 1.2 g",
+    "category": "Pantry",
+    "regular": 200,
+    "price": 200,
+    "image": "/products/8901030535895.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/103/053/5895/front_en.3.200.jpg"
+  },
+  {
+    "barcode": "8901030897542",
+    "name": "Kissan Fresh Tomato 90 g",
+    "category": "Pantry",
+    "regular": 1500,
+    "price": 1500,
+    "image": "/products/8901030897542.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/103/089/7542/front_en.22.200.jpg"
+  },
+  {
+    "barcode": "8901030831690",
+    "name": "Kissan Mixed Fruit Jam 200 g",
+    "category": "Pantry",
+    "regular": 8000,
+    "price": 7600,
+    "image": "/products/8901030831690.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/103/083/1690/front_en.32.200.jpg"
+  },
+  {
+    "barcode": "8901491103794",
+    "name": "Quaker Oats 400 g",
+    "category": "Pantry",
+    "regular": 9000,
+    "price": 8550,
+    "image": "/products/8901491103794.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/149/110/3794/front_en.41.200.jpg"
+  },
+  {
+    "barcode": "8901499010513",
+    "name": "Kellogg’s Muesli 750 g",
+    "category": "Pantry",
+    "regular": 39900,
+    "price": 37905,
+    "image": "/products/8901499010513.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/149/901/0513/front_en.12.200.jpg"
+  },
+  {
+    "barcode": "8904327600924",
+    "name": "MyFitness Peanut Butter 510 g",
+    "category": "Pantry",
+    "regular": 29900,
+    "price": 28405,
+    "image": "/products/8904327600924.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/432/760/0924/front_fr.3.200.jpg"
+  },
+  {
+    "barcode": "8901262010016",
+    "name": "Amul Butter 100 g",
+    "category": "Dairy",
+    "regular": 6000,
+    "price": 5700,
+    "image": "/products/8901262010016.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/126/201/0016/front_en.53.200.jpg"
+  },
+  {
+    "barcode": "8901262200196",
+    "name": "Amul Masti Buttermilk 200 ml",
+    "category": "Dairy",
+    "regular": 1500,
+    "price": 1500,
+    "image": "/products/8901262200196.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/126/220/0196/front_en.54.200.jpg"
+  },
+  {
+    "barcode": "7622202334009",
+    "name": "Cadbury Dairy Milk 11 g",
+    "category": "Chocolate",
+    "regular": 1000,
+    "price": 1000,
+    "image": "/products/7622202334009.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/762/220/233/4009/front_en.9.200.jpg"
+  },
+  {
+    "barcode": "8901058005233",
+    "name": "KitKat Mini 11.9 g",
+    "category": "Chocolate",
+    "regular": 1000,
+    "price": 1000,
+    "image": "/products/8901058005233.jpg",
+    "source": "https://images.openfoodfacts.org/images/products/890/105/800/5233/front_en.26.200.jpg"
+  }
+]

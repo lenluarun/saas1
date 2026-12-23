@@ -101,6 +101,10 @@ export class Query {
     private readonly tenant: string | null,
     private readonly session?: ClientSession,
   ) {}
+  scoped(tenant: string) {
+    if (!tenant || this.tenant !== null) throw Error("Tenant scope violation");
+    return new Query(tenant, this.session);
+  }
   private where(table: string, filter: Document) {
     if (!Object.hasOwn(keys, table)) throw Error("Unknown collection");
     if (this.tenant === null) return filter;
@@ -167,15 +171,13 @@ export class Query {
     for (const k of bucket === "invoices"
       ? ["bills", "sales", "bill_archive"]
       : [table])
-      used += await db
-        .collection(k)
-        .countDocuments(
-          {
-            tenant_id: this.tenant,
-            ...(k === "products" ? { catalog_kind: "retail" } : {}),
-          },
-          { session },
-        );
+      used += await db.collection(k).countDocuments(
+        {
+          tenant_id: this.tenant,
+          ...(k === "products" ? { catalog_kind: "retail" } : {}),
+        },
+        { session },
+      );
     if (used >= limit) throw Error("Plan limit reached for " + bucket);
   }
   async insert(table: string, data: Document): Promise<any[]> {
@@ -272,8 +274,8 @@ export class Query {
       { $project: { _id: 0, "items.tenant_id": 0, "items.sale_id": 0 } },
     ]);
   }
-  async events() {
-    return this.aggregate("events", {}, [
+  async events(id?: string) {
+    return this.aggregate("events", id ? { id } : {}, [
       { $sort: { starts_at: -1 } },
       this.join("tickets", "id", "event_id", "entries", "admit used_at"),
       {
@@ -343,6 +345,80 @@ export class Query {
         { $set: { sortDate: { $ifNull: ["$expiry", "9999-12-31"] } } },
         { $sort: { sortDate: 1, id: 1 } },
       ],
+    );
+  }
+  async replaceRetail(products: Document[]) {
+    if (!this.tenant || !this.session?.inTransaction())
+      throw Error("Scoped transaction required");
+    const tenant_id = this.tenant,
+      session = this.session;
+    const tenant = await db
+      .collection("tenants")
+      .findOne({ id: tenant_id }, { session });
+    if (!tenant || !tenant.features.retail) throw Error("Retail unavailable");
+    const plan = await db
+      .collection("plans")
+      .findOne({ name: tenant.plan }, { session });
+    if (
+      plan?.features?.retail === false ||
+      (plan?.limits?.products ?? Infinity) < products.length
+    )
+      throw Error(
+        "This plan does not support 50 products. Choose an empty inventory.",
+      );
+    if (
+      (await this.find("holds", {}, {}, "id", 1)).length ||
+      (
+        await this.find(
+          "orders",
+          { status: { $in: ["Awaiting packing", "Packing"] } },
+          {},
+          "id",
+          1,
+        )
+      ).length
+    )
+      throw Error("Finish held carts and open packing orders first.");
+    await db
+      .collection("tenants")
+      .updateOne(
+        { id: tenant_id },
+        { $inc: { quotaRevision: 1 } },
+        { session },
+      );
+    // Keep product IDs, lots and movement history for historical refunds.
+    await db.collection("products").updateMany(
+      { tenant_id, catalog_kind: "retail" },
+      [
+        {
+          $set: {
+            catalog_kind: "archived",
+            archived_at: "$$NOW",
+            original_sku: "$sku",
+            original_barcode: "$barcode",
+            sku: { $concat: ["archived/", "$id"] },
+            barcode: { $concat: ["archived/", "$id"] },
+          },
+        },
+      ],
+      { session },
+    );
+    await db.collection("products").insertMany(
+      products.map((p) =>
+        this.where("products", { ...defaults("products"), ...p }),
+      ),
+      { session },
+    );
+    await db.collection("lots").insertMany(
+      products.map((p) => ({
+        tenant_id,
+        id: randomUUID(),
+        product_id: p.id,
+        batch: p.batch,
+        quantity: p.stock,
+        expiry: null,
+      })),
+      { session },
     );
   }
   async saveProduct(table: string, data: Document) {

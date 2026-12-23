@@ -1,3 +1,5 @@
+import { Phone } from "./pages/Pairing";
+import { Signup } from "./pages/Enrollment";
 import { Publisher } from "./Publisher";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -375,6 +377,16 @@ function Login({
             </button>
           )}
         </form>
+        {!setup && (
+          <div className="actions wrap mt">
+            <a href="/signup" className="textbtn">
+              Create business account
+            </a>
+            <a href="/join" className="textbtn">
+              Join as staff
+            </a>
+          </div>
+        )}
         <Publisher />
         <a className="textbtn mt" href="/">
           Back to the public website <ArrowUpRight size={14} />
@@ -498,6 +510,16 @@ function App() {
         )
           history.replaceState(null, "", home);
       }
+    }
+    if (
+      old &&
+      (old.tenant.id !== data.tenant.id ||
+        old.user.id !== data.user.id ||
+        old.user.role !== data.user.role ||
+        old.user.department !== data.user.department)
+    ) {
+      location.reload();
+      return;
     }
     setCurrency(data.tenant.brand.currency || "INR");
     current.current = data;
@@ -1059,7 +1081,11 @@ function App() {
 }
 const [, route, token] = location.pathname.split("/");
 createRoot(document.getElementById("root")!).render(
-  ["forgot", "reset", "profile"].includes(route) ? (
+  route === "phone" ? (
+    <Phone />
+  ) : route === "signup" || route === "join" ? (
+    <Signup join={route === "join"} />
+  ) : ["forgot", "reset", "profile"].includes(route) ? (
     <React.Suspense fallback={<Loading />}>
       <Security />
     </React.Suspense>

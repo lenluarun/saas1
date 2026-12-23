@@ -426,14 +426,14 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                     Object.entries(fields).filter(([, v]) => v),
                   );
                   if (
-                    confirm("Update the selected business’s payment settings?")
+                    confirm("Update the selected business’s provider settings?")
                   ) {
                     void save("/owner/gateways", { id, password, keys });
                     e.currentTarget.reset();
                   }
                 }}
               >
-                <h3>Payment gateways</h3>
+                <h3>Payment and delivery providers</h3>
                 <p>
                   Enter sandbox keys for testing. Blank fields keep their
                   current values. Saved keys cannot be displayed.
@@ -454,7 +454,7 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                   "STRIPE_BOOKING_SECRET",
                   "RAZORPAY_KEY",
                   "RAZORPAY_SECRET",
-                  "RAZORPAY_WEBHOOK_SECRET",
+                  "RAZORPAY_WEBHOOK_SECRET","WA_PHONE_ID","WA_TOKEN","SMTP_URL","MAIL_FROM",
                 ].map((k) => (
                   <label key={k}>
                     {k.replaceAll("_", " ")}

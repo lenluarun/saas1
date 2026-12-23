@@ -342,6 +342,28 @@ owner.post("/gateways", async (req, res) => {
       password: z.string().max(128),
       keys: z
         .object({
+          WA_PHONE_ID: z
+            .string()
+            .regex(/^\d{5,30}$/)
+            .optional(),
+          WA_TOKEN: z
+            .string()
+            .min(12)
+            .max(2000)
+            .regex(/^[!-~]+$/)
+            .optional(),
+          MAIL_FROM: z.string().email().max(250).optional(),
+          SMTP_URL: z
+            .string()
+            .url()
+            .max(1500)
+            .refine((v) => {
+              const u = new URL(v);
+              return (
+                u.protocol === "smtps:" && !!u.hostname && !u.search && !u.hash
+              );
+            }, "Use an smtps:// URL without query parameters")
+            .optional(),
           STRIPE_KEY: key.regex(/^sk_(test|live)_/).optional(),
           STRIPE_WEBHOOK_SECRET: key.regex(/^whsec_/).optional(),
           STRIPE_BOOKING_SECRET: key.regex(/^whsec_/).optional(),

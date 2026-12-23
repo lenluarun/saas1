@@ -11,7 +11,7 @@ const brand = {
   secondary: "#101114",
   address: "",
   currency: "INR",
-  taxSystem: "GST",
+  taxSystem: "GST (intra-state)",
   taxId: "",
   template: ["Brand", "Items", "Tax summary", "QR code", "Footer"],
 };

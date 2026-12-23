@@ -2,6 +2,7 @@ import type { Db } from "mongodb";
 export const keys: Record<string, string[]> = {
   tenants: ["id", "slug"],
   staff: ["tenant_id id", "email"],
+  invites: ["tenant_id id", "hash"],
   products: ["tenant_id id", "tenant_id sku", "tenant_id barcode"],
   customers: ["tenant_id id", "tenant_id phone"],
   sales: ["tenant_id id", "tenant_id reference"],
@@ -125,7 +126,7 @@ export async function initialize(db: Db, preserveExistingValidators = false) {
           unique: true,
         });
   }
-  for (const table of ["sessions", "limits", "password_resets"])
+  for (const table of ["sessions", "limits", "password_resets", "invites"])
     await db
       .collection(table)
       .createIndex({ expires: 1 }, { expireAfterSeconds: 0 });
@@ -152,6 +153,9 @@ export async function initialize(db: Db, preserveExistingValidators = false) {
   await db
     .collection("password_resets")
     .createIndex({ hash: 1 }, { unique: true });
+  await db
+    .collection("sessions")
+    .createIndex({ "pair.hash": 1 }, { sparse: true });
   await db.collection("changes").createIndex({ tenant: 1 }, { unique: true });
   await db
     .collection("bookings")

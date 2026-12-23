@@ -148,7 +148,12 @@ export function Scanner() {
           if (r.done) O("");
         }
       } else {
-        const p = d.products.find((p) => p.barcode === code || p.sku === code);
+        const p = d.products.find(
+          (p) =>
+            p.barcode === code ||
+            "item:" + p.barcode === code ||
+            p.sku === code,
+        );
         if (!p) throw Error("Unknown product");
         P(p);
         Price((p.price / 100).toFixed(2));
@@ -478,6 +483,11 @@ export function Scanner() {
                         try {
                           await act("product", {
                             ...product,
+                            previous_stock: product.stock,
+                            regular: Math.max(
+                              product.regular ?? product.price,
+                              Math.round(Number(price) * 100),
+                            ),
                             price: Math.round(Number(price) * 100),
                           });
                           notice("Shelf price updated");
@@ -496,6 +506,8 @@ export function Scanner() {
                     const key = "cart/" + d.tenant.id + "/" + d.user.id,
                       cart = JSON.parse(sessionStorage.getItem(key) || "[]"),
                       l = cart.find((i: any) => i.product_id === product.id);
+                    if ((l?.qty || 0) + 1 > product.stock)
+                      return notice("Insufficient stock");
                     if (l) l.qty++;
                     else cart.push({ product_id: product.id, qty: 1 });
                     sessionStorage.setItem(key, JSON.stringify(cart));

@@ -1,3 +1,5 @@
+import { usePairing } from "./Pairing";
+import { mobile, invoiceSummary, upiUri } from "../../shared/model";
 import { useEffect, useRef, useState } from "react";
 import {
   Banknote,
@@ -97,7 +99,7 @@ function EditRegisterItem() {
 export function POS() {
   const { d, act, modal, notice } = useWS();
   const key = "cart/" + d.tenant.id + "/" + d.user.id;
-  const [lines, L] = useState<Line[]>(() => {
+  const [cart, L] = useState<Line[]>(() => {
     try {
       return JSON.parse(sessionStorage.getItem(key) || "[]").filter((l: Line) =>
         d.products.some((p) => p.id === l.product_id),
@@ -106,17 +108,41 @@ export function POS() {
       return [];
     }
   });
+  const pairing = usePairing(L);
+  const lines = cart.filter((l) =>
+    d.products.some(
+      (p) =>
+        p.id === l.product_id && (p.unit === "kg" || Number.isInteger(l.qty)),
+    ),
+  );
+  const [phone, setPhone] = useState(""),
+    [name, setName] = useState(""),
+    [email, setEmail] = useState("");
   const [term, S] = useState(""),
     [category, K] = useState("All items"),
     [customer, C] = useState(""),
     [coupon, U] = useState(""),
     [code, Q] = useState(""),
     [held, H] = useState(false);
+  const selected = d.customers.find((c) => c.id === customer);
+  const choose = (id: string) => {
+    C(id);
+    setPhone(d.customers.find((c) => c.id === id)?.phone || "");
+    setName("");
+    setEmail("");
+  };
+  const reset = () => {
+    L([]);
+    U("");
+    Q("");
+    choose("");
+    M("");
+  };
   const search = useRef<HTMLInputElement>(null);
   const [message, M] = useState("");
   useEffect(() => {
     sessionStorage.setItem(key, JSON.stringify(lines));
-  }, [lines, key]);
+  }, [cart, key, d.products]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === "F2") {
@@ -138,6 +164,8 @@ export function POS() {
       )
     : null;
   function qty(p: Product, v: number) {
+    if (!Number.isFinite(v) || Math.round(v * 1000) / 1000 !== v || v > 100000)
+      return;
     if (v > p.stock) {
       notice("Only " + p.stock + " available");
       return;
@@ -151,7 +179,16 @@ export function POS() {
       );
   }
   function add(p: Product) {
-    qty(p, (lines.find((l) => l.product_id === p.id)?.qty || 0) + 1);
+    if ((lines.find((l) => l.product_id === p.id)?.qty || 0) + 1 > p.stock)
+      return notice("Only " + p.stock + " available");
+    L((old) => {
+      const prior = old.find((l) => l.product_id === p.id);
+      if (!prior) return [...old, { product_id: p.id, qty: 1 }];
+      if (prior.qty + 1 > p.stock) return old;
+      return old.map((l) =>
+        l.product_id === p.id ? { ...l, qty: l.qty + 1 } : l,
+      );
+    });
     S("");
   }
   const found = d.products.filter(
@@ -159,8 +196,19 @@ export function POS() {
       (category === "All items" || p.category === category) &&
       (p.name + p.barcode + p.sku).toLowerCase().includes(term.toLowerCase()),
   );
-  const checkout = () => {
+  const checkout = async () => {
     if (!amount) return;
+    if (phone && !/^\+?[0-9 ()-]{7,22}$/.test(phone))
+      return notice("Check the mobile number");
+    if (phone && !/^[1-9]\d{6,14}$/.test(mobile(phone)))
+      return notice("Check the mobile number");
+    if (
+      lines.some(
+        (l) => d.products.find((p) => p.id === l.product_id)!.stock < l.qty,
+      )
+    )
+      return notice("Check available stock before checkout");
+    if (pairing.paired && !(await pairing.disconnect())) return;
     modal(
       <Checkout
         total={amount.total}
@@ -169,6 +217,9 @@ export function POS() {
             items: lines,
             coupon,
             customer_id: customer || null,
+            phone: phone || undefined,
+            name: !selected ? name.trim() || undefined : undefined,
+            email: !selected ? email.trim() || undefined : undefined,
             payments,
           });
           const sale = {
@@ -176,19 +227,25 @@ export function POS() {
             reference: res.reference,
             channel: "Retail POS",
             customer:
-              d.customers.find((c) => c.id === customer)?.name ||
-              "Walk-in customer",
+              res.customer || selected?.name || name || "Walk-in customer",
+            customer_id: res.customer_id || customer || null,
+            points: phone || customer ? Math.floor(amount.total / 100) : 0,
+            coupon,
             created_at: new Date().toISOString(),
             ...amount,
             payments,
             status: "Completed",
           } as Sale;
-          L([]);
-          U("");
-          Q("");
-          C("");
+          reset();
           if (!res.offline)
-            modal(<ReceiptView sale={sale} token={res.token} />);
+            modal(
+              <ReceiptView
+                sale={sale}
+                token={res.token}
+                phone={phone}
+                contactEmail={selected?.email || email}
+              />,
+            );
           else
             modal(
               <>
@@ -228,6 +285,7 @@ export function POS() {
   return (
     <>
       <Head title="Point of sale" sub="F2 search · F4 scan · F8 checkout">
+        {pairing.button}
         <button className="btn" onClick={() => modal(<CameraItem add={add} />)}>
           Camera / code
         </button>
@@ -253,6 +311,7 @@ export function POS() {
           Held carts ({d.holds.length})
         </button>
       </Head>
+      {pairing.panel}
       {held && (
         <section className="card pad">
           <h2>Held carts</h2>
@@ -300,7 +359,7 @@ export function POS() {
               else if (term.startsWith("tm1.")) {
                 try {
                   const r = await api("/loyalty", { token: term });
-                  C(r.id);
+                  choose(r.id);
                   S("");
                   notice("Loyalty account selected");
                 } catch (e) {
@@ -348,6 +407,9 @@ export function POS() {
                   </small>
                   <b>{p.name}</b>
                   <span>
+                    {p.regular && p.regular > p.price ? (
+                      <s>{money(p.regular)}</s>
+                    ) : null}
                     {money(p.price)}
                     {p.unit === "kg" ? "/kg" : ""}
                     <Plus size={15} />
@@ -357,19 +419,88 @@ export function POS() {
             ))}
           </div>
         </section>
-        <section className="card cart">
+        {lines.length > 0 && (
+          <button
+            className="btn primary cartjump"
+            onClick={() =>
+              document
+                .getElementById("sale-cart")
+                ?.scrollIntoView({ behavior: "smooth" })
+            }
+          >
+            View cart · {money(amount!.total)}
+          </button>
+        )}
+        <section id="sale-cart" className="card cart">
           <div className="cardhead">
             <h2>Current sale</h2>
             <span className="count">{lines.length} items</span>
           </div>
-          <div className="pad">
+          <div className="form pad memberbox">
+            <label>
+              Customer mobile
+              <input
+                type="tel"
+                maxLength={22}
+                placeholder="Enter number for loyalty & receipt"
+                value={phone}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setPhone(value);
+                  C(
+                    value
+                      ? d.customers.find(
+                          (c) => mobile(c.phone) === mobile(value),
+                        )?.id || ""
+                      : "",
+                  );
+                  setName("");
+                  setEmail("");
+                }}
+              />
+            </label>
+            {selected ? (
+              <small>
+                {selected.name} · {selected.points} points ·{" "}
+                {money(selected.wallet)} credit
+              </small>
+            ) : (
+              phone && (
+                <>
+                  <input
+                    aria-label="Customer name"
+                    placeholder="Customer name (optional)"
+                    maxLength={80}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                  <input
+                    type="email"
+                    aria-label="Customer email"
+                    placeholder="Email (optional)"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                  />
+                </>
+              )
+            )}
+            {(phone || customer) && (
+              <small>
+                +{Math.floor((amount?.total || 0) / 100)} points on this sale ·{" "}
+                <button className="textbtn" onClick={() => choose("")}>
+                  Clear customer
+                </button>
+              </small>
+            )}
             <select
               className="fullwidth"
               aria-label="Customer"
               value={customer}
-              onChange={(e) => C(e.target.value)}
+              onChange={(e) => choose(e.target.value)}
             >
-              <option value="">Walk-in customer</option>
+              <option value="">
+                {phone ? "New loyalty customer" : "Walk-in customer"}
+              </option>
               {d.customers.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name} · {c.phone}
@@ -384,7 +515,7 @@ export function POS() {
               <span>Scan or select a product.</span>
             </Empty>
           )}
-          {lines.map((l) => {
+          {lines.map((l, index) => {
             const p = d.products.find((p) => p.id === l.product_id)!;
             return (
               <div key={p.id} className="cartitem">
@@ -393,6 +524,11 @@ export function POS() {
                   <small>
                     {money(p.price)} / {p.unit} · {p.stock} available
                   </small>
+                  {!!amount?.items[index].discount && (
+                    <small>
+                      Discount {money(amount.items[index].discount)}
+                    </small>
+                  )}
                   {["owner", "manager"].includes(d.user.role) && (
                     <button
                       className="textbtn"
@@ -428,7 +564,14 @@ export function POS() {
                     <Plus size={13} />
                   </button>
                 </div>
-                <b>{money(Math.round(p.price * l.qty))}</b>
+                <b>{money(amount!.items[index].total)}</b>
+                <button
+                  className="icon"
+                  aria-label={"Remove " + p.name}
+                  onClick={() => qty(p, 0)}
+                >
+                  <Trash2 size={14} />
+                </button>
               </div>
             );
           })}
@@ -510,13 +653,28 @@ export function POS() {
                 <button className="btn">Apply</button>
               </form>
             )}
+            {coupon && (
+              <small>
+                Coupon {coupon} applied ·{" "}
+                <button
+                  className="textbtn"
+                  onClick={() => {
+                    U("");
+                    Q("");
+                  }}
+                >
+                  Remove
+                </button>
+              </small>
+            )}
             {message && <small className="error">{message}</small>}
-            {[
-              ["Subtotal", amount?.subtotal],
-              ["Discount", -(amount?.discount || 0)],
-              ["Tax", amount?.tax],
-              ["Total", amount?.total],
-            ].map(([s, v]) => (
+            {(amount
+              ? invoiceSummary(
+                  { ...amount, coupon },
+                  d.tenant.brand.taxSystem || "Tax",
+                )
+              : [["Total", 0]]
+            ).map(([s, v]) => (
               <div
                 className={"receiptline " + (s === "Total" ? "total" : "")}
                 key={s}
@@ -538,11 +696,12 @@ export function POS() {
               disabled={!lines.length}
               onClick={async () => {
                 try {
+                  if (pairing.paired && !(await pairing.disconnect())) return;
                   await act("hold", {
                     name: "Cart · " + new Date().toLocaleTimeString(),
                     items: lines,
                   });
-                  L([]);
+                  reset();
                   notice("Cart held");
                 } catch (e) {
                   notice((e as Error).message);
@@ -575,6 +734,7 @@ function Checkout({
   const [a, A] = useState<Pay["method"]>("Cash"),
     [b, B] = useState<Pay["method"]>("Card"),
     [split, S] = useState(false),
+    [cash, setCash] = useState(""),
     [first, F] = useState(""),
     [busy, Y] = useState(false),
     [err, E] = useState("");
@@ -624,6 +784,27 @@ function Checkout({
             ))}
           </select>
         </label>
+        {!split && a === "Cash" && (
+          <label>
+            Cash received (optional)
+            <input
+              type="number"
+              step=".01"
+              min={total / 100}
+              placeholder={(total / 100).toFixed(2)}
+              value={cash}
+              onChange={(e) => setCash(e.target.value)}
+            />
+            {cash && (
+              <strong>
+                {Math.round(Number(cash) * 100) < total
+                  ? "Still due"
+                  : "Change due"}{" "}
+                · {money(Math.abs(Math.round(Number(cash) * 100) - total))}
+              </strong>
+            )}
+          </label>
+        )}
         <label className="check">
           <input
             type="checkbox"
@@ -659,17 +840,13 @@ function Checkout({
           <div className="pad">
             {d.tenant.brand.upi ? (
               <>
-                <QR
-                  value={
-                    "upi://pay?" +
-                    new URLSearchParams({
-                      pa: d.tenant.brand.upi,
-                      pn: d.tenant.name,
-                      cu: "INR",
-                      am: (upi / 100).toFixed(2),
-                    }).toString()
-                  }
-                />
+                <QR value={upiUri(d.tenant, upi)} size={182} />
+                <p>
+                  {d.tenant.brand.upi} · {money(upi)}
+                </p>
+                <a className="textbtn" href={upiUri(d.tenant, upi)}>
+                  Pay in UPI app
+                </a>
                 <label key={upi} className="check">
                   <input type="checkbox" required />I verified receipt of{" "}
                   {money(upi)} in the merchant account.

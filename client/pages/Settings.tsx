@@ -1,3 +1,6 @@
+import { QR } from "./Receipts";
+import { upiUri } from "../../shared/model";
+import { Branches, Invitation } from "./Enrollment";
 import { useEffect, useState } from "react";
 import {
   Activity,
@@ -34,7 +37,13 @@ export function Settings() {
       />
       <div className="tabs">
         {(d.user.role === "owner"
-          ? ["Branding", "Team", "Integrations", "Offline sync"]
+          ? [
+              "Branding",
+              "Team",
+              ...(d.tenant.parent_id ? [] : ["Branches"]),
+              "Integrations",
+              "Offline sync",
+            ]
           : ["Team", "Offline sync"]
         ).map((t) => (
           <button
@@ -84,9 +93,18 @@ export function Settings() {
                 d.tenant.brand.couponPercent || 0,
                 "number",
               ],
-              ["upi", "Merchant UPI ID", d.tenant.brand.upi || "", "text"],
+
               ["name", "Business name", d.tenant.name, "text"],
-              ["domain", "Custom domain", d.tenant.brand.domain || "", "text"],
+              ...(d.user.agency
+                ? [
+                    [
+                      "domain",
+                      "Custom domain",
+                      d.tenant.brand.domain || "",
+                      "text",
+                    ],
+                  ]
+                : []),
               ["logo", "Logo URL", d.tenant.brand.logo || "", "url"],
               ["primary", "Primary color", d.tenant.brand.primary, "color"],
               [
@@ -114,6 +132,7 @@ export function Settings() {
                 />
               </label>
             ))}
+            <MerchantUpi />
             <label>
               Currency
               <select
@@ -150,9 +169,16 @@ export function Settings() {
             </button>
           </form>
         </section>
+      ) : tab === "Branches" ? (
+        <Branches />
       ) : tab === "Team" ? (
         <section className="card">
           <CardHead title="Team members" sub={d.staff.length + " members"}>
+            {d.user.role === "owner" && (
+              <button className="btn" onClick={() => modal(<Invitation />)}>
+                Invite staff
+              </button>
+            )}
             <button
               className="btn primary"
               onClick={() =>
@@ -203,7 +229,8 @@ export function Settings() {
                 </div>
               </div>
               <span>
-                {roleLabels[u.role]} · {u.department || "all"}
+                {roleLabels[u.role]} · {u.department || "all"}{" "}
+                {u.event_id && d.events.find((e) => e.id === u.event_id)?.name}
               </span>
             </div>
           ))}
@@ -212,7 +239,7 @@ export function Settings() {
         <section className="card">
           <CardHead
             title="Service connections"
-            sub="Credentials are read from the server environment."
+            sub="The platform owner can configure delivery and payment credentials for this business."
           />
           <div className="integrationgrid">
             {Object.entries(d.integrations).map(([name, on]) => (
@@ -456,7 +483,14 @@ function TenantForm({ t, done }: { t: Tenant; done: () => Promise<void> }) {
         <label>
           Subscription plan
           <select name="plan" defaultValue={t.plan}>
-            {["Free","Starter", "Growth", "Professional", "Enterprise","Custom"].map((s) => (
+            {[
+              "Free",
+              "Starter",
+              "Growth",
+              "Professional",
+              "Enterprise",
+              "Custom",
+            ].map((s) => (
               <option key={s}>{s}</option>
             ))}
           </select>
@@ -516,5 +550,71 @@ function TenantForm({ t, done }: { t: Tenant; done: () => Promise<void> }) {
         <button className="btn primary">Save workspace</button>
       </form>
     </>
+  );
+}
+
+function MerchantUpi() {
+  const { d } = useWS(),
+    [upi, setUpi] = useState(d.tenant.brand.upi || ""),
+    [status, setStatus] = useState("");
+  return (
+    <section className="form">
+      <label>
+        Merchant UPI ID
+        <input
+          name="upi"
+          value={upi}
+          onChange={(e) => setUpi(e.target.value.trim())}
+          placeholder="store@bank"
+        />
+      </label>
+      <label>
+        Read ID from UPI QR image
+        <input
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            const url = URL.createObjectURL(file);
+            try {
+              if (file.size > 5000000) throw Error();
+              const { BrowserQRCodeReader } = await import("@zxing/browser");
+              const data = await new BrowserQRCodeReader().decodeFromImageUrl(
+                url,
+              );
+              const uri = new URL(data.getText());
+              const id = uri.searchParams.get("pa") || "";
+              if (
+                uri.protocol !== "upi:" ||
+                uri.hostname !== "pay" ||
+                !/^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+$/.test(id)
+              )
+                throw Error();
+              setUpi(id);
+              setStatus(
+                "Check the merchant ID before saving. Bills will use the actual amount due.",
+              );
+            } catch {
+              setStatus(
+                "Use a clear UPI QR image up to 5 MB, or enter the ID above.",
+              );
+            } finally {
+              URL.revokeObjectURL(url);
+            }
+          }}
+        />
+      </label>
+      {status && <small role="status">{status}</small>}
+      {upi && upi.length < 200 && (
+        <div>
+          <QR
+            size={118}
+            value={upiUri({ name: d.tenant.name, brand: { upi } }, 100)}
+          />
+          <small>Preview · ₹1.00 · {upi}</small>
+        </div>
+      )}
+    </section>
   );
 }

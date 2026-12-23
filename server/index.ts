@@ -1,3 +1,7 @@
+import { receiptPdf } from "./pdf";
+import { mobile } from "../shared/model";
+import { enrollment, team } from "./enrollment";
+import { phone, register } from "./pair";
 import { hasVerifiedDatabase } from "./installation";
 import { owner, plans } from "./owner";
 import { sessions } from "./sessions";
@@ -67,8 +71,7 @@ app.get("/health/ready", async (_req, res) => {
       process.env.NODE_ENV === "production" &&
       process.env.EDGE_LOCAL !== "1"
     ) {
-      if (!(await hasVerifiedDatabase(db)))
-        return res.sendStatus(503);
+      if (!(await hasVerifiedDatabase(db))) return res.sendStatus(503);
       if (
         !(await db
           .collection("staff")
@@ -146,7 +149,20 @@ app.get("/api/mode", async (req, res) => {
     "name brand",
     1,
   );
-  res.json({ demo, brand: t || null, setup: await needsSetup() });
+  res.json({
+    demo,
+    brand: t
+      ? {
+          name: t.name,
+          brand: {
+            primary: t.brand.primary,
+            secondary: t.brand.secondary,
+            logo: t.brand.logo,
+          },
+        }
+      : null,
+    setup: await needsSetup(),
+  });
 });
 app.post("/api/setup", async (req, res) => {
   const input = z
@@ -220,6 +236,7 @@ app.post("/api/contact", async (req, res) => {
   res.json({ ok: true });
 });
 app.use("/api/auth", resets);
+app.use("/api", enrollment(session), phone);
 app.post("/api/login", async (req, res) => {
   const input = z
     .object({
@@ -284,7 +301,7 @@ app.post("/api/logout", async (req, res) => {
   res.clearCookie("tm_session");
   res.json({ ok: true });
 });
-app.get("/api/public/receipt/:token", async (req, res) => {
+app.get("/api/public/receipt/:token{/pdf}", async (req, res) => {
   const v = open(req.params.token, "receipt");
   const [t] = await query.find("tenants", { id: v.t }, {}, "name brand");
   const [sale] = await transaction(v.t, (q) =>
@@ -295,6 +312,17 @@ app.get("/api/public/receipt/:token", async (req, res) => {
   );
   if (!sale) throw Error("Receipt unavailable");
   const seller = sale.seller || t;
+  if (req.path.endsWith("/pdf")) {
+    const bytes = await receiptPdf(
+      sale,
+      seller,
+      base() + "/r/" + req.params.token,
+    );
+    return res.attachment(sale.reference + ".pdf").send(bytes);
+  }
+  delete sale.cashier_id;
+  delete seller.brand.couponCode;
+  delete seller.brand.couponPercent;
   res.json({
     tenant: seller,
     sale: { ...sale, customer_id: undefined },
@@ -324,7 +352,12 @@ app.post("/api/public/receipt/:token", async (req, res) => {
     } else if (req.body.action === "claim") {
       if (s.loyalty_claimed) throw Error("Points have already been claimed");
       const [c] = await q.find("customers", {
-        phone: z.string().max(22).parse(req.body.phone),
+        phone: {
+          $in: [
+            z.string().max(22).parse(req.body.phone),
+            "+" + mobile(req.body.phone),
+          ],
+        },
       });
       if (!c) throw Error("Loyalty account not found");
       await q.change(
@@ -362,7 +395,7 @@ app.use("/api", async (req, res, next) => {
     "staff",
     { tenant_id: identity.tenant, id: identity.user },
     {},
-    "id tenant_id role name agency department platform_role",
+    "id tenant_id role name agency department platform_role event_id",
   );
   if (!u) return res.status(401).json({ error: "Sign in to your workspace" });
   res.locals.sid = identity._id;
@@ -410,6 +443,20 @@ app.use("/api", async (req, res, next) => {
   const [t] = await query.find("tenants", { id: u.tenant_id });
   if (!t || t.status !== "active" || (t.expires && t.expires <= new Date()))
     return res.status(403).json({ error: "Business access is inactive" });
+  if (t.parent_id) {
+    const [parent] = await query.find("tenants", {
+      id: t.parent_id,
+      status: "active",
+    });
+    if (!parent || (parent.expires && parent.expires <= new Date()))
+      throw Error("Main business inactive");
+    const [parentPlan] = await query.find("plans", { name: parent.plan });
+    for (const key of ["retail", "events", "commerce"])
+      t.features[key] =
+        t.features[key] &&
+        parent.features[key] &&
+        parentPlan?.features?.[key] !== false;
+  }
   const [plan] = await query.find("plans", { name: t.plan });
   if (plan)
     for (const k of ["retail", "events", "commerce"])
@@ -424,6 +471,8 @@ app.use("/api", async (req, res, next) => {
   Object.assign(res.locals, { user: u, tenant: t });
   next();
 });
+app.use("/api/team", team);
+app.use("/api/register", register);
 app.use("/api/security", security);
 app.use("/api/owner", owner);
 app.post("/api/presence", async (_req, res) => {
@@ -491,7 +540,11 @@ app.post("/api/register/receipt", async (req, res) => {
     value = claim.id;
   }
   const [sale] = await transaction(tenant.id, (q) =>
-    q.sales({ [field]: value, channel: { $in: salesChannels(tenant) } }),
+    q.sales({
+      [field]: value,
+      ...(user.role === "cashier" ? { cashier_id: user.id } : {}),
+      channel: { $in: salesChannels(tenant) },
+    }),
   );
   if (!sale) throw Error("Receipt unavailable");
   res.json(sale);
@@ -517,6 +570,8 @@ app.get("/api/passlist/:event", async (req, res) => {
   const { user, tenant } = ctx(res);
   allow(user, ["owner", "gate", "manager"]);
   if (!tenant.features.events) throw Error("Feature disabled");
+  if (user.event_id && user.event_id !== req.params.event)
+    throw Error("Permission denied");
   const rows = await transaction(tenant.id, (q) =>
     q.ticket(
       { event_id: req.params.event },
@@ -550,6 +605,7 @@ app.get("/api/tokens/:type/:id", async (req, res) => {
         type === "receipt"
           ? q.find("sales", {
               id: req.params.id,
+              ...(user.role === "cashier" ? { cashier_id: user.id } : {}),
               channel: { $in: salesChannels(tenant) },
             })
           : q.find(table, { id: req.params.id }),
@@ -590,6 +646,7 @@ app.post("/api/settings", async (req, res) => {
       couponPercent: z.coerce.number().min(0).max(100).optional(),
       upi: z
         .string()
+        .max(150)
         .regex(/^$|^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+$/)
         .optional(),
       primary: colors,
@@ -627,6 +684,8 @@ app.post("/api/settings", async (req, res) => {
     }),
   });
   const a = schema.parse(req.body);
+  if (!user.agency && (a.brand.domain || "") !== (tenant.brand.domain || ""))
+    throw Error("Contact the platform owner to change domains");
   if (
     user.role === "manager" &&
     (a.name !== tenant.name ||
