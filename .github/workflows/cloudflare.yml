@@ -26,6 +26,11 @@ jobs:
       - run: npm test
       - run: CHROME_PATH="$(which google-chrome)" npm run test:browser
       - run: npm run edge:build
+        env:
+          PUBLIC_BASE_URL: https://bm.lenlu.me
+          INITIAL_OWNER_ID: ${{ vars.INITIAL_OWNER_ID }}
+          SPLIT_ATLAS_SECRET: ${{ vars.SPLIT_ATLAS_SECRET }}
+          ENABLE_R2: ${{ vars.ENABLE_R2 }}
       - run: npm run edge:check
       - uses: actions/upload-artifact@v4
         with:
@@ -56,5 +61,5 @@ jobs:
         run: npx cf deploy --prebuilt
       - name: Check release
         run: |
-          curl -fsS --retry 5 --retry-all-errors https://lenlu-bm.arunesh12307.workers.dev/health/ready | grep -x OK
-          curl -fsS https://lenlu-bm.arunesh12307.workers.dev/api/mode | jq -e '.demo == false and .setup == false'
+          curl -fsS --retry 5 --retry-all-errors https://bm.lenlu.me/health/ready | grep -x OK
+          curl -fsS https://bm.lenlu.me/api/mode | jq -e '.demo == false and .setup == false and .available != false'

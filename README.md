@@ -2,33 +2,23 @@
 
 Lenlu BM (Bill Mark) is a multi-tenant commerce workspace for an agency and its retail, e-commerce and event clients. New installations start with an empty workspace and use Indian rupees for pricing, settlement and reporting.
 
-## Start a new deployment
+## Cloudflare and MongoDB Atlas
 
-### Docker Compose
+Cloudflare Pages serves the compiled application at [bm.lenlu.me](https://bm.lenlu.me). The `lenlu-bm` Worker serves `/api/*`, `/health/*`, `/media/*` and `/webhooks/*` on that domain. The Worker keeps its MongoDB client in a Durable Object. Atlas stores workspaces, staff accounts, sessions and transactions. The platform owner signs in at [/owner](https://bm.lenlu.me/owner).
 
-Use a host with Node.js 22+, Docker Compose v2, and an HTTPS reverse proxy. From a fresh checkout, replace the example origin with the address customers will use.
+1. For Pages, select the repository root, build with `npm run build`, and publish **dist**. Publishing the repository root exposes source files and prevents the browser from loading the compiled app.
+2. Use an Atlas replica set. Give the application user `readWrite` only on `lenlu_bm` and restrict network access. A Worker’s observed TCP source IP can change. Monitor readiness after deployments and use a stable egress solution if the address rotates.
+3. Set the Worker secrets `QR_SECRET` (at least 32 random bytes, kept with the database backup) and `MONGODB_URI` (a TLS Atlas SRV URI). For separate password rotation, put only the username in the URI, store the raw database password in the Worker secret `ATLAS_PASSWORD`, and build with `SPLIT_ATLAS_SECRET=1`. Use a full URI for command-line database tools. Never commit credentials.
+4. Set `PUBLIC_BASE_URL` to the exact HTTPS origin before building. Configure the `lenlu-bm-jobs` queue and its Worker consumer. After readiness succeeds, enable the scheduled maintenance trigger. Event covers are stored inline by default. To use an existing R2 bucket, set `ENABLE_R2=1` before the build and bind `lenlu-bm-media`.
+5. Run `npm run edge:build` and `npm run edge:check`. Confirm the production settings and secrets before `npx cf deploy --prebuilt`. The release workflow is gated by `LENLU_CUTOVER_READY`. Keep it disabled until the database is ready and the deployment credentials are configured.
 
-```sh
-node deploy/setup.mjs https://billing.example.com
-docker compose up -d --build --wait
-curl --fail http://127.0.0.1:3000/health/ready
-```
+### Database setup
 
-The setup command generates private credentials in `.env` and refuses to overwrite an existing file. Keep a secure backup. If configuring it manually, set `PUBLIC_BASE_URL`, `QR_SECRET`, `SETUP_TOKEN` and three independent random hex values for `POSTGRES_PASSWORD`, `MONGO_ROOT_PASSWORD` and `MONGO_PASSWORD`. Database credentials initialize empty volumes only. Changing the file alone will not rotate existing passwords.
+For an existing installation, retain the original signing secret and back up both source stores with `deploy/backup.sh`. Use a separate, empty Atlas destination. Provide the read-only `SOURCE_DATABASE_URL` and the destination `MONGODB_URI`. Run `npm run migrate` for a dry run. Quiesce writes, check the backups, set `PG_BACKUP` and `MONGO_BACKUP` to the private backup files, then run `npm run migrate -- --apply`. Review reconciliation results and keep the source intact until acceptance. If a verified import has no owner, use `deploy/owner.ts` with its private owner settings.
 
-1. Forward the HTTPS origin to `127.0.0.1:3000` with the original Host header and streaming responses enabled. Only the web service publishes a port.
-2. Visit `/owner`, enter the private `SETUP_TOKEN`, and choose your business name and owner credentials. The setup form closes when the first workspace is created. Remove the token from the environment after setup and run `docker compose up -d`.
-3. Open **Business details** to set branding and taxes. Use **Create a bill** for an invoice or **Create an event** followed by **Booking office** to publish an event. Configure live gateway credentials separately before accepting online payments.
+For a fresh, preprovisioned installation, the administrator supplies the existing platform owner's Atlas document ID as `INITIAL_OWNER_ID`. The first Worker request validates the sole platform tenant and super admin, refuses other business data or an incomplete migration, and builds the indexes. The resulting installation record is separate from migration history. The app never accepts owner registration from the public production site. Apply or update existing collection validators separately with `npm run db:init` from an authorized administration environment with `collMod` permission.
 
-Use `docker compose logs --tail=60 web` to diagnose startup. Run `docker compose up -d --build --wait` to apply code changes. The named volumes persist across restarts. Keep regular PostgreSQL backups and the matching QR secret. Avoid deleting volumes during upgrades.
-
-### Railway or managed databases
-
-Deploy this repository as a Docker service. `railway.json` sets the readiness check and restart policy for Railway. Add PostgreSQL and MongoDB on the private network. Provide the web service with the PostgreSQL connection as `DATABASE_URL`, the MongoDB connection as `MONGODB_URI`, and `MONGODB_DB=lenlu_bm`. For MongoDB Atlas, use a dedicated user with read/write access only to this database and allow the service's outbound IP. Include the correct authentication database in the URI.
-
-Set `PUBLIC_BASE_URL` to the generated public HTTPS origin, then supply separate random `QR_SECRET` and `SETUP_TOKEN` values (at least 32 characters each) in the hosting secret manager. Open `/owner` as described above. Existing deployments can still bootstrap with `ADMIN_EMAIL` and `ADMIN_PASSWORD` instead of a setup code.
-
-MongoDB stores hashed staff and portal session identifiers, account references, last activity and expiry. The app creates the collection, presence index and 12-hour TTL policy at startup. It checks expiry on each request even before MongoDB removes a document. PostgreSQL retains business records, roles and transactions. Give each installation its own session database. Omit `MONGODB_URI` to keep the original SQL session store. Switching stores requires a new sign-in. A configured MongoDB outage fails readiness and does not switch authentication back to SQL.
+Check `GET /health/ready` for HTTP 200 and the text `OK`. Check `GET /api/mode` for JSON with demo and setup disabled. A response with `available: false` indicates a database outage. Verify sign-in, refresh, logout and denial of access after logout in a browser. Keep the previous Pages and Worker versions available for rollback.
 
 ## Booking and billing portals
 
@@ -57,19 +47,17 @@ Register shortcuts are F2 for search, F4 for barcode or QR scanning, and F8 for 
 
 Inventory imports accept a JSON array of up to 500 items per transaction. Each row requires `name`, `sku`, `barcode`, numeric `price` in rupees and numeric `stock`. Optional fields include `category`, `tax` as a percentage, `unit` (ea or kg), `symbology` (code128, ean13 or upca), and `reorder`. A duplicate SKU, invalid barcode or invalid row rolls back the whole import.
 
-## Start on Windows
+## Local development
 
-Install Node.js 22 or later with npm. Clone this repository, or extract the source archive, into `C:\Users\arune\Documents\github_f\saas` so that `package.json` is directly inside that folder. Copy `.env.example` to `.env` and fill in `ADMIN_EMAIL` and `ADMIN_PASSWORD` for the first owner. Double-click **Start Lenlu BM.cmd**. The launcher installs the locked dependencies on first use and starts the bundled app. Leave its terminal open and visit **http://localhost:3000**. The first install needs internet access.
+Install Node.js 22 or later and Docker Compose v2. The Compose service is a development MongoDB replica set. Copy `.env.example` to `.env` and set private values for `ADMIN_EMAIL`, `ADMIN_PASSWORD` and `QR_SECRET`. Use a separate local database.
 
-For a manual launch in PowerShell, run these commands from the extracted project.
-
-```powershell
-npm.cmd ci
-npm.cmd run build
-npm.cmd start
+```sh
+docker compose up -d --wait mongo-dev
+npm ci
+npm run dev
 ```
 
-Run `npm.cmd run dev` for live frontend development. Run `npm.cmd test` for isolated regression tests. The embedded database and its signing secret are stored under `.data/live`. Older local installations using `.data` are preserved. Set `DATA_DIR` to the existing directory to continue using genuine historical records. Fresh databases contain no sample transactions or products. The browser’s Install app command is available on the built app in a supported browser.
+Open http://localhost:3000. To serve a compiled build locally, use `npm run build` and `npm start`. For tests, use the disposable local replica set or point `MONGODB_TEST_URI` at a dedicated test replica set.
 
 ## Try the main workflows
 
@@ -90,17 +78,9 @@ USB and Bluetooth scanners use keyboard-wedge mode with an Enter suffix. Camera 
 
 The print dialog handles 58 mm, 80 mm and A4 layouts and provides the browser’s Save as PDF action. ESC/POS export produces a binary job with printer-native QR commands. Send that file through the printer’s raw print utility or spooler. Device model, paper width and text encoding determine the physical result.
 
-## Production configuration
+## Payment configuration
 
-Create a fresh PostgreSQL database, copy `.env.example` to `.env`, and configure `DATABASE_URL`, `NODE_ENV=production`, `PUBLIC_BASE_URL`, `QR_SECRET`, `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Generate the persistent QR secret with `node -e "console.log(require('node:crypto').randomBytes(48).toString('hex'))"`. The first startup creates the schema and agency owner. Keep the secret with database backups so previously issued documents can still be verified.
-
-Run the build and start commands above. Put the server behind HTTPS and forward the tenant hostnames to it. Production sessions use secure cookies. Configure DNS and TLS at the reverse proxy when assigning a custom domain. A tenant’s domain selects the sign-in branding. The authenticated staff record determines access to business data. Set `HOST=127.0.0.1` to bind to loopback. `HOST` and `PORT` set the listener explicitly.
-
-The bootstrap database credential needs permission to create tables, indexes, policies and the restricted `tillmark_tenant` role, and to grant membership to the service account. Tenant transactions switch to that restricted role. Keep this service credential on the server. The billing console reports contracted monthly fees and transaction totals. Collection of agency subscription fees is a separate accounting operation.
-
-### Deploy the payment service
-
-Deploy the repository's Dockerfile as a long-running web service behind a public HTTPS origin. Supply the PostgreSQL connection, owner bootstrap credentials, persistent signing secret and gateway credentials through the host's secret manager. The service binds to `PORT` (default 3000). A request to `GET /health/ready` returns 200 when the application can query PostgreSQL and any configured MongoDB session store. Keep the service running for payment reconciliation.
+Use the Worker secret store for provider credentials and verify the scheduled job consumer before enabling live payments. The owner dashboard reports contracted monthly fees. Collecting agency subscriptions is a separate accounting operation.
 
 1. Set `PUBLIC_BASE_URL` to the customer-facing HTTPS origin. Register `/webhooks/bookings/stripe` on that origin in the Stripe live dashboard for `checkout.session.completed` and `checkout.session.expired`. Store its signing secret as `STRIPE_BOOKING_SECRET` and the live account key as `STRIPE_KEY`.
 2. Enable Payment Links for the merchant's Razorpay account. Store the live key ID as `RAZORPAY_KEY` and its paired secret as `RAZORPAY_SECRET`. Digital bills reconcile directly with Razorpay.
@@ -119,7 +99,7 @@ Deploy the repository's Dockerfile as a long-running web service behind a public
 | Accounting | `ACCOUNTING_URL`, `ACCOUNTING_SECRET` | Send signed sale events to the accounting receiver. Map the events to the receiving ledger’s accounts and tax codes. |
 | Dispatch | `DISPATCH_URL`, `DISPATCH_SECRET` | Notify the fulfillment receiver when all units have been verified. |
 
-The first workspace uses the individual environment variables. Additional tenants use `TENANT_CONNECTIONS`, a server-side JSON object keyed by tenant ID. Each value contains that tenant’s provider settings from the table. Use a secret manager in deployment.
+The legacy maple workspace uses individual environment variables. Additional tenants use `TENANT_CONNECTIONS`, a server-side JSON object keyed by tenant ID. Each value contains that tenant’s provider settings from the table. Use a secret manager in deployment.
 
 Gateway callbacks verify the provider signature, amount and currency before recording an order payment. At the retail register staff record payment collected on a terminal or in cash. Register refunds record the return and restore stock. A card refund on an external terminal or gateway also needs to be processed there.
 
@@ -127,19 +107,19 @@ Accounting and dispatch receivers verify `X-Tillmark-Signature` as HMAC-SHA256 o
 
 ## Architecture and data model
 
-The client uses React, TypeScript, Tailwind CSS and Vite. Express serves the API and the built PWA from one origin. The same PostgreSQL schema runs in embedded PGlite for the single-process local installation and in PostgreSQL through a connection pool for deployment. Live updates use server-sent events and PostgreSQL notifications. The dashboard also refreshes periodically.
+The client uses React, TypeScript, Tailwind CSS and Vite. The Worker runs the Express API. MongoDB transactions commit related changes together, and server-sent events refresh active workspaces.
 
 | Source | Responsibility |
 | --- | --- |
 | `client/pages/` | Dashboard, register, inventory, packing, events, scanner, receipt studio, reporting and administration |
 | `client/offline.ts`, `server/build-sw.mjs` | Per-operator IndexedDB snapshots and queues, event manifests, versioned offline application shell |
 | `shared/model.ts` | Domain types, role navigation, tax, promotion and payment calculations |
-| `server/schema.sql`, `server/db.ts` | Relational schema, tenant constraints, row policies, indexes, connection handling and transactions |
+| `server/schema.ts`, `server/db.ts` | MongoDB validation, tenant filters, indexes, connection handling and transactions |
 | `server/operations.ts`, `server/stock.ts`, `server/invoices.ts` | Authorized commands, stock movements, sales, packing, admissions and invoice sequencing |
 | `server/crypto.ts`, `server/gateways.ts`, `server/integrations.ts` | Protected QR payloads, payment reconciliation and queued deliveries |
 | `tests/operations.test.ts` | Regressions for tenant isolation, pricing, stock, authorization, capacity, replay and packing |
 
-Business tables use `tenant_id` and composite keys. Policies check the current transaction’s tenant on reads and writes. The API derives this scope from a hashed, time-limited session. Agency management is separately authorized. Composite unique indexes on tenant and barcode or SKU serve register lookups. Lots and stock movements record batch-level depletion and refunds. A completed sale commits its header, item lines, payments, loyalty update, stock movements, audit record and applicable delivery job together.
+Business collections use `tenant_id` and compound indexes. Scoped queries apply the current tenant to reads and writes. The API derives this scope from a hashed, time-limited session. Agency management is separately authorized. Composite unique indexes on tenant and barcode or SKU serve register lookups. Lots and stock movements record batch-level depletion and refunds. A completed sale commits its header, item lines, payments, loyalty update, stock movements, audit record and applicable delivery job together.
 
 The owner has the financial reports. Managers handle catalog, staff and operations. Cashiers handle sales and returns. Packers verify shipments. Gate scanners validate passes. Floor associates check stock, maintain shelf prices and build carts. On mobile, operational roles enter their scanner workflow directly.
 
@@ -147,7 +127,7 @@ The owner has the financial reports. Managers handle catalog, staff and operatio
 
 Each version-one token has three segments, `tm1.body.signature`. The server derives separate encryption and signing keys from `QR_SECRET` using HMAC-SHA256 with distinct labels. It encrypts the tenant, record ID, purpose and expiry with AES-256-GCM and a fresh 96-bit nonce. The body contains the nonce, 128-bit authentication tag and ciphertext in base64url. The final segment is HMAC-SHA256 of that encoded body.
 
-Verification checks the version and signature in constant time for equal-length signatures, authenticates and decrypts the body, checks its purpose and expiry, and looks up the record under its tenant. A receipt, order or loyalty QR can be read multiple times. A ticket has a stored SHA-256 digest of its issued token. Online gate entry locks the ticket row and records its gate and admission time exactly once. A repeated entry returns the original check-in details. Group admission and remaining tier capacity are checked inside database transactions.
+Verification checks the version and signature in constant time for equal-length signatures, authenticates and decrypts the body, checks its purpose and expiry, and looks up the record under its tenant. A receipt, order or loyalty QR can be read multiple times. A ticket has a stored SHA-256 digest of its issued token. Online gate entry uses a conditional update to record a ticket’s gate and admission time once. A repeated entry returns the original check-in details. Group admission and remaining tier capacity are checked inside database transactions.
 
 The PWA precaches its application assets. An operator can pre-sync event pass hashes, validity times and admission state. A disconnected device records local check-ins and its pending operations together in IndexedDB. Cash checkout also journals an operation before network submission. On reconnect, operations replay with their original IDs. The server locks inventory and recalculates totals before committing. Failed replays stay in the device queue for review.
 
@@ -155,7 +135,7 @@ Two disconnected gates can admit the same pass before either receives the other�
 
 ## Verification and deployment limits
 
-Run `npm test` for the isolated regression suite. Set `MONGODB_TEST_URI` to a disposable MongoDB service to run the owner setup and session tests against MongoDB. The test creates and removes a uniquely named test database. Never use production credentials for tests. Browser verification covered the built service worker, offline cash checkout, offline gate duplicate detection, reconnect sync, receipt QR generation, printing views, inventory batches, the agency console and a mobile viewport. A separate PostgreSQL run verified schema bootstrap, authentication and a concurrent sale retry with one stock deduction.
+Run `npm test` for regression coverage, including tenant isolation, owner permissions, fresh setup and import safeguards. After a production build, run `CHROME_PATH=/path/to/chromium npm run test:browser` to check owner sign-in, refresh, workspace creation and mobile layouts. These tests create and remove isolated databases. Keep production credentials out of the test environment.
 
 Live provider accounts and physical tills, printers, scales and scanners require commissioning with the merchant’s credentials and equipment. Configure the merchant’s tax registration, invoice fields, currency, rates and jurisdictional rules before issuing statutory invoices. The implementation supports tax-exclusive item slabs, including VAT, sales tax, CGST/SGST and IGST presentation. Country-specific e-invoicing submissions require a local integration.
 
