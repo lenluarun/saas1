@@ -79,7 +79,9 @@ test("Workspace install, scheduled snapshot, immediate refresh and revocation wo
     triggers: any[] = [],
     reports: any[] = [];
   let value = "00014",
-    revoked = false,
+    status = 200,
+    pairs = 0,
+    requests = 0,
     sent = 0,
     quota = 1;
   function tab(name: string) {
@@ -156,6 +158,12 @@ test("Workspace install, scheduled snapshot, immediate refresh and revocation wo
     UrlFetchApp: {
       fetch: (_: string, req: any) => {
         const { method, params } = JSON.parse(req.payload);
+        requests++;
+        if (method === "lenlu/pair") pairs++;
+        assert.equal(
+          req.headers.Authorization,
+          "Bearer " + (method === "lenlu/pair" ? "setup" : "test"),
+        );
         const result =
           method === "lenlu/pair"
             ? { token: "test" }
@@ -187,16 +195,27 @@ test("Workspace install, scheduled snapshot, immediate refresh and revocation wo
                   }
                 : {};
         return {
-          getResponseCode: () => (revoked ? 401 : 200),
+          getResponseCode: () => status,
           getContentText: () => JSON.stringify({ result }),
         };
       },
     },
   };
   new Script(
-    googleScript("https://example.invalid", "test", true),
+    googleScript("https://example.invalid", "setup", true),
   ).runInNewContext(context);
-  context.installLenlu();
+  assert.throws(
+    () => context.syncLenlu({ triggerUid: "timer" }),
+    /installLenlu/,
+  );
+  assert.equal(requests, 0);
+  status = 401;
+  assert.throws(() => context.installLenlu(), /Setup code expired/);
+  assert.equal(triggers.length, 0);
+  status = 200;
+  // Reproduce running syncLenlu from the dropdown before install.
+  context.syncLenlu();
+  assert.equal(pairs, 2);
   assert.equal(triggers[0].minutes, 5);
   assert.equal(sent, 1);
   assert.equal(Object.keys(tabs).length, 20);
@@ -208,10 +227,21 @@ test("Workspace install, scheduled snapshot, immediate refresh and revocation wo
   context.refreshLenlu();
   assert.equal(tabs.Products.values[1][0], "00015");
   assert.equal(reports.length, 2);
-  revoked = true;
+  context.installLenlu();
+  assert.equal(pairs, 2);
+  assert.equal(triggers.length, 1);
+  assert.equal(reports.length, 3);
+  status = 503;
+  assert.throws(() => context.syncLenlu({ triggerUid: "timer" }), /HTTP 503/);
+  assert.equal(props.lenluKey, "test");
+  assert.equal(triggers.length, 1);
+  status = 401;
   assert.throws(() => context.syncLenlu(), /disconnected/);
   assert.equal(triggers.length, 0);
   assert.equal(props.lenluKey, undefined);
+  const before = requests;
+  assert.throws(() => context.refreshLenlu(), /fresh private script/);
+  assert.equal(requests, before);
 });
 
 test("DM Sans ticket expands to keep long fields clear of the QR on one page", async () => {
