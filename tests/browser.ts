@@ -373,14 +373,14 @@ try {
       const scale = Math.min(1, 740 / image.width, 510 / image.height);
       const w = Math.round(image.width * scale);
       const h = Math.round(image.height * scale);
-      const draw = () =>
-        context.drawImage(
-          image,
-          Math.floor((800 - w) / 2),
-          Math.floor((600 - h) / 2),
-          w,
-          h,
-        );
+      const draw = context.drawImage.bind(
+        context,
+        image,
+        Math.floor((800 - w) / 2),
+        Math.floor((600 - h) / 2),
+        w,
+        h,
+      ) as () => void;
       draw();
       Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
         configurable: true,
