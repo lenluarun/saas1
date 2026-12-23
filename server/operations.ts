@@ -180,7 +180,7 @@ async function publish(
     payload: payload,
     created_at: new Date(),
     ...(kind === "Email" || kind === "WhatsApp"
-      ? { state: await deliveryState(t, kind) }
+      ? { state: await deliveryState(q, t, kind) }
       : {}),
   });
 }
@@ -860,7 +860,7 @@ export async function perform(
             channel,
             recipient,
             direct
-              ? await deliveryState(t.id, channel)
+              ? await deliveryState(q, t.id, channel)
               : input.draft
                 ? "draft"
                 : "waiting",

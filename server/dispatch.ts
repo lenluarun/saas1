@@ -25,9 +25,24 @@ export const invoiceMessage = (
     "Your itemised PDF is attached.",
   ].join("\n");
 const channel = z.enum(["Email", "WhatsApp"]);
-export async function deliveryState(t: string, kind: string) {
+export async function deliveryState(q: Query, t: string, kind: string) {
   const cfg = await configFor(t);
-  if (kind === "Email" && cfg.GOOGLE_MAIL === "1") return "google";
+  if (kind === "Email" && cfg.GOOGLE_MAIL === "1") {
+    // A write conflict with disconnect forces a retry. No queued mail can
+    // slip between revocation and pairing a different Google account.
+    const [active] = await q.change(
+      "integrations",
+      {
+        "workspace.active": true,
+        "workspace.mail": true,
+        "workspace.expires": { $gt: new Date() },
+      },
+      { $inc: { "workspace.queueRevision": 1 } },
+    );
+    if (!active)
+      throw Error("Google mail disconnected. Review the sender in Settings.");
+    return "google";
+  }
   if (
     kind === "Email"
       ? cfg.SMTP_URL && cfg.MAIL_FROM
@@ -264,7 +279,7 @@ dispatch.post("/:event", async (req, res) => {
           r.id,
           a.channel,
           a.to,
-          a.direct ? await deliveryState(t.id, a.channel) : "waiting",
+          a.direct ? await deliveryState(q, t.id, a.channel) : "waiting",
         );
       } else {
         const [job] = await q.find("outbox", {
@@ -290,7 +305,7 @@ dispatch.post("/:event", async (req, res) => {
           )
             throw Error("Remove used or expired passes from the waiting list.");
           if (!states.has(job.kind))
-            states.set(job.kind, await deliveryState(t.id, job.kind));
+            states.set(job.kind, await deliveryState(q, t.id, job.kind));
           state = states.get(job.kind)!;
         }
         const changed = await q.change(
@@ -352,7 +367,7 @@ export async function buyerDelivery(req: Request, res: Response) {
         ? buyer.email
         : r.answers?.[r.questions?.findIndex((f: any) => f.type === "tel")];
     if (!to) throw Error("No mobile number registered on this ticket");
-    const state = await deliveryState(t, kind);
+    const state = await deliveryState(q, t, kind);
     const [prior] = r.job ? await q.find("outbox", { id: r.job }) : [];
     if (
       prior &&

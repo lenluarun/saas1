@@ -147,6 +147,16 @@ export async function initialize(db: Db, preserveExistingValidators = false) {
     await db
       .collection(table)
       .createIndex(Object.fromEntries(index.split(" ").map((k) => [k, 1])));
+  for (const key of ["workspace.hash", "workspace.setup"])
+    await db
+      .collection("integrations")
+      .createIndex({ [key]: 1 }, { sparse: true });
+  await db
+    .collection("outbox")
+    .createIndex({ tenant_id: 1, kind: 1, state: 1 });
+  await db
+    .collection("outbox")
+    .createIndex({ tenant_id: 1, created_at: -1, _id: -1 });
   await db
     .collection("staff")
     .createIndex({ username: 1 }, { unique: true, sparse: true });

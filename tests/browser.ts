@@ -728,7 +728,7 @@ try {
   await card.getByText("Issue ticket").click();
   await dialog.getByLabel("Ticket holder").fill("Direct email");
   await dialog.getByLabel("Meal").selectOption("Standard");
-  await dialog.getByLabel("Delivery", { exact: true }).selectOption("Email");
+  await dialog.getByLabel("Delivery").selectOption("Email");
   await dialog.getByLabel("PDF delivery").selectOption("direct");
   await dialog.getByLabel("Recipient").fill("direct@example.invalid");
   const send = dialog.getByRole("button", { name: "Issue and send PDF" });
@@ -765,7 +765,7 @@ try {
   assert.equal(extra.status(), 200);
   await card.getByText("View tickets").click();
   await dialog.getByText("Send PDF or change recipient").click();
-  await dialog.getByLabel("Via", { exact: true }).selectOption("WhatsApp");
+  await dialog.getByLabel("Via").selectOption("WhatsApp");
   await dialog.getByLabel("Recipient", { exact: true }).fill("9876543210");
   shop.once("dialog", (prompt) => prompt.accept());
   await dialog.getByText("Send directly via WhatsApp Business").click();

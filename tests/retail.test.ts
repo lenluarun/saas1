@@ -813,6 +813,11 @@ test("store signup, tenant boundaries, device queue, GST, loyalty, PDFs, branche
     password: credentials.password,
   });
   await rpc(conn, "tools/list", {}, 401);
+  const stopped = await db
+    .collection("outbox")
+    .findOne({ tenant_id: tenant.id, id: googleLetter.job });
+  assert.equal(stopped?.state, "failed");
+  assert.equal(stopped?.lease, undefined);
   await action(owner, user.id, "starter", { confirm: tenant.id });
   await action(owner, user.id, "refund", { id: sold.id });
   const refreshed = await data(owner);

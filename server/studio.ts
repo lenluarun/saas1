@@ -88,8 +88,8 @@ export function studioRoutes() {
       z.string()
         .regex(/^[1-9]\d{6,14}$/)
         .parse(to);
-    const state = await deliveryState(t.id, kind);
     await transaction(t.id, async (q) => {
+      const state = await deliveryState(q, t.id, kind);
       const [b] = await q.find("bills", {
         id,
         version,
