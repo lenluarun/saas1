@@ -116,9 +116,21 @@ const tools = [
     description: "Record a successful Sheets snapshot.",
     inputSchema: {
       type: "object",
-      properties: { book: { type: "string" } },
+      properties: {
+        book: { type: "string" },
+        folder: { type: "string" },
+        counts: {
+          type: "object",
+          additionalProperties: { type: "integer", minimum: 0 },
+        },
+      },
       required: ["book"],
     },
+  },
+  {
+    name: "sync_failed",
+    description: "Report that the scheduled script could not finish.",
+    inputSchema: { type: "object", properties: {} },
   },
 ];
 export const workspace = Router();
@@ -146,6 +158,10 @@ workspace.get("/", async (_req, res) => {
     mail: w?.mail,
     book: w?.book,
     synced: w?.synced,
+    folder: w?.folder,
+    counts: w?.counts,
+    lastFailure: w?.lastFailure,
+    pendingUntil: w?.setup ? w.until : undefined,
     expires: w?.expires,
     lastSeen: w?.lastSeen,
     pending: !!w?.setup && w.until > new Date(),
@@ -269,16 +285,54 @@ async function company(id: string) {
 async function runTool(name: string, args: any, t: any, w: any) {
   const tenant_id = t.id;
   if (name === "read_sheet") return sheet(t, args);
+  if (name === "sync_failed") {
+    await query.change(
+      "integrations",
+      { tenant_id, "workspace.hash": w.hash },
+      { $set: { "workspace.lastFailure": new Date() } },
+    );
+    return { ok: true };
+  }
   if (name === "sync_complete") {
     const book = z
       .string()
       .regex(/^[a-zA-Z0-9_-]{10,120}$/)
       .parse(args.book);
-    await query.change(
+    const folder = z
+      .string()
+      .regex(/^[a-zA-Z0-9_-]{10,120}$/)
+      .optional()
+      .parse(args.folder);
+    const counts = z
+      .object(
+        Object.fromEntries(
+          Object.keys(datasets).map((k) => [
+            k,
+            z.number().int().min(0).max(10000000),
+          ]),
+        ),
+      )
+      .strict()
+      .optional()
+      .parse(args.counts);
+    const [updated] = await query.change(
       "integrations",
-      { tenant_id, "workspace.hash": w.hash },
-      { $set: { "workspace.book": book, "workspace.synced": new Date() } },
+      {
+        tenant_id,
+        "workspace.hash": w.hash,
+        $or: [{ "workspace.book": book }, { "workspace.book": null }],
+      },
+      {
+        $set: {
+          "workspace.book": book,
+          "workspace.synced": new Date(),
+          ...(folder ? { "workspace.folder": folder } : {}),
+          ...(counts ? { "workspace.counts": counts } : {}),
+        },
+        $unset: { "workspace.lastFailure": "" },
+      },
     );
+    if (!updated) throw Error("Check your workbook");
     return { ok: true };
   }
   if (!w.mail) throw Error("Mail is disabled");

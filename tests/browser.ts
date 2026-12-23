@@ -228,6 +228,9 @@ try {
     password,
   }))
     await shop.fill("input[name=" + key + "]", value);
+  const catalogChoice = shop.getByLabel("Start with 50 grocery products");
+  assert.equal(await catalogChoice.isChecked(), false);
+  await catalogChoice.check();
   await shop.getByRole("button", { name: "Create business account" }).click();
   await shop.locator(".producttile").first().waitFor();
   assert.equal(await shop.locator(".producttile").count(), 50);

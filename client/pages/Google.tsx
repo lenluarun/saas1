@@ -12,7 +12,10 @@ export function Google() {
     [copied, C] = useState(false);
   const load = async () => {
     try {
-      I(await api("/workspace"));
+      const status = await api("/workspace");
+      I(status);
+      if (!status.pending) S("");
+      E("");
       await refresh();
     } catch (e: any) {
       E(e.message);
@@ -21,6 +24,16 @@ export function Google() {
   useEffect(() => {
     void load();
   }, []);
+  useEffect(() => {
+    if (!info.pending && !(info.active && !info.synced)) return;
+    const timer = setInterval(() => {
+      if (!document.hidden) void load();
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [info.pending, info.active, info.synced]);
+  const overdue =
+    info.active &&
+    Date.now() - Date.parse(info.lastSeen || info.synced) > 65 * 60000;
   return (
     <section className="card compact pad">
       <h2>Google Workspace</h2>
@@ -45,6 +58,48 @@ export function Google() {
             · Expires {new Date(info.expires).toLocaleDateString()}
           </p>
         )}
+        {info.pending && (
+          <p>
+            Run installLenlu by{" "}
+            {new Date(info.pendingUntil).toLocaleTimeString()}. This page checks
+            automatically.
+          </p>
+        )}
+        {info.lastSeen && (
+          <p>Last contact {new Date(info.lastSeen).toLocaleString()}</p>
+        )}
+        {(overdue || info.lastFailure) && (
+          <p role="alert" className="error">
+            {info.lastFailure
+              ? "The last script run reported a problem."
+              : "No recent sync signal."}{" "}
+            Check Executions in Apps Script and run refreshLenlu to try again.
+          </p>
+        )}
+        {info.counts && (
+          <details>
+            <summary>
+              {Object.keys(info.counts).length} data tabs and Summary synced
+            </summary>
+            <div className="integrationgrid">
+              {Object.entries(info.counts).map(([name, n]) => (
+                <p key={name}>
+                  {name} · {Number(n).toLocaleString("en-IN")}
+                </p>
+              ))}
+            </div>
+          </details>
+        )}
+        {info.folder && (
+          <a
+            className="btn"
+            target="_blank"
+            rel="noreferrer"
+            href={"https://drive.google.com/drive/folders/" + info.folder}
+          >
+            Open Drive folder
+          </a>
+        )}
         {info.book && (
           <a
             className="btn"
@@ -64,6 +119,12 @@ export function Google() {
         stock, sales, invoices and activity. The workbook contains customer
         contact details. Keep it private and use a dedicated Google account.
       </p>
+      {info.active && (
+        <p>
+          Run refreshLenlu in the latest script for an immediate snapshot.
+          Replacing a connection stops pending Google deliveries.
+        </p>
+      )}
       <form
         className="form mt"
         onSubmit={async (e) => {
@@ -173,8 +234,8 @@ export function Google() {
             Drive folder.
           </p>
           <p>
-            3. Check the connection above. Run <b>stopLenlu</b> in Apps Script
-            when disconnecting to remove the scheduled trigger.
+            3. Check for 19 tabs and Summary above. Run <b>stopLenlu</b> in Apps
+            Script when disconnecting to remove the scheduled trigger.
           </p>
         </div>
       )}
