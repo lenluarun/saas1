@@ -1,6 +1,8 @@
+import { ticketNumber } from "../../shared/tickets";
+import { confirmPdf, recipient, sendWaiting } from "./direct";
 import { useEffect, useState } from "react";
 import { api } from "../offline";
-import { download, useWS } from "../ui";
+import { csv, download, useWS } from "../ui";
 import type { EventRow } from "../../shared/model";
 
 type Ticket = {
@@ -23,7 +25,8 @@ type Ticket = {
   job?: string;
   to?: string;
   channel?: string;
-  fields: { label: string; value: string }[];
+  providerStatus?: string;
+  fields: { label: string; value: string; type?: string }[];
 };
 const date = (s?: string) =>
   s
@@ -49,6 +52,7 @@ export function GuestList({ event }: { event: EventRow }) {
     path = "/dispatch/" + event.id;
   const [rows, list] = useState<Ticket[]>([]),
     [view, select] = useState("All"),
+    [limit, setLimit] = useState(50),
     [search, find] = useState(""),
     [busy, setBusy] = useState(true),
     [msg, message] = useState(""),
@@ -124,12 +128,21 @@ export function GuestList({ event }: { event: EventRow }) {
         if (!response.ok) throw Error((await response.json()).error);
         download("Ticket-" + items[0].number + ".pdf", await response.blob());
       } else {
-        await api(path, data);
+        const result = await api(path, data);
+        if (extra.direct && !result.queued)
+          await sendWaiting(
+            path,
+            items[0].id,
+            String(extra.channel),
+            String(extra.to),
+          );
         review([]);
         message(
-          action === "send"
-            ? items.length +
-                " delivery requests queued. See Delivery for status."
+          action === "send" || extra.direct
+            ? (items.length === 1
+                ? "PDF queued."
+                : items.length + " delivery requests queued.") +
+                " See Delivery for status."
             : action === "stage"
               ? "Added to waiting list."
               : "List updated.",
@@ -143,11 +156,7 @@ export function GuestList({ event }: { event: EventRow }) {
     }
   }
   function card(r: Ticket) {
-    const email = r.fields.find((f) => f.value?.includes("@"))?.value || "",
-      phone =
-        r.fields.find((f) => /^[+\d][\d ()-]{6,24}$/.test(f.value))?.value ||
-        "";
-    const to = r.to || r.recipient || email || phone || "";
+    const to = r.to || r.recipient;
     const canSend =
       !r.used_at && Date.parse(event.ends_at) > Date.now() && !event.deleted_at;
     return (
@@ -188,7 +197,7 @@ export function GuestList({ event }: { event: EventRow }) {
           </details>
         )}
         <small>
-          {[r.channel, to, r.state && statuses[r.state]]
+          {[r.channel, to, r.providerStatus || (r.state && statuses[r.state])]
             .filter(Boolean)
             .join(" · ")}
         </small>
@@ -241,58 +250,27 @@ export function GuestList({ event }: { event: EventRow }) {
           !["pending", "google", "sending", "leased"].includes(
             r.state || "",
           ) && (
-            <details>
-              <summary>
-                {r.state === "waiting"
-                  ? "Change recipient"
-                  : "Prepare PDF delivery"}
-              </summary>
-              <form
-                className="form mt"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const form = new FormData(e.currentTarget);
-                  void act("stage", [r], {
-                    to: form.get("to"),
-                    channel: form.get("channel"),
-                  });
-                }}
-              >
-                <label>
-                  Via
-                  <select
-                    name="channel"
-                    defaultValue={
-                      to && !to.includes("@") ? "WhatsApp" : "Email"
-                    }
-                    onChange={(e) => {
-                      const input = e.target.form?.elements.namedItem(
-                        "to",
-                      ) as HTMLInputElement;
-                      input.value =
-                        e.target.value === "WhatsApp"
-                          ? phone
-                          : email || r.recipient;
-                    }}
-                  >
-                    <option>Email</option>
-                    <option>WhatsApp</option>
-                  </select>
-                </label>
-                <label>
-                  Recipient
-                  <input name="to" required defaultValue={to} />
-                </label>
-                <button className="btn">Add to waiting list</button>
-              </form>
-            </details>
+            <TicketRecipient
+              key={r.job || r.id}
+              ticket={r}
+              busy={busy}
+              submit={(channel, address, direct) =>
+                void act("stage", [r], {
+                  channel,
+                  to: address,
+                  direct,
+                  confirmed: direct,
+                })
+              }
+            />
           )}
       </article>
     );
   }
+  const visible = shown.slice(0, limit);
   const gates = new Map<string, Map<string, Ticket[]>>();
   if (view === "Entered")
-    for (const r of shown) {
+    for (const r of visible) {
       const g = r.gate || "Gate unavailable",
         u =
           (r.scanner || "Scanner not recorded") +
@@ -347,6 +325,7 @@ export function GuestList({ event }: { event: EventRow }) {
                 key={name}
                 className={"btn " + (view === name ? "primary" : "")}
                 onClick={() => {
+                  setLimit(50);
                   select(name);
                   message("");
                 }}
@@ -360,12 +339,44 @@ export function GuestList({ event }: { event: EventRow }) {
               aria-label="Search tickets"
               placeholder="Name, ticket, gate or scanner"
               value={search}
-              onChange={(e) => find(e.target.value)}
+              onChange={(e) => {
+                setLimit(50);
+                find(e.target.value);
+              }}
             />
             <button className="btn" disabled={busy} onClick={reload}>
               Refresh
             </button>
           </div>
+          {view === "Entered" && shown.length > 0 && (
+            <button
+              className="btn"
+              onClick={() =>
+                csv("attendance.csv", [
+                  [
+                    "Event",
+                    "Ticket",
+                    "Gate",
+                    "Admitted",
+                    "Scanner",
+                    "Admission (IST)",
+                    "Synced (IST)",
+                  ],
+                  ...shown.map((r) => [
+                    event.name,
+                    ticketNumber(r.id),
+                    r.gate,
+                    r.admit,
+                    r.scanner,
+                    date(r.used_at),
+                    date(r.reported_at),
+                  ]),
+                ])
+              }
+            >
+              Export attendance ({shown.length})
+            </button>
+          )}
           {view === "Waiting list" && (
             <div className="guest">
               <small>
@@ -403,9 +414,117 @@ export function GuestList({ event }: { event: EventRow }) {
                   ))}
                 </section>
               ))
-            : shown.map(card)}
+            : visible.map(card)}
+          {visible.length < shown.length && (
+            <button className="btn" onClick={() => setLimit(limit + 50)}>
+              Show more tickets ({visible.length} of {shown.length})
+            </button>
+          )}
         </>
       )}
     </div>
+  );
+}
+
+function TicketRecipient({
+  ticket: r,
+  busy,
+  submit,
+}: {
+  ticket: Ticket;
+  busy: boolean;
+  submit: (channel: string, to: string, direct: boolean) => void;
+}) {
+  const { d } = useWS();
+  const [channel, setChannel] = useState(
+    r.channel ||
+      (r.recipient && !r.recipient.includes("@") ? "WhatsApp" : "Email"),
+  );
+  const [error, setError] = useState("");
+  const wa = channel === "WhatsApp";
+  const value =
+    r.channel === channel && r.to
+      ? wa
+        ? "+" + r.to
+        : r.to
+      : r.recipient && r.recipient.includes("@") !== wa
+        ? r.recipient
+        : r.fields.find((f) => f.type === (wa ? "tel" : "email"))?.value || "";
+  return (
+    <details>
+      <summary>Send PDF or change recipient</summary>
+      <form
+        className="form mt"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const direct =
+            (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") ===
+            "direct";
+          setError("");
+          try {
+            const address = recipient(
+              channel,
+              String(new FormData(e.currentTarget).get("to")),
+            );
+            if (
+              direct &&
+              !confirmPdf(
+                "ticket " + r.number + (r.state === "sent" ? " again" : ""),
+                channel,
+                address,
+              )
+            )
+              return;
+            submit(channel, address, direct);
+          } catch (e) {
+            setError((e as Error).message);
+          }
+        }}
+      >
+        <label>
+          Via
+          <select
+            value={channel}
+            onChange={(e) => {
+              setChannel(e.target.value);
+              setError("");
+            }}
+          >
+            <option>Email</option>
+            <option value="WhatsApp">WhatsApp Business</option>
+          </select>
+        </label>
+        <label>
+          Recipient
+          <input
+            name="to"
+            key={channel}
+            type={wa ? "tel" : "email"}
+            required
+            defaultValue={value}
+          />
+        </label>
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="actions wrap">
+          <button disabled={busy} className="btn" value="stage">
+            Add to waiting list
+          </button>
+          <button
+            disabled={busy || !d.integrations[channel]}
+            className="btn primary"
+            value="direct"
+          >
+            Send directly via {wa ? "WhatsApp Business" : "email"}
+          </button>
+        </div>
+        {!d.integrations[channel] && (
+          <small>Connect a sender in Settings → PDF delivery.</small>
+        )}
+      </form>
+    </details>
   );
 }
