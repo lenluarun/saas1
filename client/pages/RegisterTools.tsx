@@ -39,7 +39,7 @@ export function CameraItem({
 }) {
   const { d, close } = useWS(),
     video = useRef<HTMLVideoElement>(null),
-    [mode, M] = useState("Barcode"),
+    [mode, M] = useState("Auto"),
     [code, C] = useState(""),
     [error, E] = useState(""),
     [on, O] = useState(false);
@@ -47,13 +47,14 @@ export function CameraItem({
   accept.current = (s) => {
     if (!s.trim()) return false;
     if (onCode) {
-      onCode(mode === "QR" && s.startsWith("item:") ? s.slice(5) : s);
+      onCode(mode !== "Barcode" && s.startsWith("item:") ? s.slice(5) : s);
       return true;
     }
-    const p = d.products.find((p) =>
-      mode === "QR"
-        ? itemQR(p) === s || p.barcode === s
-        : p.barcode === s || p.sku === s,
+    const p = d.products.find(
+      (p) =>
+        p.barcode === s ||
+        (mode !== "Barcode" && itemQR(p) === s) ||
+        (mode !== "QR" && p.sku === s),
     );
     if (!p) {
       E("No matching item");
@@ -82,7 +83,7 @@ export function CameraItem({
             if (result && !done && !closed) {
               const text = result.getText();
               const qr = result.getBarcodeFormat() === 11;
-              if ((mode === "QR") !== qr) return;
+              if (mode !== "Auto" && (mode === "QR") !== qr) return;
               done = accept.current(text);
             }
           },
@@ -108,6 +109,7 @@ export function CameraItem({
         <label>
           Code type
           <select value={mode} onChange={(e) => M(e.target.value)}>
+            <option value="Auto">Auto · barcode or QR</option>
             <option>Barcode</option>
             <option>QR</option>
           </select>

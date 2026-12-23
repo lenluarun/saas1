@@ -1,3 +1,4 @@
+import { billAmount, upiUri } from "../shared/model";
 import { billToken } from "./digital";
 import express from "express";
 import { z } from "zod";
@@ -8,12 +9,16 @@ import { invoiceNumber } from "./invoices";
 const small = z.string().trim().min(1).max(160);
 const item = z.object({
   label: small,
+  discount: z.number().min(0).max(100).optional(),
   quantity: z.number().positive().max(10000),
   price: z.number().int().min(0).max(100000000),
   tax: z.number().min(0).max(100),
 });
 const document = z.object({
   title: small,
+  coupon: z.string().trim().toUpperCase().max(32).optional(),
+  couponPercent: z.number().optional(),
+  merchantUpi: z.boolean().optional(),
   customer: small,
   address: z.string().max(500),
   date: z.string().date(),
@@ -79,10 +84,15 @@ export function studioRoutes() {
       d = a.document;
     if (d.due < d.date)
       throw Error("Due date must be on or after the bill date");
-    const total = d.items.reduce((sum, l) => {
-      const net = Math.round(l.price * l.quantity);
-      return sum + net + Math.round((net * l.tax) / 100);
-    }, 0);
+    if (d.coupon && d.coupon !== tenant.brand.couponCode)
+      throw Error("Unknown coupon code");
+    d.couponPercent = d.coupon ? tenant.brand.couponPercent || 0 : 0;
+    const { total } = billAmount(d.items, d.couponPercent);
+    if (d.merchantUpi) {
+      if (!tenant.brand.upi)
+        throw Error("Set your merchant UPI ID in Settings");
+      d.payment = total ? upiUri(tenant, total) : "";
+    }
     if (total > 2147483647)
       throw Error("Bill total exceeds the supported limit");
     const row = await transaction(tenant.id, async (q) => {

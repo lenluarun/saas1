@@ -1,3 +1,4 @@
+import { ReplaceCatalog } from "./Enrollment";
 import { CameraItem, Codes, ImportItems } from "./RegisterTools";
 import { useEffect, useState } from "react";
 import {
@@ -82,11 +83,23 @@ export function ProductForm({ p, code }: { p?: Product; code?: string }) {
         { name: "category", label: "Category", value: p?.category || "Pantry" },
         {
           name: "price",
-          label: "Unit price (" + (d.tenant.brand.currency || "INR") + ")",
+          label:
+            "Selling price before tax (" +
+            (d.tenant.brand.currency || "INR") +
+            ")",
           type: "number",
           step: ".01",
           min: 0,
           value: p ? p.price / 100 : "",
+        },
+        {
+          name: "regular",
+          label: "Regular price before tax (INR)",
+          type: "number",
+          step: ".01",
+          min: 0,
+          required: false,
+          value: p?.regular ? p.regular / 100 : "",
         },
         { name: "unit", label: "Unit", options: ["ea", "kg"], value: p?.unit },
         {
@@ -160,6 +173,7 @@ export function ProductForm({ p, code }: { p?: Product; code?: string }) {
           stock: +v.stock,
           reorder: +v.reorder,
           price: Math.round(v.price * 100),
+          regular: Math.round((v.regular || v.price) * 100),
           tax: Math.round(v.tax * 100),
           promo:
             v.promo === "Bundle"
@@ -330,6 +344,11 @@ export function Inventory() {
             Scan to add or edit
           </button>
         )}
+        {d.testCatalog && d.user.role === "owner" && (
+          <button className="btn" onClick={() => modal(<ReplaceCatalog />)}>
+            Starter catalog
+          </button>
+        )}
         {edit && (
           <button className="btn" onClick={() => modal(<ImportItems />)}>
             Import items
@@ -422,7 +441,12 @@ export function Inventory() {
                       QR / copy codes
                     </button>
                   </td>
-                  <td>{money(p.price)}</td>
+                  <td>
+                    {money(p.price)}{" "}
+                    {p.regular && p.regular > p.price ? (
+                      <s>{money(p.regular)}</s>
+                    ) : null}
+                  </td>
                   <td>
                     <span
                       className={
@@ -1015,6 +1039,19 @@ function Issue({ ev }: { ev: EventRow }) {
             ? "Present at entry."
             : "Ticket queued for " + delivery + " delivery."}
         </p>
+        <a
+          className="btn noprint"
+          href={
+            "mailto:?subject=" +
+            encodeURIComponent(ev.name + " ticket") +
+            "&body=" +
+            encodeURIComponent(
+              "Your private entry pass: " + location.origin + "/pass/" + token,
+            )
+          }
+        >
+          Email ticket link
+        </a>
         <button className="btn noprint" onClick={() => print()}>
           Print / save pass
         </button>

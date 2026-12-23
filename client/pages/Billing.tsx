@@ -1,3 +1,10 @@
+import { Share } from "./Share";
+import {
+  billAmount,
+  invoiceSummary,
+  upiUri,
+  type InvoiceLine as Line,
+} from "../../shared/model";
 import { Publisher } from "../Publisher";
 import { useEffect, useState } from "react";
 import {
@@ -14,7 +21,7 @@ import {
 import { api } from "../offline";
 import { Head, CardHead, useWS, Empty } from "../ui";
 import { QR } from "./Receipts";
-type Line = { label: string; quantity: number; price: number; tax: number };
+
 type BillDoc = {
   title: string;
   customer: string;
@@ -26,6 +33,9 @@ type BillDoc = {
   items: Line[];
   notes: string;
   payment: string;
+  merchantUpi?: boolean;
+  coupon?: string;
+  couponPercent?: number;
 };
 type Bill = {
   token?: string;
@@ -37,16 +47,6 @@ type Bill = {
   total: number;
 };
 const today = () => new Date().toISOString().slice(0, 10);
-const totals = (lines: Line[]) =>
-  lines.reduce(
-    (r, l) => {
-      const price = Math.round(l.price * l.quantity);
-      r.net += price;
-      r.tax += Math.round((price * l.tax) / 100);
-      return r;
-    },
-    { net: 0, tax: 0 },
-  );
 const format = (v: number, c: string) =>
   new Intl.NumberFormat("en-IN", { style: "currency", currency: c }).format(
     v / 100,
@@ -62,7 +62,7 @@ function PrintBill({
   refno: string;
   tenant: any;
 }) {
-  const s = totals(doc.items);
+  const s = billAmount(doc.items, doc.couponPercent);
   return (
     <article
       className={"billpaper printarea bill-" + doc.template.toLowerCase()}
@@ -101,37 +101,41 @@ function PrintBill({
             <tr key={i}>
               <td>
                 {l.label || "Item description"}
-                <small>{format(l.price, doc.currency)} / unit</small>
+                <small>
+                  {format(l.price, doc.currency)} / unit{" "}
+                  {l.discount ? " · " + l.discount + "% off" : ""}
+                </small>
               </td>
               <td>{l.quantity}</td>
               <td>{l.tax}%</td>
-              <td>{format(Math.round(l.quantity * l.price), doc.currency)}</td>
+              <td>{format(s.items[i].total, doc.currency)}</td>
             </tr>
           ))}
         </tbody>
       </table>
       <div className="billtotal">
-        <div>
-          Subtotal <b>{format(s.net, doc.currency)}</b>
-        </div>
-        <div>
-          Tax <b>{format(s.tax, doc.currency)}</b>
-        </div>
-        <strong>
-          Total <b>{format(s.net + s.tax, doc.currency)}</b>
-        </strong>
+        {invoiceSummary(
+          { ...s, coupon: doc.coupon },
+          tenant.brand.taxSystem || "Tax",
+        ).map(([label, amount]) =>
+          label === "Total" ? (
+            <strong key={label}>
+              {label} <b>{format(amount, doc.currency)}</b>
+            </strong>
+          ) : (
+            <div key={label}>
+              {label} <b>{format(amount, doc.currency)}</b>
+            </div>
+          ),
+        )}
       </div>
       {doc.notes && <p className="billnotes">{doc.notes}</p>}
       {doc.payment && (
         <div className="payqr">
           <QR value={doc.payment} size={108} />
           <div>
-            <b>
-              {canPay && s.net + s.tax > 0
-                ? "Scan to pay"
-                : "View digital bill"}
-            </b>
-            <small>{format(s.net + s.tax, doc.currency)}</small>
+            <b>{canPay && s.total > 0 ? "Scan to pay" : "View digital bill"}</b>
+            <small>{format(s.total, doc.currency)}</small>
           </div>
         </div>
       )}
@@ -174,6 +178,7 @@ export function Billing() {
             items: [{ label: "", quantity: 1, price: 0, tax: 0 }],
             notes: d.tenant.brand.footer || "",
             payment: "",
+            merchantUpi: !!d.tenant.brand.upi,
           },
     );
   }
@@ -274,6 +279,20 @@ export function Billing() {
         </section>
       </>
     );
+  const saved =
+    selected && JSON.stringify(doc) === JSON.stringify(selected.document);
+  const percent = saved
+    ? doc.couponPercent
+    : doc.coupon && doc.coupon === d.tenant.brand.couponCode
+      ? d.tenant.brand.couponPercent
+      : 0;
+  const amount = billAmount(doc.items, percent);
+  const destination =
+    doc.merchantUpi && !saved && d.tenant.brand.upi
+      ? amount.total
+        ? upiUri(d.tenant, amount.total)
+        : ""
+      : doc.payment;
   return (
     <>
       <Head
@@ -392,6 +411,19 @@ export function Billing() {
                   onChange={(e) => item(i, { label: e.target.value })}
                 />
               </label>
+              <label>
+                Product discount (%)
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step=".01"
+                  value={l.discount || 0}
+                  onChange={(e) =>
+                    item(i, { discount: Number(e.target.value) })
+                  }
+                />
+              </label>
               <div className="inlinefields">
                 <label>
                   Quantity
@@ -463,20 +495,43 @@ export function Billing() {
             <Plus size={14} />
             Add line
           </button>
-          <label>
-            Payment QR destination
-            <input
-              placeholder="https://… or upi://pay?pa=…"
-              value={doc.payment}
-              onChange={(e) => update("payment", e.target.value)}
-            />
-            <small>
-              Leave blank to print the digital bill QR after saving. A custom QR
-              sends payment directly to the destination entered here.
-              {!d.integrations["Digital bills (Razorpay)"] &&
-                " Online payment on digital bills requires Razorpay."}
-            </small>
-          </label>
+          {d.tenant.brand.couponCode && (
+            <label>
+              Coupon code
+              <input
+                value={doc.coupon || ""}
+                onChange={(e) => update("coupon", e.target.value.toUpperCase())}
+              />
+            </label>
+          )}
+          {d.tenant.brand.upi && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={!!doc.merchantUpi}
+                onChange={(e) =>
+                  D({ ...doc, merchantUpi: e.target.checked, payment: "" })
+                }
+              />
+              Use merchant UPI · {d.tenant.brand.upi}
+            </label>
+          )}
+          {!doc.merchantUpi && (
+            <label>
+              Payment QR destination
+              <input
+                placeholder="https://… or upi://pay?pa=…"
+                value={doc.payment}
+                onChange={(e) => update("payment", e.target.value)}
+              />
+              <small>
+                Leave blank to print the digital bill QR after saving. A custom
+                QR sends payment directly to the destination entered here.
+                {!d.integrations["Digital bills (Razorpay)"] &&
+                  " Online payment on digital bills requires Razorpay."}
+              </small>
+            </label>
+          )}
           <label>
             Notes
             <textarea
@@ -492,18 +547,33 @@ export function Billing() {
         </form>
         <div className="billpreview">
           <PrintBill
-            canPay={!!doc.payment || d.integrations["Digital bills (Razorpay)"]}
+            canPay={
+              !selected?.paid_at &&
+              (!!destination || d.integrations["Digital bills (Razorpay)"])
+            }
             doc={{
               ...doc,
-              payment:
-                doc.payment ||
-                (selected?.token
-                  ? location.origin + "/bill/" + selected.token
-                  : ""),
+              couponPercent: percent,
+              payment: selected?.paid_at
+                ? ""
+                : destination ||
+                  (selected?.token
+                    ? location.origin + "/bill/" + selected.token
+                    : ""),
             }}
             refno={selected?.reference || "DRAFT"}
             tenant={d.tenant}
           />
+          {saved && selected?.token && (
+            <div className="card pad noprint">
+              <Share
+                path={"bill/" + selected.token}
+                reference={selected.reference}
+                total={selected.total}
+                seller={d.tenant.name}
+              />
+            </div>
+          )}
         </div>
       </div>
     </>
@@ -727,10 +797,14 @@ export function DigitalBill({ token }: { token: string }) {
       {data && (
         <>
           <PrintBill
-            canPay={data.canPay}
+            canPay={!data.paid_at && (data.canPay || !!data.document.payment)}
             doc={{
               ...data.document,
-              payment: data.canPay ? location.origin + "/bill/" + token : "",
+              payment:
+                data.paid_at || !data.total
+                  ? ""
+                  : data.document.payment ||
+                    (data.canPay ? location.origin + "/bill/" + token : ""),
             }}
             refno={data.reference}
             tenant={data.tenant}
@@ -740,11 +814,25 @@ export function DigitalBill({ token }: { token: string }) {
               ? "Paid"
               : !data.total
                 ? "No payment due"
-                : data.canPay
-                  ? "Awaiting payment"
-                  : "Contact the merchant for payment options."}
+                : data.document.payment
+                  ? "Confirm direct payment with the merchant."
+                  : data.canPay
+                    ? "Awaiting payment"
+                    : "Contact the merchant for payment options."}
           </strong>
-          {data.canPay && (
+          <a
+            className="btn"
+            href={"/api/public/bill/" + token + "/pdf"}
+            download
+          >
+            Download PDF
+          </a>
+          {!data.paid_at && data.document.payment?.startsWith("upi://") && (
+            <a className="btn primary" href={data.document.payment}>
+              Pay in UPI app
+            </a>
+          )}
+          {data.canPay && !data.document.payment && (
             <button
               className="btn primary"
               disabled={busy}

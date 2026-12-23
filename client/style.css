@@ -2056,3 +2056,29 @@ td small,
   color: #161619;
   border-color: #cab971;
 }
+
+/* Register and phone scanner */
+.pairbox {display:flex; gap:24px; align-items:center; flex-wrap:wrap; margin-bottom:16px}
+.pairbox > div {flex:1; min-width:190px}
+.pairbox .btn {margin:8px}
+.producttile img.thumb {object-fit:contain; background:white; padding:6px}
+.producttile s, .cart small, .form small {color:var(--muted)}
+.producttile span {flex-wrap:wrap; gap:3px}
+.memberbox {gap:8px}
+.memberbox select {min-width:0; max-width:100%}
+.cartjump {display:none}
+@media(min-width: 901px){
+  .posgrid .cart {position:sticky;top:76px;max-height:calc(100dvh - 92px);overflow:auto}
+}
+@media(max-width: 900px){
+  .cartjump {display:flex;position:sticky;bottom:12px;z-index:3;box-shadow:0 4px 14px #0002}
+  .cart {scroll-margin-top:76px}
+  .productgrid {grid-template-columns:repeat(auto-fill,minmax(min(138px,45%),1fr))}
+  .stepper button {padding:7px}
+  .cartitem {flex-wrap:wrap}
+  .cartitem>div:first-child{flex:1;min-width:110px}
+}
+.login {min-height:100dvh;height:auto;padding:24px 0}
+.login .card {width:min(94vw,420px);padding:clamp(18px,5vw,32px)}
+.login .tabs a {flex:1}
+.login .check input {flex-shrink:0}

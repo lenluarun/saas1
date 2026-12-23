@@ -1,3 +1,5 @@
+import { Share } from "./Share";
+import { invoiceSummary } from "../../shared/model";
 import { Publisher } from "../Publisher";
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
@@ -54,26 +56,6 @@ export function Paper({
   const currency = tenant.brand.currency || "INR",
     format = (n: number) => money(n, 2, currency),
     regime = tenant.brand.taxSystem || "Sales tax";
-  const slabs = new Map<number, number>();
-  for (const l of sale.items)
-    slabs.set(l.tax, (slabs.get(l.tax) || 0) + l.tax_amount);
-  const taxes: [string, number][] = [];
-  for (const [rate, n] of slabs) {
-    if (!rate || !n) continue;
-    if (regime === "GST (intra-state)") {
-      taxes.push(
-        ["CGST " + rate / 200 + "%", Math.floor(n / 2)],
-        ["SGST " + rate / 200 + "%", n - Math.floor(n / 2)],
-      );
-    } else
-      taxes.push([
-        (regime === "GST (inter-state)" ? "IGST" : regime) +
-          " " +
-          rate / 100 +
-          "%",
-        n,
-      ]);
-  }
   return (
     <article
       className="paper printarea"
@@ -104,24 +86,25 @@ export function Paper({
               <div className="receiptline" key={l.product_id}>
                 <div>
                   {l.name}
+                  {l.regular && l.regular > l.price ? (
+                    <small>
+                      Regular <s>{format(l.regular)}</s>
+                    </small>
+                  ) : null}
+                  {!!l.discount && <small>Discount {format(l.discount)}</small>}
                   <small>
                     {l.qty} × {format(l.price)} · Tax {(l.tax / 100).toFixed(2)}
-                    %
+                    % · {format(l.tax_amount)}
                   </small>
                 </div>
-                <b>{format(Math.round(l.price * l.qty))}</b>
+                <b>{format(l.total)}</b>
               </div>
             ))}
           </section>
         ) : b === "Tax summary" ? (
           <section key={b}>
             <hr />
-            {[
-              ["Subtotal", sale.subtotal],
-              ["Discount", -sale.discount],
-              ...taxes,
-              ["Total", sale.total],
-            ].map(([l, v]) => (
+            {invoiceSummary(sale, regime).map(([l, v]) => (
               <div
                 className={"receiptline " + (l === "Total" ? "total" : "")}
                 key={l}
@@ -130,6 +113,9 @@ export function Paper({
                 <b>{format(Number(v))}</b>
               </div>
             ))}
+            {!!sale.points && sale.status !== "Refunded" && (
+              <small>Points earned · {sale.points}</small>
+            )}
             {sale.payments.map((p) => (
               <div className="receiptline" key={p.method}>
                 <small>{p.method}</small>
@@ -187,10 +173,11 @@ function escpos(sale: Sale, t: any, token: string, width: string) {
       }
     } else if (block === "Tax summary") {
       bytes.push(27, 97, 0);
-      write("Subtotal " + format(sale.subtotal));
-      write("Discount " + format(sale.discount));
-      write("Tax " + format(sale.tax));
-      write("Total " + format(sale.total));
+      for (const [label, value] of invoiceSummary(
+        sale,
+        brand.taxSystem || "Tax",
+      ))
+        write(label + " " + format(value));
       for (const payment of sale.payments)
         write(payment.method + " " + format(payment.amount));
     } else if (block === "QR code") {
@@ -248,16 +235,20 @@ function escpos(sale: Sale, t: any, token: string, width: string) {
 export function ReceiptView({
   sale,
   token: provided,
+  phone,
+  contactEmail,
 }: {
   sale: Sale;
   token?: string;
+  phone?: string;
+  contactEmail?: string;
 }) {
   const { d, act, notice, close } = useWS(),
     [token, T] = useState(provided || ""),
     [error, E] = useState(""),
     [width, W] = useState("80mm"),
     [confirm, C] = useState(false),
-    [email, Mail] = useState("");
+    member = d.customers.find((c) => c.id === sale.customer_id);
   useEffect(() => {
     if (!provided)
       api("/tokens/receipt/" + sale.id)
@@ -332,30 +323,16 @@ export function ReceiptView({
             </button>
           )}
       </div>
-      {d.integrations.Email && (
-        <form
-          className="form mt"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            try {
-              await act("emailReceipt", { id: sale.id, to: email });
-              notice("Receipt queued for delivery");
-            } catch (e) {
-              E((e as Error).message);
-            }
-          }}
-        >
-          <label>
-            Email receipt
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => Mail(e.target.value)}
-            />
-          </label>
-          <button className="btn">Send receipt</button>
-        </form>
+      {token && (
+        <Share
+          path={"receipt/" + token}
+          reference={sale.reference}
+          total={sale.total}
+          seller={sale.seller?.name || d.tenant.name}
+          phone={phone || member?.phone}
+          email={contactEmail || member?.email}
+          saleId={sale.id}
+        />
       )}
     </>
   );
@@ -496,6 +473,17 @@ export function PublicView({ type, token }: { type: string; token: string }) {
           <button className="btn noprint" onClick={() => window.print()}>
             Print pass
           </button>
+          <a
+            className="btn noprint"
+            href={
+              "mailto:?subject=Entry%20pass&body=" +
+              encodeURIComponent(
+                "Show this private ticket at entry: " + location.href,
+              )
+            }
+          >
+            Email ticket
+          </a>
           <Publisher />
         </div>
       </main>
@@ -531,6 +519,13 @@ export function PublicView({ type, token }: { type: string; token: string }) {
               <Printer size={14} />
               Print / PDF
             </button>
+            <a
+              className="btn"
+              href={"/api/public/receipt/" + token + "/pdf"}
+              download
+            >
+              Download PDF
+            </a>
             <b>{data.sale.status === "Refunded" ? "Refunded" : "Paid"}</b>
             <button className="btn" onClick={() => M("claim")}>
               Claim points

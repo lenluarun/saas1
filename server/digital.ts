@@ -1,3 +1,5 @@
+import { renderPdf } from "./pdf";
+import { billAmount } from "../shared/model";
 import express from "express";
 import { query, transaction, audit } from "./db";
 import { configFor, connections } from "./integrations";
@@ -63,7 +65,7 @@ export async function reconcileBill(b: any) {
 }
 export function digitalRoutes() {
   const r = express.Router();
-  r.get("/:token", async (req, res) => {
+  r.get("/:token{/pdf}", async (req, res) => {
     const { t, id } = open(req.params.token, "bill");
     let [b] = await query.find("bills", {
       tenant_id: t,
@@ -80,6 +82,27 @@ export function digitalRoutes() {
       [b] = await query.find("bills", { tenant_id: t, id: id });
     }
     const [tenant] = await query.find("tenants", { id: t }, {}, "name brand");
+    delete tenant.brand.couponCode;
+    delete tenant.brand.couponPercent;
+    if (req.path.endsWith("/pdf")) {
+      const d = b.document;
+      const bytes = await renderPdf(
+        {
+          ...billAmount(d.items, d.couponPercent),
+          coupon: d.coupon,
+          customer: d.customer + " " + d.address,
+          reference: b.reference,
+          payments: [],
+        },
+        tenant,
+        d.date + "   Due " + d.due,
+        b.paid_at ? "Paid" : b.total ? "Payment pending" : "No payment due",
+        !b.paid_at && b.total ? d.payment : "",
+        "Scan to pay",
+        d.notes,
+      );
+      return res.attachment(b.reference + ".pdf").send(bytes);
+    }
     res.json({
       reference: b.reference,
       document: b.document,

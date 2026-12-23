@@ -111,6 +111,7 @@ function Nav() {
         <a href="/#programme">Programme</a>
         <a href="/business">Business desk</a>
         <a href="/tickets">My tickets</a>
+        <a href="/signup">Business &amp; staff signup</a>
         <a className="navowner" href="/owner">
           Owner portal <ArrowUpRight size={16} />
         </a>
@@ -314,6 +315,7 @@ function Auth({
         {role === "business" ? "Business account" : "Attendee account"}
       </div>
       <h2>{mode === "login" ? "Sign in" : "Create account"}</h2>
+      <p><a className="presslink" href="/signup">Open a store</a> · <a className="presslink" href="/join">Join as staff</a></p>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -722,6 +724,7 @@ function Wallet({
                                   {p.holder} · Admit {p.admit}
                                 </small>
                               </a>
+                              {!business&&<a className="presslink" href={"mailto:?subject=Event%20ticket&body="+encodeURIComponent("Your private pass: "+location.origin+"/pass/"+p.token)}>Email ticket</a>}
                               {business && (
                                 <button
                                   className="presslink"
@@ -745,7 +748,7 @@ function Wallet({
                               )}
                               {share.ticket === p.id && (
                                 <label className="sharefield">
-                                  Share this private link
+                                  <a className="presslink" href={"mailto:?subject=Claim%20ticket&body="+encodeURIComponent("Claim your ticket: "+share.url)}>Email invitation</a> Share this private link
                                   <input
                                     value={share.url}
                                     readOnly

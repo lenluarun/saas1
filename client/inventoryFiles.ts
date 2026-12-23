@@ -6,13 +6,14 @@ const fields = [
   "barcode",
   "price",
   "stock",
+  "regular",
   "category",
   "tax",
   "unit",
   "reorder",
   "symbology",
 ] as const;
-const numeric = new Set(["price", "stock", "tax", "reorder"]);
+const numeric = new Set(["regular", "price", "stock", "tax", "reorder"]);
 export function parseRows(rows: unknown[][]) {
   const names = rows[0]?.map((x) => String(x).trim().toLowerCase()) || [];
   if (
@@ -60,7 +61,13 @@ export async function readItems(f: File) {
 }
 export async function exportItems(products: Product[], format: string) {
   const data = products.map((p) =>
-    fields.map((k) => (k === "price" || k === "tax" ? p[k] / 100 : p[k])),
+    fields.map((k) =>
+      k === "regular"
+        ? (p.regular ?? p.price) / 100
+        : k === "price" || k === "tax"
+          ? p[k] / 100
+          : p[k],
+    ),
   );
   if (format === "xlsx") {
     const write = (await import("write-excel-file/browser")).default;

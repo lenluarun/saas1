@@ -7,6 +7,12 @@ type Identity =
 type Session = Identity & {
   _id: string;
   device: string;
+  pair?: {
+    hash: string;
+    until: Date;
+    pending: { id: string; product: string }[];
+    recent: string[];
+  };
   support?: { id: string; until: Date };
   seen: Date;
   expires: Date;

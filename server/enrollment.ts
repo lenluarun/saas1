@@ -1,0 +1,209 @@
+import { Router, type Response } from "express";
+import { randomBytes, randomUUID } from "node:crypto";
+import { z } from "zod";
+import { audit, query, transaction } from "./db";
+import { ip, limited } from "./security";
+import { digest, hashPassword } from "./crypto";
+import { allow } from "./operations";
+import { createTenant } from "./seed";
+import { installCatalog } from "./catalog";
+
+const name = z.string().trim().min(1).max(80);
+const email = z.string().trim().email().max(250).toLowerCase();
+const credentials = z.object({
+  owner: name,
+  email,
+  password: z.string().min(12).max(128),
+});
+const business = credentials.extend({
+  name,
+  starter: z.boolean().default(false),
+});
+
+export function enrollment(login: (res: Response, row: any) => Promise<void>) {
+  const routes = Router();
+  routes.post("/signup", async (req, res) => {
+    if (await limited("enroll/" + ip(req), 12))
+      return res.status(429).json({ error: "Try again in 15 minutes." });
+    if (
+      !(await query.find("staff", { agency: true, role: "owner" }, {}, "id", 1))
+        .length
+    )
+      throw Error("Platform setup required");
+    const id = randomUUID();
+    if (req.body.invite) {
+      const a = credentials
+        .extend({ invite: z.string().regex(/^[a-f0-9]{48}$/) })
+        .parse(req.body);
+      const [invite] = await query.find("invites", {
+        hash: digest(a.invite),
+        email: a.email,
+        expires: { $gt: new Date() },
+        used: false,
+      });
+      if (!invite) throw Error("Check the invitation, email and expiry.");
+      const tenant_id = invite.tenant_id;
+      const password = await hashPassword(a.password);
+      await transaction(tenant_id, async (q) => {
+        const [used] = await q.change(
+          "invites",
+          { id: invite.id, used: false, expires: { $gt: new Date() } },
+          { $set: { used: true } },
+        );
+        if (!used) throw Error("Invitation expired or already used");
+        const [owner] = await q.find("staff", {
+          id: invite.issuer,
+          role: "owner",
+        });
+        const [tenant] = await query.find("tenants", {
+          id: tenant_id,
+          status: "active",
+        });
+        if (
+          !owner ||
+          !tenant ||
+          (tenant.expires && tenant.expires <= new Date())
+        )
+          throw Error("Invitation unavailable");
+        await q.insert("staff", {
+          tenant_id,
+          id,
+          email: a.email,
+          name: a.owner,
+          password,
+          role: invite.role,
+          department: invite.department,
+          event_id: invite.event_id,
+        });
+        await audit(q, tenant_id, id, "invite.accepted", invite.id);
+      });
+      return login(res, { tenant_id, id });
+    }
+    const a = business.parse(req.body);
+    await transaction(null, async (q) => {
+      await createTenant(
+        q,
+        id,
+        a.name,
+        "store-" + id,
+        a.owner,
+        a.email,
+        a.password,
+      );
+      if (a.starter) await installCatalog(q.scoped(id), id);
+      await audit(q, id, "owner", "business.signup", id);
+    });
+    await login(res, { tenant_id: id, id: "owner" });
+  });
+  return routes;
+}
+
+export const team = Router();
+team.use((_req, res, next) => {
+  allow(res.locals.user, ["owner"]);
+  if (res.locals.user.department && res.locals.user.department !== "all")
+    throw Error("Permission denied");
+  next();
+});
+team.post("/invite", async (req, res) => {
+  const { tenant, user } = res.locals;
+  const a = z
+    .object({
+      email,
+      role: z.enum(["manager", "cashier", "floor", "gate", "packer"]),
+      event_id: z.string().max(100).optional(),
+      department: z
+        .enum(["all", "events", "grocery", "business"])
+        .default("all"),
+    })
+    .parse(req.body);
+  const department =
+    a.role === "manager"
+      ? a.department
+      : a.role === "gate"
+        ? "events"
+        : a.role === "packer"
+          ? "business"
+          : "grocery";
+  if (
+    (department === "grocery" && !tenant.features.retail) ||
+    (department === "events" && !tenant.features.events) ||
+    (department === "business" && !tenant.features.commerce)
+  )
+    throw Error("Department unavailable");
+  if (await limited("invite/" + tenant.id, 60))
+    throw Error("Too many invitations");
+  const token = randomBytes(24).toString("hex"),
+    id = randomUUID();
+  await transaction(tenant.id, async (q) => {
+    if (
+      a.event_id &&
+      (a.role !== "gate" ||
+        !(await q.find("events", { id: a.event_id })).length)
+    )
+      throw Error("Event unavailable");
+    await q.insert("invites", {
+      tenant_id: tenant.id,
+      id,
+      issuer: user.id,
+      email: a.email,
+      role: a.role,
+      department,
+      event_id: a.event_id || undefined,
+      hash: digest(token),
+      used: false,
+      expires: new Date(Date.now() + 86400000),
+    });
+    await audit(q, tenant.id, user.id, "invite.created", id);
+  });
+  res.json({ token });
+});
+team.get("/branches", async (_req, res) => {
+  res.json(
+    await transaction(res.locals.tenant.id, (q) =>
+      q.find("branches", {}, { name: 1 }, "id name address workspace"),
+    ),
+  );
+});
+team.post("/branches", async (req, res) => {
+  const { tenant, user } = res.locals;
+  if (tenant.parent_id) throw Error("Create branches from the main workspace");
+  const a = business
+    .extend({ address: z.string().trim().max(180) })
+    .parse(req.body);
+  const id = randomUUID();
+  await transaction(null, async (q) => {
+    await q
+      .scoped(tenant.id)
+      .insert("branches", {
+        tenant_id: tenant.id,
+        id,
+        name: a.name,
+        address: a.address,
+        workspace: id,
+      });
+    await createTenant(
+      q,
+      id,
+      a.name,
+      "branch-" + id,
+      a.owner,
+      a.email,
+      a.password,
+    );
+    await q.change(
+      "tenants",
+      { id },
+      {
+        $set: {
+          parent_id: tenant.id,
+          "brand.address": a.address,
+          features: tenant.features,
+        },
+      },
+    );
+    if (a.starter) await installCatalog(q.scoped(id), id);
+    await audit(q, tenant.id, user.id, "branch.provisioned", id);
+  });
+  res.json({ id });
+});

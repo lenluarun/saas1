@@ -1,3 +1,5 @@
+import { receiptPdf } from "./pdf";
+import { open } from "./crypto";
 import { createHmac } from "node:crypto";
 import nodemailer from "nodemailer";
 import { query, transaction } from "./db";
@@ -29,6 +31,25 @@ async function send(url: string, init: RequestInit) {
   if (!r.ok) throw Error("Provider returned " + r.status);
   return r;
 }
+// Generate the attachment in the job itself. A Worker cannot rely on
+// recursively fetching its own public origin or reading local file paths.
+async function attachment(tenant: string, link: string) {
+  const url = new URL(link);
+  const token = url.pathname.split("/").at(-2)!;
+  const claim = open(token, "receipt");
+  if (claim.t !== tenant) throw Error("Receipt unavailable");
+  const [sale] = await transaction(tenant, (q) =>
+    q.sales({
+      id: claim.id,
+      created_at: { $gt: new Date(Date.now() - 60 * 86400000) },
+    }),
+  );
+  if (!sale) throw Error("Receipt unavailable");
+  const seller =
+    sale.seller ||
+    (await query.find("tenants", { id: tenant }, {}, "name brand"))[0];
+  return receiptPdf(sale, seller, url.origin + "/r/" + token);
+}
 async function deliver(row: any) {
   const p = row.payload,
     c = await connections(row.tenant_id),
@@ -39,6 +60,15 @@ async function deliver(row: any) {
       to: p.to,
       subject: p.subject,
       text: p.message,
+      attachments: p.pdf
+        ? [
+            {
+              filename: p.filename,
+              content: await attachment(row.tenant_id, p.pdf),
+              contentType: "application/pdf",
+            },
+          ]
+        : [],
     });
     return;
   }
@@ -77,8 +107,16 @@ async function deliver(row: any) {
         body: JSON.stringify({
           messaging_product: "whatsapp",
           to: p.to,
-          type: "text",
-          text: { body: p.message },
+          ...(p.pdf
+            ? {
+                type: "document",
+                document: {
+                  link: p.pdf,
+                  filename: p.filename,
+                  caption: p.message,
+                },
+              }
+            : { type: "text", text: { body: p.message } }),
         }),
       },
     );

@@ -106,6 +106,8 @@ try {
   await page.waitForFunction(() => !navigator.onLine);
   await page.locator(".producttile").first().click();
   await page.getByRole("button", { name: "Checkout", exact: true }).click();
+  await page.getByLabel("Cash received (optional)").fill("10");
+  await page.getByText("Change due · ₹2.75").waitFor();
   await page.getByRole("button", { name: "Complete sale" }).click();
   await page.getByText("Cash sale saved offline").waitFor();
   await page.context().setOffline(false);
@@ -151,6 +153,9 @@ try {
     "terms",
     "refund-policy",
     "register",
+    "join",
+    "signup",
+    "phone",
   ]) {
     await page.goto("/" + route);
     await page.waitForFunction(
@@ -166,6 +171,233 @@ try {
     if (width > 390) errors.push(route + " overflow " + width);
     console.log("Checked /" + route, width);
   }
+  const baseURL = "http://127.0.0.1:" + (server.address() as any).port;
+  const shop = await browser.newPage({
+    baseURL,
+    viewport: { width: 1360, height: 960 },
+    permissions: ["clipboard-read", "clipboard-write"],
+  });
+  const phone = await browser.newPage({
+    baseURL,
+    viewport: { width: 390, height: 844 },
+  });
+  for (const client of [shop, phone]) {
+    client.setDefaultTimeout(10000);
+    client.on("pageerror", (e) => errors.push(e.message));
+    client.on("response", (r) => {
+      if (r.status() >= 400 && r.status() !== 401)
+        errors.push(new URL(r.url()).pathname + " " + r.status());
+    });
+  }
+  await shop.goto("/signup");
+  for (const [key, value] of Object.entries({
+    name: "Corner Market",
+    owner: "Test Owner",
+    email: "corner@example.invalid",
+    password,
+  }))
+    await shop.fill("input[name=" + key + "]", value);
+  await shop.getByRole("button", { name: "Create business account" }).click();
+  await shop.locator(".producttile").first().waitFor();
+  assert.equal(await shop.locator(".producttile").count(), 50);
+  const account = await (await shop.request.get("/api/data")).json();
+  const brand = {
+    ...account.tenant.brand,
+    upi: "example@bank",
+    couponCode: "SAVE",
+    couponPercent: 10,
+  };
+  assert.ok(
+    (
+      await shop.request.post("/api/settings", {
+        data: { name: account.tenant.name, brand },
+      })
+    ).ok(),
+  );
+  assert.ok(
+    (
+      await shop.request.post("/api/action/product", {
+        data: {
+          id: randomUUID(),
+          tenant: account.tenant.id,
+          actor: account.user.id,
+          input: {
+            ...account.products[0],
+            regular: 12000,
+            price: 10000,
+            tax: 1800,
+          },
+        },
+      })
+    ).ok(),
+  );
+  await shop.reload();
+  await shop.getByRole("button", { name: "Pair phone" }).click();
+  await shop.getByText("Copy pairing link").click();
+  const link = await shop.evaluate(() => navigator.clipboard.readText());
+  assert.ok(link.startsWith(baseURL + "/phone#"));
+  await phone.goto(link);
+  // Provide known frames through MediaDevices. Exercise the actual ZXing decoder.
+  const feed = async (client: typeof shop, url: string) => {
+    await client.evaluate(async (src) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 800;
+      canvas.height = 600;
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+      const context = canvas.getContext("2d")!;
+      context.fillStyle = "white";
+      context.fillRect(0, 0, 800, 600);
+      const draw = context.drawImage.bind(
+        context,
+        image,
+        (800 - image.width) / 2,
+        (600 - image.height) / 2,
+      ) as () => void;
+      draw();
+      Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+        configurable: true,
+        async value() {
+          const stream = canvas.captureStream(12);
+          const timer = setInterval(
+            () => (stream.active ? draw() : clearInterval(timer)),
+            80,
+          );
+          return stream;
+        },
+      });
+    }, url);
+  };
+  const barcode = account.products[0].barcode;
+  const png = await (
+    await import("bwip-js/node")
+  ).default.toBuffer({
+    bcid: "ean13",
+    text: barcode,
+    scale: 4,
+    height: 20,
+    backgroundcolor: "ffffff",
+  });
+  await feed(phone, "data:image/png;base64," + png.toString("base64"));
+  await phone.getByText("Start camera").click();
+  await phone.getByText(/sent. Check the register/).waitFor();
+  await shop.locator(".cartitem").waitFor();
+  await phone.getByLabel(/Barcode, SKU/).fill("item:" + barcode);
+  await phone.getByText("Send to register").click();
+  await shop.locator(".stepper span").getByText("2", { exact: true }).waitFor();
+  await shop.getByText("Disconnect phone").click();
+  await shop.getByText("Pair phone", { exact: true }).waitFor();
+  await shop.setViewportSize({ width: 390, height: 844 });
+  await shop.getByText("Camera / code").click();
+  await shop.getByLabel("Code type").selectOption("QR");
+  const qr = await (
+    await import("qrcode")
+  ).default.toDataURL("item:" + barcode, { width: 300 });
+  await feed(shop, qr);
+  await shop.getByText("Start camera").click();
+  await shop.locator(".stepper span").getByText("3", { exact: true }).waitFor();
+  await shop.getByLabel("Customer mobile").fill("9876543210");
+  await shop.getByLabel("Customer name").fill("A Customer");
+  await shop.getByPlaceholder("Coupon code").fill("SAVE");
+  await shop.getByText("Apply", { exact: true }).click();
+  await shop.getByText("CGST 9%").waitFor();
+  await shop.getByText("SGST 9%").waitFor();
+  await shop.getByRole("button", { name: "Checkout", exact: true }).click();
+  await shop.getByLabel("Payment method").selectOption("UPI");
+  await shop.locator("img.qr").first().waitFor();
+  await shop.getByLabel(/I verified/).check();
+  await shop.getByText("Complete sale").click();
+  await shop.getByText("Transaction details").waitFor();
+  assert.equal(
+    await shop.getByLabel("WhatsApp mobile").inputValue(),
+    "9876543210",
+  );
+  const pdfPath = await shop.getByText("Download PDF").getAttribute("href");
+  // Check the target and default text without opening another service.
+  await shop.evaluate(() => {
+    window.open = (...args) => {
+      document.body.dataset.share = String(args[0]);
+      return null;
+    };
+  });
+  await shop.getByText("WhatsApp PDF link").click();
+  const whatsapp = new URL(
+    (await shop.locator("body").getAttribute("data-share"))!,
+  );
+  assert.equal(whatsapp.pathname, "/919876543210");
+  assert.ok(whatsapp.searchParams.get("text")!.includes(pdfPath!));
+  const pdf = await shop.request.get(pdfPath!);
+  assert.equal((await pdf.body()).subarray(0, 4).toString(), "%PDF");
+  const sale = await (await shop.request.get("/api/data")).json();
+  assert.equal(sale.customers[0].points, 318);
+  assert.equal(sale.sales[0].total, 31860);
+  assert.equal(sale.products[0].stock, 21);
+  console.log(
+    "Business signup, two-device EAN and mobile QR camera checkout, GST, coupon, loyalty, UPI and PDF passed",
+  );
+  await shop.goto("/settings");
+  const merchantQr = await (
+    await import("qrcode")
+  ).default.toBuffer("upi://pay?pa=corner%40bank&pn=Market&am=26.50", {
+    width: 380,
+  });
+  await shop.getByLabel("Read ID from UPI QR image").setInputFiles({
+    name: "merchant.png",
+    mimeType: "image/png",
+    buffer: merchantQr,
+  });
+  await shop.getByText(/Check the merchant ID/).waitFor();
+  assert.equal(
+    await shop.getByLabel("Merchant UPI ID").inputValue(),
+    "corner@bank",
+  );
+  await shop.getByText("Save branding").click();
+  await shop.getByText("Branding updated").waitFor();
+  await shop.goto("/billing");
+  await shop.getByRole("button", { name: "New bill" }).click();
+  await shop.getByLabel("Customer or business").fill("Test buyer");
+  await shop.getByLabel("Description").fill("Delivery");
+  await shop.getByLabel("Unit price").fill("100");
+  await shop.getByLabel("Product discount (%)").fill("10");
+  await shop.getByLabel("Tax %").fill("18");
+  await shop.getByLabel("Coupon code").fill("SAVE");
+  await shop.getByText("Save bill", { exact: true }).click();
+  await shop.getByText("Download PDF").waitFor();
+  const [bill] = await (await shop.request.get("/api/studio/bills")).json();
+  assert.equal(bill.total, 9558);
+  assert.equal(
+    new URL(bill.document.payment).searchParams.get("pa"),
+    "corner@bank",
+  );
+  assert.equal(new URL(bill.document.payment).searchParams.get("am"), "95.58");
+  await phone.goto("/bill/" + bill.token);
+  await phone.getByText("Pay in UPI app").waitFor();
+  assert.equal(
+    await phone.getByText("Pay in UPI app").getAttribute("href"),
+    bill.document.payment,
+  );
+  console.log(
+    "Merchant QR import, discounted bill, payment link and WhatsApp draft passed",
+  );
+  await shop.goto("/settings");
+  await shop.getByText("Team", { exact: true }).click();
+  await shop.getByText("Invite staff").click();
+  await shop.getByLabel("Employee email").fill("clerk@example.invalid");
+  await shop.getByText("Create invitation").click();
+  await phone.goto(await shop.getByLabel("Invitation link").inputValue());
+  await phone.getByLabel("Your name").fill("Clerk");
+  await phone
+    .getByLabel("Email", { exact: true })
+    .fill("clerk@example.invalid");
+  await phone.getByLabel(/Password/).fill(password);
+  await phone.getByText("Create staff account").click();
+  await phone.locator(".producttile").first().waitFor();
+  assert.equal(await phone.locator(".producttile").count(), 50);
+  assert.equal(await phone.getByText("Edit inventory").count(), 0);
+  console.log("Staff invitation, acceptance and restricted POS passed");
+  await phone.close();
+  await shop.close();
   assert.deepEqual(errors, []);
 } finally {
   console.log("Browser errors", errors);

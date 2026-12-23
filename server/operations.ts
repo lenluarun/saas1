@@ -1,3 +1,5 @@
+import { installCatalog } from "./catalog";
+import { mobile } from "../shared/model";
 import { dayStart } from "./db";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -64,7 +66,7 @@ export async function snapshot(user: User, tenant: Tenant) {
           })
         : role === "cashier" && tenant.features.retail
           ? await q.sales({
-              cashier: user.name,
+              cashier_id: user.id,
               created_at: { $gte: dayStart() },
             })
           : [];
@@ -81,7 +83,7 @@ export async function snapshot(user: User, tenant: Tenant) {
           : [],
       events:
         ["owner", "manager", "gate"].includes(role) && tenant.features.events
-          ? await q.events()
+          ? await q.events(user.event_id)
           : [],
       orders:
         ["owner", "manager", "packer"].includes(role) &&
@@ -100,7 +102,7 @@ export async function snapshot(user: User, tenant: Tenant) {
                   ],
                 },
             { name: 1 },
-            "id name email role agency tenant_id department",
+            "id name email role agency tenant_id department event_id",
           )
         : [],
       holds:
@@ -135,7 +137,13 @@ export async function snapshot(user: User, tenant: Tenant) {
       ],
       integrations: ["owner", "manager"].includes(role)
         ? await connections(tenant.id)
-        : {},
+        : ["cashier", "floor"].includes(role)
+          ? await connections(tenant.id).then((c) => ({
+              Email: c.Email,
+              WhatsApp: c.WhatsApp,
+            }))
+          : {},
+      testCatalog: process.env.NODE_ENV === "test",
       sync: new Date().toISOString(),
     };
   });
@@ -174,6 +182,16 @@ export async function perform(
     const id = randomUUID();
     let result: any = { ok: true };
     switch (kind) {
+      case "starter": {
+        allow(user, ["owner"]);
+        roleFeature(t, "retail");
+        if (process.env.NODE_ENV !== "test")
+          throw Error("Catalog replacement is for test stores only");
+        if (input.confirm !== t.id) throw Error("Confirm the workspace first");
+        await installCatalog(q, t.id);
+        result = { count: 50 };
+        break;
+      }
       case "sale": {
         allow(user, ["owner", "manager", "cashier", "floor"]);
         roleFeature(t, "retail");
@@ -183,6 +201,13 @@ export async function perform(
             coupon: z.string().max(40).default(""),
             payments: z.array(pay).min(1).max(5),
             customer_id: z.string().nullable().optional(),
+            phone: z
+              .string()
+              .trim()
+              .regex(/^\+?[0-9 ()-]{7,22}$/)
+              .optional(),
+            name: text.optional(),
+            email: z.string().trim().email().max(250).optional(),
           })
           .parse(input);
         const products = await q.find<Product>(
@@ -212,10 +237,30 @@ export async function perform(
           await consume(q, t.id, p.id, l.qty, id);
           await q.stock(p.id, -l.qty);
         }
-        const customer = a.customer_id
+        let customer = a.customer_id
           ? (await q.find("customers", { id: a.customer_id }))[0]
           : null;
         if (a.customer_id && !customer) throw Error("Customer unavailable");
+        if (a.phone) {
+          const number = mobile(a.phone);
+          if (!/^[1-9]\d{6,14}$/.test(number))
+            throw Error("Check the mobile number");
+          if (customer && mobile(customer.phone) !== number)
+            throw Error("Check the selected customer");
+          if (!customer) {
+            [customer] = await q.find("customers", {
+              phone: { $in: ["+" + number, number, a.phone] },
+            });
+            if (!customer)
+              [customer] = await q.insert("customers", {
+                tenant_id: t.id,
+                id: randomUUID(),
+                phone: "+" + number,
+                name: a.name || "Member " + number.slice(-4),
+                email: a.email || "",
+              });
+          }
+        }
         const credit =
           a.payments.find((p) => p.method === "Store credit")?.amount || 0;
         if (credit && (!customer || customer.wallet < credit))
@@ -233,6 +278,9 @@ export async function perform(
           tax: amount.tax,
           total: amount.total,
           cashier: user.name,
+          cashier_id: user.id,
+          coupon: a.coupon.toUpperCase(),
+          points: customer ? Math.floor(amount.total / 100) : 0,
           loyalty_claimed: !!customer,
           seller: { name: t.name, brand: t.brand },
         });
@@ -244,6 +292,8 @@ export async function perform(
             qty: l.qty,
             name: l.name,
             price: l.price,
+            regular: l.regular,
+            coupon_discount: l.coupon_discount,
             tax: l.tax,
             discount: l.discount,
             tax_amount: l.tax_amount,
@@ -274,6 +324,8 @@ export async function perform(
         result = {
           id,
           reference: ref,
+          customer_id: customer?.id,
+          customer: customer?.name,
           token: seal({
             p: "receipt",
             t: t.id,
@@ -307,19 +359,16 @@ export async function perform(
         }
         allow(user, ["owner", "manager", "floor"]);
         if (user.role === "floor") {
+          const price = z
+            .number()
+            .int()
+            .nonnegative()
+            .max(2147483647)
+            .parse(input.price);
           const changed = await q.change(
             "products",
-            { id: text.parse(input.id) },
-            {
-              $set: {
-                price: z
-                  .number()
-                  .int()
-                  .nonnegative()
-                  .max(2147483647)
-                  .parse(input.price),
-              },
-            },
+            { id: text.parse(input.id), catalog_kind: "retail" },
+            [{ $set: { price, regular: { $max: ["$regular", price] } } }],
           );
           if (!changed.length) throw Error("Product unavailable");
           break;
@@ -333,6 +382,7 @@ export async function perform(
                     sku: text,
                     barcode: text,
                     price: z.number().nonnegative(),
+                    regular: z.number().nonnegative().optional(),
                     stock: z.number().nonnegative(),
                     category: text.default("General"),
                     symbology: z
@@ -349,6 +399,7 @@ export async function perform(
                 .map((r) => ({
                   ...r,
                   price: Math.round(r.price * 100),
+                  regular: Math.round((r.regular ?? r.price) * 100),
                   tax: Math.round(r.tax * 100),
                 }))
             : [input];
@@ -362,6 +413,12 @@ export async function perform(
               barcode: text,
               symbology: z.enum(["ean13", "upca", "code128"]),
               category: text,
+              regular: z
+                .number()
+                .int()
+                .nonnegative()
+                .max(2147483647)
+                .optional(),
               price: z.number().int().nonnegative().max(2147483647),
               stock: z.number().nonnegative(),
               reorder: z.number().nonnegative(),
@@ -382,6 +439,8 @@ export async function perform(
                 .default({}),
             })
             .parse(entry);
+          if (a.regular != null && a.regular < a.price)
+            throw Error("Regular price must cover the selling price");
           if (a.unit === "ea" && !Number.isInteger(a.stock))
             throw Error("Unit stock must be a whole number");
           if (a.symbology !== "code128") {
@@ -397,7 +456,9 @@ export async function perform(
               throw Error("Barcode length or check digit is invalid");
           }
           const existing = a.id
-            ? (await q.find("products", { id: a.id }))[0]
+            ? (
+                await q.find("products", { id: a.id, catalog_kind: "retail" })
+              )[0]
             : null;
           if (a.id && !existing) throw Error("Product unavailable");
           if (
@@ -415,6 +476,7 @@ export async function perform(
             symbology: a.symbology,
             category: a.category,
             price: a.price,
+            regular: a.regular ?? a.price,
             tax: a.tax,
             stock: a.stock,
             reorder: a.reorder,
@@ -455,18 +517,30 @@ export async function perform(
             quantity: z.number().positive().max(1000000),
           })
           .parse(input);
-        const [p] = await q.find("products", { id: a.product_id });
+        const [p] = await q.find("products", {
+          id: a.product_id,
+          catalog_kind: "retail",
+        });
         if (!p || (p.unit === "ea" && !Number.isInteger(a.quantity)))
           throw Error("Invalid item quantity");
         await receive(q, t.id, p.id, a.batch, a.expiry || null, a.quantity);
         await q.stock(p.id, a.quantity);
         break;
       }
+      case "whatsappReceipt":
       case "emailReceipt": {
-        allow(user, ["owner", "cashier"]);
-        if (!(await connections(t.id)).Email)
-          throw Error("Configure email delivery first");
-        const [s] = await q.find("sales", { id: text.parse(input.id) });
+        allow(user, ["owner", "cashier", "manager", "floor"]);
+        const channel = kind === "emailReceipt" ? "Email" : "WhatsApp";
+        if (!(await connections(t.id))[channel])
+          throw Error("Configure " + channel + " delivery first");
+        const [s] = await q.find("sales", {
+          id: text.parse(input.id),
+          channel: { $in: salesChannels(t) },
+          created_at: { $gt: new Date(Date.now() - 60 * day) },
+          ...(["cashier", "floor"].includes(user.role)
+            ? { cashier_id: user.id }
+            : {}),
+        });
         if (!s) throw Error("Receipt unavailable");
         const token = seal({
           p: "receipt",
@@ -474,23 +548,52 @@ export async function perform(
           id: s.id,
           exp: Date.now() + 365 * day,
         });
-        await publish(q, t.id, "Email", {
-          to: z.string().email().parse(input.to),
+        await publish(q, t.id, channel, {
+          to:
+            channel === "Email"
+              ? z.string().email().parse(input.to)
+              : z
+                  .string()
+                  .regex(/^[1-9]\d{6,14}$/)
+                  .parse(input.to),
+          pdf: base() + "/api/public/receipt/" + token + "/pdf",
+          filename: s.reference + ".pdf",
           subject: t.name + " receipt " + s.reference,
-          message: "Your itemized receipt: " + base() + "/r/" + token,
+          message:
+            "Thank you for shopping at " +
+            t.name +
+            "! Your receipt " +
+            s.reference +
+            " · INR " +
+            (s.total / 100).toFixed(2) +
+            " · " +
+            base() +
+            "/r/" +
+            token,
         });
         break;
       }
       case "customer": {
+        if (!t.features.retail && !t.features.commerce)
+          throw Error("Feature disabled");
         allow(user, ["owner", "manager", "cashier", "floor"]);
         await q.insert("customers", {
           tenant_id: t.id,
           id: id,
           name: text.parse(input.name),
-          phone: z
-            .string()
-            .regex(/^\+?[0-9 ()-]{7,22}$/)
-            .parse(input.phone),
+          phone:
+            "+" +
+            z
+              .string()
+              .regex(/^[1-9]\d{6,14}$/)
+              .parse(
+                mobile(
+                  z
+                    .string()
+                    .regex(/^\+?[0-9 ()-]{7,22}$/)
+                    .parse(input.phone),
+                ),
+              ),
           email: z
             .union([z.string().email(), z.literal("")])
             .parse(input.email || ""),
@@ -505,7 +608,14 @@ export async function perform(
           throw Error("Duplicate order line");
         for (const l of items) {
           if (!Number.isInteger(l.qty)) throw Error("Pack whole units only");
-          if (!(await q.find("products", { id: l.product_id })).length)
+          if (
+            !(
+              await q.find("products", {
+                id: l.product_id,
+                catalog_kind: "retail",
+              })
+            ).length
+          )
             throw Error("Unknown product");
         }
         await q.insert("orders", {
@@ -722,6 +832,7 @@ export async function perform(
         });
         if (
           !pass ||
+          (user.event_id && user.event_id !== pass.event_id) ||
           new Date(pass.starts_at).getTime() > Date.now() ||
           (input.event_id && pass.event_id !== input.event_id)
         ) {
@@ -785,7 +896,12 @@ export async function perform(
       case "refund": {
         allow(user, ["owner", "cashier"]);
         const [s] = await q.find("sales", { id: text.parse(input.id) });
-        if (!s || s.status === "Refunded" || s.channel !== "Retail POS")
+        if (
+          !s ||
+          (user.role === "cashier" && s.cashier_id !== user.id) ||
+          s.status === "Refunded" ||
+          s.channel !== "Retail POS"
+        )
           throw Error("Sale unavailable for register refund");
         const movements = await restore(q, s.id);
         for (const l of await q.find(
