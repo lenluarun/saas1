@@ -1,3 +1,4 @@
+import { ticketNumber } from "../shared/tickets";
 import { openDB } from "idb";
 import type { Data } from "../shared/model";
 const db = openDB("tillmark-device-v1", 1, {
@@ -148,6 +149,7 @@ export async function checkOffline(
   event: string,
   token: string,
   gate: string,
+  confirm = false,
 ) {
   const data = new Uint8Array(
     await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)),
@@ -167,8 +169,18 @@ export async function checkOffline(
     Date.parse(pass.ends_at) <= Date.now()
   )
     return { status: "invalid" };
+  const number = pass.id ? ticketNumber(pass.id) : undefined;
   if (pass.used_at)
-    return { status: "duplicate", time: pass.used_at, gate: pass.gate };
+    return { status: "duplicate", number, time: pass.used_at, gate: pass.gate };
+  if (!confirm)
+    return {
+      status: "review",
+      number,
+      holder: pass.holder,
+      tier: pass.tier,
+      admit: pass.admit,
+      offline: true,
+    };
   pass.used_at = new Date().toISOString();
   pass.gate = gate;
   const id = crypto.randomUUID();
@@ -191,6 +203,7 @@ export async function checkOffline(
   await tx.done;
   return {
     status: "valid",
+    number,
     holder: pass.holder,
     tier: pass.tier,
     admit: pass.admit,

@@ -1,3 +1,4 @@
+import { validateAnswers } from "./tickets";
 import { ip, limited } from "./security";
 import {
   randomUUID,
@@ -91,6 +92,7 @@ export async function settleBooking(
       admit: b.admit,
       recipient: buyer.email,
       digest: digest(token),
+      answers: b.answers?.[i] || [],
       holder: buyer.names?.[i] || buyer.name,
     });
     passes.push({
@@ -477,6 +479,22 @@ export function bookingRoutes() {
     });
     res.json({ path: "/claim/" + token });
   });
+  r.post("/claim-form", async (req, res) => {
+    if (res.locals.buyer.role !== "attendee")
+      throw Error("Sign in with an attendee account");
+    const hash = digest(z.string().min(32).max(100).parse(req.body.token));
+    const [claim] = await query.find("pass_claims", { digest: hash });
+    if (
+      !claim ||
+      (claim.claimed_by && claim.claimed_by !== res.locals.buyer.id)
+    )
+      throw Error("Invitation unavailable");
+    const [ticket] = await transaction(claim.tenant_id, (q) =>
+      q.ticket({ id: claim.ticket_id }),
+    );
+    if (!ticket) throw Error("Ticket unavailable");
+    res.json({ questions: ticket.questions || [] });
+  });
   r.post("/claim", async (req, res) => {
     const buyer = res.locals.buyer;
     if (buyer.role !== "attendee")
@@ -511,6 +529,7 @@ export function bookingRoutes() {
             digest: digest(pass.token),
             recipient: buyer.email,
             holder: buyer.name,
+            answers: validateAnswers(ticket.questions, req.body.answers),
           },
         },
       );
@@ -533,6 +552,7 @@ export function bookingRoutes() {
           event: z.string().max(100),
           tier: z.string().max(250),
           quantity: z.number().int().min(1).max(20),
+          answers: z.array(z.array(z.string()).max(15)).max(20).optional(),
           names: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
         })
         .parse(req.body);
@@ -554,6 +574,11 @@ export function bookingRoutes() {
         throw Error("Event is unavailable");
       const tier = event.tiers.find((x: any) => x.name === v.tier);
       if (!tier) throw Error("Unknown pass type");
+      if (v.answers && v.answers.length !== v.quantity)
+        throw Error("Complete a form for each ticket");
+      const answers = names.map((_, i) =>
+        validateAnswers(event.questions, v.answers?.[i]),
+      );
       const [old] = await q.find("bookings", { id: v.id });
       if (old) {
         if (
@@ -561,6 +586,8 @@ export function bookingRoutes() {
           old.tier !== tier.name ||
           old.event_id !== v.event ||
           old.quantity !== v.quantity ||
+          JSON.stringify(old.answers ?? names.map(() => [])) !==
+            JSON.stringify(answers) ||
           JSON.stringify(old.buyer.names || [old.buyer.name]) !==
             JSON.stringify(names)
         )
@@ -597,6 +624,7 @@ export function bookingRoutes() {
         provider: provider,
         expires_at: new Date(Date.now() + 45 * 60000),
         buyer: { ...a, names },
+        answers,
         seller: { name: tenant.name, brand: tenant.brand },
       });
       if (provider === "free") {

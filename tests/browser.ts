@@ -29,6 +29,13 @@ const page = await browser.newPage({
   baseURL: "http://127.0.0.1:" + (server.address() as any).port,
   viewport: { width: 1280, height: 850 },
 });
+async function waitForSync(check: () => Promise<boolean>) {
+  const deadline = Date.now() + 30000;
+  while (!(await check())) {
+    if (Date.now() > deadline) throw Error("Offline operations failed to sync");
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
 const errors: string[] = [];
 page.on("pageerror", (e) => errors.push(e.message));
 page.on("response", (r) => {
@@ -48,6 +55,10 @@ try {
   assert.deepEqual(errors.splice(0), ["/api/portal/programme 503"]);
   await page.getByRole("button", { name: "Try again" }).click();
   await page.getByText("Upcoming events").waitFor();
+  assert.equal(
+    await page.getByRole("link", { name: "Owner portal" }).count(),
+    0,
+  );
   await page.route("**/api/mode", (route) =>
     route.fulfill({ json: { demo: false, setup: false, available: false } }),
   );
@@ -111,8 +122,8 @@ try {
   await page.getByRole("button", { name: "Complete sale" }).click();
   await page.getByText("Cash sale saved offline").waitFor();
   await page.context().setOffline(false);
-  await page.waitForFunction(async () => {
-    const v = await fetch("/api/data").then((r) => r.json());
+  await waitForSync(async () => {
+    const v = await (await page.request.get("/api/data")).json();
     return v.sales?.length === 1 && v.products[0].stock === 3;
   });
   assert.equal((await db.collection("sales").findOne({}))?.total, 725);
@@ -396,6 +407,98 @@ try {
   assert.equal(await phone.locator(".producttile").count(), 50);
   assert.equal(await phone.getByText("Edit inventory").count(), 0);
   console.log("Staff invitation, acceptance and restricted POS passed");
+  await shop.goto("/events/manage");
+  const dialog = shop.getByRole("dialog");
+  await shop.getByRole("button", { name: "Create event" }).click();
+  await dialog.getByLabel("Event name").fill("Winter Open");
+  await dialog.getByLabel("Venue").fill("City Hall");
+  const localTime = (offset: number) =>
+    new Date(Date.now() + offset - new Date().getTimezoneOffset() * 60000)
+      .toISOString()
+      .slice(0, 16);
+  await dialog.getByLabel("Start").fill(localTime(-3600000));
+  await dialog.getByLabel("End").fill(localTime(3600000));
+  await dialog.getByText("Add question").click();
+  await dialog.getByLabel("Question label").fill("Meal");
+  await dialog.getByLabel("Answer type").selectOption("select");
+  await dialog.getByLabel("Choices").fill("Standard\nVegetarian");
+  await dialog.getByLabel("Required").check();
+  await dialog.getByRole("button", { name: "Create event" }).click();
+  const card = shop.locator("section.card").filter({ hasText: "Winter Open" });
+  await card.getByText("Issue ticket").click();
+  await dialog.getByLabel("Ticket holder").fill("Pat Lee");
+  await dialog.getByLabel("Meal").selectOption("Vegetarian");
+  await dialog.getByLabel("Payment received").selectOption("Cash");
+  const issued = shop.waitForResponse((r) => r.url().endsWith("/action/issue"));
+  await dialog.getByRole("button", { name: "Issue ticket" }).click();
+  const ticket = await (await issued).json();
+  await dialog.getByText(ticket.number).waitFor();
+  const code = await dialog.locator("img.qr").getAttribute("src");
+  await dialog.getByLabel("Close dialog").click();
+  await card.getByText("Delete event").click();
+  await dialog.getByRole("button", { name: "Delete event" }).click();
+  await card.waitFor({ state: "detached" });
+  await shop.getByRole("button", { name: "Deleted events" }).click();
+  await card.getByText("Restore event").click();
+  await dialog.getByRole("button", { name: "Restore event" }).click();
+  await card.waitFor({ state: "detached" });
+  await phone.goto("/pass/" + ticket.token);
+  await phone.getByText(ticket.number).waitFor();
+  assert.equal(await phone.getByText("Vegetarian").count(), 0);
+  await shop.goto("/ticket-scanner");
+  await shop.getByText("Start camera").waitFor();
+  await feed(shop, code!);
+  await shop.getByText("Start camera").click();
+  await shop.getByText("Review ticket").waitFor();
+  await shop.getByText("Vegetarian").waitFor();
+  await shop.getByText(ticket.number).waitFor();
+  const state = async () => (await shop.request.get("/api/data")).json();
+  assert.equal((await state()).events[0].admitted, 0);
+  await shop.getByText("Confirm entry", { exact: false }).click();
+  await shop.getByText(/VALID —/).waitFor();
+  assert.equal((await state()).events[0].admitted, 1);
+  await shop.getByText("Next scan").click();
+  await shop.getByText("Stop camera").click();
+  await shop.getByLabel("Scanner or manual input").fill(ticket.token);
+  await shop.waitForTimeout(1600);
+  await shop.getByText("Verify code").click();
+  await shop.getByText("ALREADY SCANNED").waitFor();
+  const ev = (await state()).events[0];
+  const result = await shop.request.post("/api/action/issue", {
+    data: {
+      id: randomUUID(),
+      actor: account.user.id,
+      tenant: account.tenant.id,
+      input: {
+        event_id: ev.id,
+        tier: ev.tiers[0].name,
+        holder: "Test offline",
+        answers: ["Standard"],
+      },
+    },
+  });
+  const second = await result.json();
+  await shop.getByText("Next scan").click();
+  await shop.getByText("Sync offline pass list").click();
+  await shop.getByText(/2 passes saved/).waitFor();
+  await shop.context().setOffline(true);
+  await shop.waitForFunction(() => !navigator.onLine);
+  await shop.getByLabel("Scanner or manual input").fill(second.token);
+  await shop.getByText("Verify code").click();
+  await shop.getByText("Review ticket").waitFor();
+  await shop.getByText(second.number).waitFor();
+  await shop.getByText("Cancel", { exact: true }).click();
+  await shop.waitForTimeout(1600);
+  await shop.getByLabel("Scanner or manual input").fill(second.token);
+  await shop.getByText("Verify code").click();
+  await shop.getByText("Confirm entry", { exact: false }).click();
+  await shop.getByText(/Offline check-in/).waitFor();
+  await shop.context().setOffline(false);
+  await waitForSync(async () => (await state()).events[0].admitted === 2);
+  assert.deepEqual((await state()).products, sale.products);
+  console.log(
+    "Event form, cash ticket, delete/restore, private pass, camera QR review, confirmation and duplicate denial passed",
+  );
   await phone.close();
   await shop.close();
   assert.deepEqual(errors, []);

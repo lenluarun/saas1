@@ -165,3 +165,9 @@ Live provider accounts and physical tills, printers, scales and scanners require
     A digital product by Lenlu Groups
   </a>
 </p>
+
+## Ticket forms and entry
+
+In Events, create a pass tier and add up to 15 questions. Each pass has one holder and one set of answers, including group passes. Use Duplicate to reuse a form and its tiers with fresh dates. Delete event stops new reservations and hides the listing. Existing passes, payments and history remain available. Restore it under Deleted events and publish it again in Booking office when ready.
+
+The printed ticket number comes from the ticket ID inside the signed QR. The number alone cannot grant entry. Staff can select Scan tickets on an event, review the holder and answers, then confirm admission or cancel without using the pass. Team invitees enter their own answers when claiming a pass. Public pass pages omit answers. Offline entry uses the last synced manifest, which excludes custom answers. Reconnect to verify current transfers and reconcile admissions across gates.

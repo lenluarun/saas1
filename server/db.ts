@@ -472,7 +472,11 @@ export class Query {
   }
   // Serialize competing reservations even when their booking IDs differ.
   async lockEvent(id: string, publicOnly = false) {
-    const rows = await this.change("events", { id }, { $inc: { revision: 1 } });
+    const rows = await this.change(
+      "events",
+      { id, deleted_at: null },
+      { $inc: { revision: 1 } },
+    );
     if (rows.length && publicOnly)
       rows[0].published = !!(
         await this.find("event_listings", { event_id: id, published: true })
@@ -481,7 +485,13 @@ export class Query {
   }
   async ticket(filter: Document, fields = "") {
     return this.aggregate("tickets", filter, [
-      this.join("events", "event_id", "id", "event", "starts_at ends_at"),
+      this.join(
+        "events",
+        "event_id",
+        "id",
+        "event",
+        "starts_at ends_at questions name venue",
+      ),
       { $unwind: "$event" },
       { $replaceWith: { $mergeObjects: ["$$ROOT", "$event"] } },
       { $unset: ["event", "_id"] },
@@ -491,8 +501,7 @@ export class Query {
     ]);
   }
   async publish({ id, ...fields }: any) {
-    if (!(await this.find("events", { id })).length)
-      throw Error("Unknown event");
+    if (!(await this.lockEvent(id)).length) throw Error("Unknown event");
     await this.change(
       "event_listings",
       { event_id: id },
@@ -501,7 +510,7 @@ export class Query {
     );
   }
   async listings() {
-    return this.aggregate("events", {}, [
+    return this.aggregate("events", { deleted_at: null }, [
       { $sort: { starts_at: 1 } },
       this.join("event_listings", "id", "event_id", "listing"),
       {
@@ -524,42 +533,48 @@ export class Query {
     const disabled = await db
       .collection("plans")
       .distinct("name", { "features.events": false });
-    return this.aggregate("events", { ends_at: { $gt: new Date() } }, [
-      { $sort: { starts_at: 1, name: 1 } },
-      this.join("event_listings", "id", "event_id", "listing"),
-      { $unwind: "$listing" },
-      { $match: { "listing.published": true } },
-      {
-        $lookup: {
-          from: "tenants",
-          localField: "tenant_id",
-          foreignField: "id",
-          as: "business",
+    return this.aggregate(
+      "events",
+      { deleted_at: null, ends_at: { $gt: new Date() } },
+      [
+        { $sort: { starts_at: 1, name: 1 } },
+        this.join("event_listings", "id", "event_id", "listing"),
+        { $unwind: "$listing" },
+        { $match: { "listing.published": true } },
+        {
+          $lookup: {
+            from: "tenants",
+            localField: "tenant_id",
+            foreignField: "id",
+            as: "business",
+          },
         },
-      },
-      { $unwind: "$business" },
-      {
-        $match: {
-          "business.features.events": true,
-          "business.status": "active",
-          "business.plan": { $nin: disabled },
-          $or: [
-            { "business.expires": null },
-            { "business.expires": { $gt: new Date() } },
-          ],
+        { $unwind: "$business" },
+        {
+          $match: {
+            "business.features.events": true,
+            "business.status": "active",
+            "business.plan": { $nin: disabled },
+            $or: [
+              { "business.expires": null },
+              { "business.expires": { $gt: new Date() } },
+            ],
+          },
         },
-      },
-      {
-        $project: {
-          ...projection("id tenant_id name venue starts_at ends_at tiers"),
-          category: "$listing.category",
-          description: "$listing.description",
-          cover: "$listing.cover",
-          organizer: "$business.name",
-          currency: { $ifNull: ["$business.brand.currency", "INR"] },
+        {
+          $project: {
+            ...projection(
+              "id tenant_id name venue starts_at ends_at tiers questions",
+            ),
+            category: "$listing.category",
+            description: "$listing.description",
+            cover: "$listing.cover",
+            organizer: "$business.name",
+            currency: { $ifNull: ["$business.brand.currency", "INR"] },
+          },
         },
-      },
-    ]);
+      ],
+    );
   }
   async bookings(account_id: string, received: boolean) {
     const filter = received
