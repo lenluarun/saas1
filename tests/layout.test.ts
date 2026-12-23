@@ -1,3 +1,5 @@
+import { PDFDocument, PDFName, PDFDict } from "pdf-lib";
+import { ticketPdf } from "../server/pdf";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { googleScript } from "../shared/google";
@@ -210,4 +212,43 @@ test("Workspace install, scheduled snapshot, immediate refresh and revocation wo
   assert.throws(() => context.syncLenlu(), /disconnected/);
   assert.equal(triggers.length, 0);
   assert.equal(props.lenluKey, undefined);
+});
+
+test("DM Sans ticket expands to keep long fields clear of the QR on one page", async () => {
+  const pass = {
+    id: "test",
+    name: "Market Day",
+    venue: "City Hall",
+    tier: "General Admission",
+    admit: 1,
+    starts_at: "2026-12-23T12:00:00Z",
+    holder: "Sample Guest",
+  };
+  const sizes = [];
+  for (const count of [1, 9]) {
+    const bytes = await ticketPdf(
+      {
+        ...pass,
+        name: pass.name.repeat(count),
+        venue: pass.venue.repeat(count),
+        holder: pass.holder.repeat(count),
+      },
+      "Q3@ABC$89X",
+    );
+    const doc = await PDFDocument.load(bytes);
+    assert.equal(doc.getPageCount(), 1);
+    const page = doc.getPage(0);
+    sizes.push(page.getHeight());
+    assert.equal(page.getWidth(), 280);
+    const fonts = doc.context
+      .enumerateIndirectObjects()
+      .flatMap(([, o]) =>
+        o instanceof PDFDict
+          ? [o.get(PDFName.of("BaseFont"))?.toString() || ""]
+          : [],
+      );
+    assert.ok(fonts.some((f) => f.includes("DMSans") && !f.includes("Bold")));
+    assert.ok(fonts.some((f) => f.includes("DMSans") && f.includes("Bold")));
+  }
+  assert.ok(sizes[1] > sizes[0] + 100);
 });

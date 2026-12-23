@@ -2,7 +2,7 @@ import { GuestList } from "./GuestList";
 import { ItemCapture } from "../ItemCapture";
 import { QRDownloads } from "../QRDownloads";
 import { QuestionEditor, TicketFields } from "../TicketForm";
-import type { Question } from "../../shared/tickets";
+import { passDate, type Question } from "../../shared/tickets";
 import { ReplaceCatalog } from "./Enrollment";
 import { CameraItem, Codes, ImportItems, identifyItem } from "./RegisterTools";
 import { useEffect, useRef, useState } from "react";
@@ -1168,19 +1168,20 @@ function Issue({ ev }: { ev: EventRow }) {
     [err, E] = useState("");
   if (token)
     return (
-      <div className="text-center printarea">
+      <div className="text-center printarea classic-pass">
         <Ticket size={26} />
         <h2>{ev.name}</h2>
         <p>
           {tier} · {ev.venue}
         </p>
         <p>
-          {dateLabel(ev.starts_at)} · Admit{" "}
+          {passDate(ev.starts_at).day} · Admit{" "}
           {ev.tiers.find((t) => t.name === tier)?.group}
         </p>
+        <small>{passDate(ev.starts_at).time}</small>
         <p>{holder}</p>
         <strong>{number}</strong>
-        <QR value={number} size={220} />
+        <QR value={number} size={280} pass />
         <p>
           {delivery === "Download"
             ? "Present at entry."

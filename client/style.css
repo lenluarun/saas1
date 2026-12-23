@@ -2186,20 +2186,62 @@ td small,
 .invfield input[type=checkbox]{width:18px;height:18px;accent-color:#1a7958}
 .invstudio .form label{font-weight:600}
 
-.paper.taxpaper{width:100%;container-type:inline-size;font-variant-numeric:tabular-nums}
-.taxpaper .receiptline,.taxpaper header,.taxpaper .qrblock,.taxrow{break-inside:avoid}
-.taxpaper .receiptline small{display:block}
-.taxpaper .receiptline b{text-align:right;min-width:0}
-.taxrow{display:grid;gap:2px;align-items:start;font-size:clamp(8px,2.8cqw,12px);line-height:1.3;overflow-wrap:anywhere;border-bottom:1px dashed #cdd0c8;padding:5px 0}
-.taxrow span:not(:first-child){text-align:right}
-.taxrow.row-header{font-weight:700}
-@container(max-width:295px){.taxpaper .receiptline{font-size:10px;flex-wrap:wrap;gap:3px}.taxpaper .receiptline b{margin-left:auto}.taxpaper .receiptline.total{font-size:13px}.taxrow.taxrow{grid-template-columns:repeat(4,minmax(0,1fr))!important}}
-@media print{.taxpaper .receiptline{font-size:8pt;gap:1mm;flex-wrap:wrap}.taxpaper .receiptline.total{font-size:10pt}.taxpaper .receiptline b{margin-left:auto}}
-.delivery-panel {overflow-wrap:anywhere}
-.delivery-panel summary,.form summary {cursor:pointer;padding:10px 0;font-weight:600}
-.delivery-panel input,.delivery-panel select {min-width:0;max-width:100%}
+/* Keep the original receipt face and line spacing, including on dark screens. */
+.paper.taxpaper, .classic-pass {
+  font: 400 13px/1.45 "DM Sans Variable", sans-serif;
+  letter-spacing: normal;
+  background: white;
+  color: #272922;
+  overflow-wrap: anywhere;
+  width: 100%;
+}
+.paper.taxpaper { container-type:inline-size }
+.taxpaper :is(strong, b, h2), .classic-pass :is(strong, h1, h2) { font-weight:700 }
+.taxpaper h2 {font-size:15px;letter-spacing:normal}
+.taxpaper header p, .taxpaper small, .taxpaper footer {font-size:12px}
+.taxpaper .receiptline, .taxpaper header, .taxpaper .qrblock, .taxrow {break-inside:avoid}
+.taxpaper .receiptline {font-size:13px;flex-wrap:wrap;gap:2px 8px;align-items:baseline}
+.taxpaper .receiptline.total {font-weight:700;border-top:1px solid #919588}
+.taxpaper .receiptline > * {min-width:0;max-width:100%}
+.taxpaper .receiptline > div {flex:1 1 55%}
+.taxpaper .receiptline small {display:block}
+.taxpaper .receiptline b {text-align:right;margin-left:auto}
+.taxrow {display:grid;gap:4px;align-items:start;font-size:12px;line-height:1.45;overflow-wrap:anywhere;border-bottom:1px dashed #cdd0c8;padding:5px 0}
+.taxrow span:not(:first-child) {text-align:right}
+.taxrow.row-header, .taxrow.row-sum {font-weight:700}
+@container (max-width:500px) {
+  .taxrow {display:block;font-size:13px}
+  .taxrow.row-header, .taxrow span:empty {display:none}
+  .taxrow span:first-child {display:block;text-align:center;font-weight:700}
+  .taxrow span:not(:first-child):not(:empty) {display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;font-weight:700}
+  .taxrow span:not(:first-child)::before {content:attr(data-label);font-weight:400;text-align:left}
+}
+.classic-pass {font-size:14px;line-height:1.5;text-align:center;color:black}
+.classic-pass :is(h1,h2) {font-size:16px;letter-spacing:normal;line-height:1.5}
+.classic-pass :is(small,strong) {display:block;color:inherit}
+.classic-pass > svg {display:block;margin:0 auto 3px}
+.classic-pass .qr {display:block;max-width:100%;height:auto;margin:auto}
+.classic-pass .btn {margin:10px 4px 0}
+@media print {
+  html:has(.taxpaper,.classic-pass) {background:white;color-scheme:light}
+  body:has(.taxpaper,.classic-pass) {min-width:0}
+  .taxpaper[data-page="A4"] :is(.receiptline,hr,header p) {margin-block:2px}
+  .taxpaper[data-page="A4"] {line-height:1.32}
+  .taxpaper[data-page="A4"] .receiptline.total {padding-top:3px}
+  .taxpaper[data-page="A4"] .qrblock {padding-block:4px}
+  body:has(.taxpaper, .classic-pass) :is(.overlay,.modal,.public) {max-width:none!important;transform:none!important}
+  :is(.modal,.public):has(> :is(.taxpaper,.classic-pass)) > :not(.printarea) {display:none!important}
+  .classic-pass .product-publisher {display:none}
+  .printarea.taxpaper, .printarea.classic-pass {position:static!important}
+}
+@media (max-width: 760px) {
+  .scanlayout .scanresult.shelf-result {position:static;inset:auto;z-index:auto;border-radius:9px;margin:12px 0;overflow-wrap:anywhere}
+}
 .bill-draft > p {margin:0 auto 14px;text-align:center}
 .bill-draft > button {width:100%}
 .taxpaper header p {margin-block:3px}
 .taxpaper .receiptline {min-width:0}
 .taxpaper .receiptline > div {min-width:0}
+.delivery-panel {overflow-wrap:anywhere}
+.delivery-panel summary,.form summary {cursor:pointer;padding:10px 0;font-weight:600}
+.delivery-panel input,.delivery-panel select {min-width:0;max-width:100%}

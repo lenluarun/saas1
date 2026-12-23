@@ -113,7 +113,7 @@ export function Scanner() {
   function feedback(r: any) {
     R(r);
     if (r.status !== "review") beep(r.status);
-    if (mode === "Event entry")
+    if (mode !== "Packing")
       requestAnimationFrame(() =>
         shell.current
           ?.querySelector(".scanresult")
@@ -124,7 +124,7 @@ export function Scanner() {
     const code = raw.trim().split("/pass/").pop() || "";
     if (
       !code ||
-      (mode === "Event entry" && result) ||
+      (mode !== "Packing" && result) ||
       busy.current ||
       (last.current.text === code &&
         Date.now() - last.current.time < cool * 1000)
@@ -511,7 +511,14 @@ export function Scanner() {
             </div>
           </div>
           {result && (
-            <div className={"scanresult " + result.status} role="status">
+            <div
+              className={
+                "scanresult " +
+                result.status +
+                (mode === "Shelf check" ? " shelf-result" : "")
+              }
+              role="status"
+            >
               {result.status === "review" ? <ScanLine /> : <Icon />}
               <div>
                 <h2>{title}</h2>
@@ -546,6 +553,7 @@ export function Scanner() {
                 disabled={checking}
                 onClick={() => {
                   R(null);
+                  if (mode === "Shelf check") P(null);
                   I("");
                   last.current.time = Date.now();
                   requestAnimationFrame(() =>
