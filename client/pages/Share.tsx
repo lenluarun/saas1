@@ -149,6 +149,17 @@ export function Share({
       >
         Send PDF by email
       </button>
+      <details>
+        <summary>Preview email</summary>
+        <div className="guest" style={{ overflowWrap: "anywhere" }}>
+          <strong>{seller}</strong>
+          <p style={{ whiteSpace: "pre-line" }}>{message}</p>
+          {d.tenant.brand.invoice?.support && (
+            <p>Customer care · {d.tenant.brand.invoice.support}</p>
+          )}
+          <small>Attachment · {reference}.pdf</small>
+        </div>
+      </details>
       {!d.integrations.Email && (
         <small>
           Connect Google Workspace or configure a mail provider to send

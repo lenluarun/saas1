@@ -97,7 +97,8 @@ export function invoiceRows(
     gross = s.subtotal + sum - s.discount,
     coupon = s.items.reduce((x, l) => x + (l.coupon_discount || 0), 0),
     offer = sum - coupon,
-    paid = s.payments.reduce((n, p) => n + p.amount, 0),
+    unpaid = s.status === "Preview",
+    paid = unpaid ? 0 : s.payments.reduce((n, p) => n + p.amount, 0),
     refunded = s.status === "Refunded";
   const dt = new Date(s.created_at),
     date = dt
@@ -242,7 +243,7 @@ export function invoiceRows(
         row("accent", title, inr(s.total));
         break;
       case "payment":
-        row("heading", title);
+        row("heading", unpaid ? "Planned · " + title : title);
         for (const p of s.payments)
           money(p.method + (p.ref ? " · Ref " + p.ref : ""), p.amount);
         break;
@@ -315,7 +316,7 @@ export function invoiceRows(
             mask || "Member",
             refunded
               ? "Refunded"
-              : "Earned " +
+              : (unpaid ? "Estimated " : "Earned ") +
                   (s.points || 0) +
                   " pts" +
                   (v.balance != null

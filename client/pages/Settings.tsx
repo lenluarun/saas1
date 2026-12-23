@@ -1,3 +1,4 @@
+import { Delivery } from "./Delivery";
 import { Google } from "./Google";
 import { QR } from "./Receipts";
 import { upiUri } from "../../shared/model";
@@ -43,7 +44,11 @@ export function Settings() {
               "Team",
               ...(d.tenant.parent_id ? [] : ["Branches"]),
               "Integrations",
-              "Google Workspace",
+              ...(!(d.user as any).support &&
+              (!d.user.department || d.user.department === "all") &&
+              !d.user.event_id
+                ? ["Google Workspace", "PDF delivery"]
+                : []),
               "Offline sync",
             ]
           : ["Team", "Offline sync"]
@@ -57,7 +62,9 @@ export function Settings() {
           </button>
         ))}
       </div>
-      {tab === "Google Workspace" ? (
+      {tab === "PDF delivery" ? (
+        <Delivery />
+      ) : tab === "Google Workspace" ? (
         <Google />
       ) : tab === "Branding" ? (
         <section className="card compact">
@@ -243,7 +250,7 @@ export function Settings() {
         <section className="card">
           <CardHead
             title="Service connections"
-            sub="The platform owner can configure delivery and payment credentials for this business."
+            sub="Open PDF delivery to set up email and WhatsApp. The platform owner manages payments."
           />
           <div className="integrationgrid">
             {Object.entries(d.integrations).map(([name, on]) => (

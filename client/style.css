@@ -2195,3 +2195,11 @@ td small,
 .taxrow.row-header{font-weight:700}
 @container(max-width:295px){.taxpaper .receiptline{font-size:10px;flex-wrap:wrap;gap:3px}.taxpaper .receiptline b{margin-left:auto}.taxpaper .receiptline.total{font-size:13px}.taxrow.taxrow{grid-template-columns:repeat(4,minmax(0,1fr))!important}}
 @media print{.taxpaper .receiptline{font-size:8pt;gap:1mm;flex-wrap:wrap}.taxpaper .receiptline.total{font-size:10pt}.taxpaper .receiptline b{margin-left:auto}}
+.delivery-panel {overflow-wrap:anywhere}
+.delivery-panel summary,.form summary {cursor:pointer;padding:10px 0;font-weight:600}
+.delivery-panel input,.delivery-panel select {min-width:0;max-width:100%}
+.bill-draft > p {margin:0 auto 14px;text-align:center}
+.bill-draft > button {width:100%}
+.taxpaper header p {margin-block:3px}
+.taxpaper .receiptline {min-width:0}
+.taxpaper .receiptline > div {min-width:0}

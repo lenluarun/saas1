@@ -28,7 +28,7 @@ Check `GET /health/ready` for HTTP 200 and the text `OK`. Check `GET /api/mode` 
 | `/business` | Book team passes, pay, download the company invoice and invite individual attendees to claim passes. |
 | `/tickets` | Sign in as an attendee, view purchases and claimed tickets, and open the entry QR. |
 | `/owner` | Open the SaaS owner dashboard, manage subscriptions and feature flags, and use the booking office to publish events. |
-| `/signup` | Create a business and its first owner. The optional starter catalog is checked by default. |
+| `/signup` | Create a business and its first owner. Choose the optional starter catalog to install sample products. |
 | `/join` | Accept an owner-issued invitation with the matching staff email. |
 | `/phone` | Send one item at a time to a paired register from a second device. |
 | `/staff` | Sign in to the workspace for the authenticated role. |
@@ -60,7 +60,7 @@ Run `npm run db:init` against the intended replica set before enabling registrat
 * **Checkout.** Configure merchant UPI and invoice tax system under Settings → Branding. Enter a UPI ID or read one locally from a QR photo and check the payee before saving. For intra-state GST the system divides each tax slab into CGST and SGST, assigning an odd paise to SGST. Use inter-state GST for IGST. Prices are before tax. Product promotions apply before coupons. Enter a customer mobile at checkout to create or reuse a loyalty account and earn one point per whole rupee. Ten-digit domestic numbers use +91.
 * **Scanning.** In Point of sale, use Camera / code on the register or Pair phone for a second device. Open the private QR link on an HTTPS-capable phone. Keep the register open, review received quantities and disconnect before handing off the cart. Pairing ends on checkout, hold, logout or after 15 minutes. Scanning requires a connection on both devices. The phone has no register session or access to customer records.
 * **Payments.** Direct UPI QR codes include the amount due. Verify settlement in the merchant account before completing a POS sale. A direct UPI transfer does not automatically reconcile a digital bill. Use the Razorpay flow for provider-verified payment status. Browser Print / PDF preserves local scripts. The server PDF uses Helvetica and replaces unsupported characters with question marks.
-* **Delivery.** A POS sale and a saved digital bill support PDF attachments. The platform owner can set the merchant's WhatsApp Cloud API phone number ID and token or an SMTPS URL and sender. The Worker uploads the PDF to WhatsApp and submits a document by media ID. Browser file sharing requires a supported device. Recipient consent, WhatsApp conversation rules and provider quotas apply. A queued or accepted message does not establish receipt.
+* **Delivery.** A POS sale and a saved digital bill support PDF attachments. A business owner can verify senders in Settings → PDF delivery. Platform provider settings remain available. The Worker uploads the PDF to WhatsApp and submits a document by media ID. Browser file sharing requires a supported device. Recipient consent, WhatsApp conversation rules and provider quotas apply. A queued or accepted message does not establish receipt.
 
 ### Attendance and ticket delivery
 
@@ -126,9 +126,9 @@ Use the Worker secret store for provider credentials and verify the scheduled jo
 | --- | --- | --- |
 | Stripe | `STRIPE_KEY`, `STRIPE_WEBHOOK_SECRET` | Create an order checkout link. Register `/webhooks/stripe` for checkout completion and asynchronous success events. |
 | Razorpay | `RAZORPAY_KEY`, `RAZORPAY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Create an order payment link. Register `/webhooks/razorpay` for `payment_link.paid`. |
-| Email | `SMTP_URL`, `MAIL_FROM` | Deliver ticket links and digital receipts. |
+| Email | `SMTP_URL`, `MAIL_FROM` | Send ticket, invoice and receipt PDFs. |
 | SMS | `TWILIO_SID`, `TWILIO_TOKEN`, `TWILIO_FROM` | Deliver ticket links using Twilio. |
-| WhatsApp | `WA_PHONE_ID`, `WA_TOKEN` | Send ticket links as text using the WhatsApp Business API. The receiving conversation must permit free-form messages. Business-initiated delivery outside that window requires an approved template adaptation. |
+| WhatsApp | `WA_PHONE_ID`, `WA_TOKEN` | Send ticket, invoice and receipt PDFs in permitted conversations or via an approved document template. |
 | Accounting | `ACCOUNTING_URL`, `ACCOUNTING_SECRET` | Send signed sale events to the accounting receiver. Map the events to the receiving ledger’s accounts and tax codes. |
 | Dispatch | `DISPATCH_URL`, `DISPATCH_SECRET` | Notify the fulfillment receiver when all units have been verified. |
 
@@ -195,3 +195,15 @@ The printed ticket number comes from the ticket ID inside the signed QR. The num
 The public Pricing page shows saved monthly and annual INR rates, trial days, features and limits from the owner’s subscription settings. A saved zero is displayed as ₹0. A plan without saved terms offers a contact link.
 
 In Inventory, use Download QR codes for the whole catalog, current results or checked rows. For a single product, open its QR menu. Download everything creates a ZIP with individual PNG and SVG codes, PNG price labels, a printable A4 sheet PDF and CSV, XLSX and JSON inventory data. The item code stays the same when prices change. Reprint labels after a price change. Files are generated in the browser from the current workspace without updating stock.
+
+## Checkout preview and delivery
+
+Select **Preview bill** in Take payment to review the item, discount, tax, customer and tender details at 58 mm, 80 mm or A4. Until payment completes, the preview is unpaid. It reserves no invoice number, creates no receipt token and makes no stock changes. Back to payment retains the form and paper size. UPI still requires the cashier to verify receipt in the merchant account.
+
+**Settings → PDF delivery** is for a signed-in owner with full business access. Verify and save checks the connection before encrypting credentials for this business. It sends no test message. The selected provider may handle existing queued jobs. Google mail takes precedence over SMTP for new deliveries. The built-in secure email setup supports app passwords on Gmail and Zoho over port 465. The platform administrator can configure other trusted SMTPS servers.
+
+For WhatsApp Cloud API, supply the phone number ID, business account ID and an access token with access to the phone and templates. A free-form PDF requires an open service window. For business-initiated messages choose an approved template with a document header, one body variable `{{1}}` for the message, and no buttons. Include the exact language code. For status updates set the app secret and a separate private verification token, then register the displayed callback URL in Meta and subscribe to messages. The callback accepts signed status events for the configured business and phone only. Keep both webhook fields populated when updating this connection.
+
+Delivery history shows 25 documents at a time. Check provider records and recipient consent before retrying an unconfirmed document. Lost acknowledgements can mean the recipient already has it. A failed PDF needs an explicit retry, and two simultaneous retries cannot queue the same failure twice.
+
+The latest private Apps Script reports row counts for 19 tabs, links to the folder and workbook, and warns of missed or failed runs. Run `refreshLenlu` for an immediate snapshot. Existing scripts continue working with the original status display. Replace a project only after checking for pending Google deliveries. Revoking access stops the new script on the next unauthorized request. No spreadsheet or business records are removed.

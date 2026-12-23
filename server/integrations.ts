@@ -68,11 +68,25 @@ export async function fileFor(row: any) {
   }
   if (p.pdf) return attachment(t, p.pdf, p.width);
 }
-export function htmlBody(text: string) {
+export function htmlBody(text: string, seller?: { name: string; brand?: any }) {
   const escape = (s: string) =>
-    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    s
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  const logo = String(seller?.brand?.logo || "");
+  const care = String(seller?.brand?.invoice?.support || "");
   return (
     '<div style="font:16px Arial;color:#112338;line-height:1.7">' +
+    (seller
+      ? '<div style="background:#132337;padding:16px;color:white;font-weight:bold">' +
+        (/^https:\/\//i.test(logo)
+          ? '<img alt="" height="36" src="' + escape(logo) + '"> '
+          : "") +
+        escape(seller.name) +
+        "</div>"
+      : "") +
     text
       .split("\n")
       .map(
@@ -88,8 +102,22 @@ export function htmlBody(text: string) {
           "</div>",
       )
       .join("") +
+    (care
+      ? '<p style="border-top:1px solid #aaa">Customer care · ' +
+        escape(care) +
+        "</p>"
+      : "") +
     "</div>"
   );
+}
+export async function brandedEmail(row: any) {
+  const [seller] = await query.find(
+    "tenants",
+    { id: row.tenant_id },
+    {},
+    "name brand",
+  );
+  return htmlBody(row.payload.message, seller);
 }
 async function deliver(row: any) {
   const p = row.payload,
@@ -102,7 +130,7 @@ async function deliver(row: any) {
       to: p.to,
       subject: p.subject,
       text: p.message,
-      html: htmlBody(p.message),
+      html: await brandedEmail(row),
       attachments: file
         ? [
             {
@@ -161,7 +189,7 @@ async function deliver(row: any) {
       mediaId = ((await upload.json()) as any).id;
       if (!mediaId) throw Error("Upload unavailable");
     }
-    await send(
+    const response = await send(
       "https://graph.facebook.com/v22.0/" + env.WA_PHONE_ID + "/messages",
       {
         method: "POST",
@@ -172,20 +200,51 @@ async function deliver(row: any) {
         body: JSON.stringify({
           messaging_product: "whatsapp",
           to: p.to,
-          ...(mediaId
+          ...(mediaId && env.WA_TEMPLATE
             ? {
-                type: "document",
-                document: {
-                  id: mediaId,
-                  filename: p.filename,
-                  caption: p.message,
+                type: "template",
+                template: {
+                  name: env.WA_TEMPLATE,
+                  language: { code: env.WA_LANGUAGE },
+                  components: [
+                    {
+                      type: "header",
+                      parameters: [
+                        {
+                          type: "document",
+                          document: { id: mediaId, filename: p.filename },
+                        },
+                      ],
+                    },
+                    {
+                      type: "body",
+                      parameters: [
+                        {
+                          type: "text",
+                          text: p.message.replace(/\s+/g, " ").slice(0, 900),
+                        },
+                      ],
+                    },
+                  ],
                 },
               }
-            : { type: "text", text: { body: p.message } }),
+            : mediaId
+              ? {
+                  type: "document",
+                  document: {
+                    id: mediaId,
+                    filename: p.filename,
+                    caption: p.message,
+                  },
+                }
+              : { type: "text", text: { body: p.message } }),
         }),
       },
     );
-    return;
+    const providerId = ((await response.json()) as any).messages?.[0]?.id;
+    if (typeof providerId !== "string" || !providerId)
+      throw Error("Acceptance unknown");
+    return providerId;
   }
   const prefix =
     row.kind === "Dispatch"
@@ -214,20 +273,35 @@ export async function dispatchJobs() {
   const rows = await transaction(null, (q) => q.claimJobs());
   for (const r of rows) {
     try {
-      await deliver(r);
+      const providerId = await deliver(r);
       await query.change(
         "outbox",
         { tenant_id: r.tenant_id, id: r.id, state: "sending", lease: r.lease },
-        { $set: { state: "sent", sent_at: new Date() } },
+        {
+          $set: {
+            state: "sent",
+            sent_at: new Date(),
+            ...(providerId ? { providerId } : {}),
+          },
+          $unset: { problem: "" },
+        },
       );
-    } catch {
+    } catch (error) {
+      const document =
+        ["Email", "WhatsApp"].includes(r.kind) && !!r.payload?.filename;
+      const problem =
+        error instanceof Error &&
+        /^Provider returned [0-9]{3}$/.test(error.message)
+          ? error.message
+          : "Delivery unconfirmed. Check the recipient and provider before retrying.";
       await query.change(
         "outbox",
         { tenant_id: r.tenant_id, id: r.id, state: "sending", lease: r.lease },
         {
           $inc: { attempts: 1 },
           $set: {
-            state: r.attempts >= 7 ? "failed" : "pending",
+            state: document || r.attempts >= 7 ? "failed" : "pending",
+            problem,
             next_attempt: new Date(
               Date.now() + 60000 * Math.min(128, 2 ** r.attempts),
             ),

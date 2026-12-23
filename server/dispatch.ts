@@ -4,6 +4,7 @@ import { z } from "zod";
 import { query, transaction, audit, type Query } from "./db";
 import { newCode, codeFields, numberOf } from "./tickets";
 import { configFor } from "./provider-config";
+import { ticketNumber } from "../shared/tickets";
 import { mobile } from "../shared/model";
 import { limited } from "./security";
 import { ticketPdf } from "./pdf";
@@ -90,6 +91,7 @@ export async function stageTicket(
       message: [
         "🎟 " + row.name,
         row.holder,
+        "Ticket " + ticketNumber(row.id),
         row.tier + " · Admit " + row.admit,
         row.venue,
         new Date(row.starts_at).toLocaleString("en-IN", {

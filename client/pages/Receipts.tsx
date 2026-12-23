@@ -6,7 +6,7 @@ import {
   invoiceRows,
 } from "../../shared/invoice";
 import { Share } from "./Share";
-import { invoiceSummary } from "../../shared/model";
+import { labels } from "../../shared/invoice";
 import { Publisher } from "../Publisher";
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
@@ -84,6 +84,16 @@ export function Paper({
         );
   const format = (v: number) => money(v, 2, tenant.brand.currency || "INR");
   const compact = width !== "A4";
+  const combined = rows.findIndex(
+    (r, i) =>
+      r.field === "title" &&
+      rows[i + 1]?.field === "reference" &&
+      rows[i + 1].cells[0].startsWith(labels.reference + "  "),
+  );
+  const customTitle = tenant.brand.invoice?.fields?.find(
+    (x: Field) => x.key === "title",
+  )?.label;
+  const isPreview = sale.status === "Preview";
   let item = 0;
   return (
     <article
@@ -98,7 +108,7 @@ export function Paper({
         if (type === "qr")
           return (
             <div key={i} className="qrblock">
-              <QR value={cells[0]} size={128} />
+              <QR value={cells[0]} size={94} />
               <small>{cells[1]}</small>
             </div>
           );
@@ -123,6 +133,44 @@ export function Paper({
               <p>{cells.join("  ")}</p>
             </header>
           );
+        if (i === combined)
+          return (
+            <header key={i}>
+              <hr />
+              <strong>
+                {customTitle || labels.title}
+                {isPreview ? " · Preview" : " #" + sale.reference}
+              </strong>
+              {!isPreview && sale.status !== "Completed" && (
+                <p>{sale.status}</p>
+              )}
+            </header>
+          );
+        if (field === "reference" && combined >= 0 && i === combined + 1)
+          return (
+            <header key={i}>
+              <p>{cells[1]}</p>
+            </header>
+          );
+        if (
+          [
+            "order",
+            "customer",
+            "ship",
+            "counter",
+            "phone",
+            "reference",
+          ].includes(field || "")
+        )
+          return (
+            <header key={i}>
+              <p>
+                {field === "customer" && cells[0] === labels.customer
+                  ? cells[1]
+                  : cells.join(" · ")}
+              </p>
+            </header>
+          );
         if (field === "footer") return <footer key={i}>{cells[0]}</footer>;
         if (field === "items" && type === "columns") {
           const line = sale.items[item++];
@@ -137,8 +185,8 @@ export function Paper({
                 ) : null}
                 <small>
                   {line.hsn ? "HSN " + line.hsn + " · " : ""}
-                  {line.qty} × {format(line.price)} · Tax {line.tax / 100}% ·{" "}
-                  {format(line.tax_amount)}
+                  {line.qty} × {format(line.price)} · Tax{" "}
+                  {(line.tax / 100).toFixed(2)}% · {format(line.tax_amount)}
                 </small>
                 {Number(cells[3]) > 0 && (
                   <small>
@@ -155,6 +203,13 @@ export function Paper({
             <div key={i}>
               <hr />
               <strong>{cells[0]}</strong>
+            </div>
+          );
+        if (field === "payment" && type === "line")
+          return (
+            <div className="receiptline" key={i}>
+              <small>{cells[0]}</small>
+              <small>{cells[1]}</small>
             </div>
           );
         if (type === "heading")
@@ -278,7 +333,9 @@ export function ReceiptView({
   token: provided,
   phone,
   contactEmail,
+  initialWidth = "80mm",
 }: {
+  initialWidth?: string;
   sale: Sale;
   token?: string;
   phone?: string;
@@ -287,7 +344,7 @@ export function ReceiptView({
   const { d, act, notice, close } = useWS(),
     [token, T] = useState(provided || ""),
     [error, E] = useState(""),
-    [width, W] = useState("80mm"),
+    [width, W] = useState(initialWidth),
     [confirm, C] = useState(false),
     member = d.customers.find((c) => c.id === sale.customer_id);
   useEffect(() => {
