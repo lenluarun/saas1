@@ -53,6 +53,8 @@
     "@vitejs/plugin-react": "^6.4.0",
     "autoprefixer": "^10.4.0",
     "cf": "^1.3.0",
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261217.1",
     "pg": "^8.23.1",
     "playwright-core": "^1.55.0",
     "postcss": "^8.5.0",
