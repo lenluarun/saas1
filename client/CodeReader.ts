@@ -2,9 +2,9 @@ import { BrowserMultiFormatReader } from "@zxing/browser";
 import { BarcodeFormat, Result } from "@zxing/library";
 import jsQR from "jsqr";
 
-// Dense entry codes sometimes defeat one detector even on a clear frame.
+// QR codes sometimes defeat one detector even on a clear frame.
 // Decode the same frame locally before asking the camera for another one.
-export class TicketReader extends BrowserMultiFormatReader {
+export class CodeReader extends BrowserMultiFormatReader {
   override decodeFromCanvas(canvas: HTMLCanvasElement) {
     try {
       return super.decodeFromCanvas(canvas);
@@ -28,4 +28,26 @@ export class TicketReader extends BrowserMultiFormatReader {
       );
     }
   }
+}
+
+export type CodeMode = "Auto" | "Barcode" | "QR";
+export function productReader(mode: CodeMode) {
+  const reader =
+    mode === "Barcode"
+      ? new BrowserMultiFormatReader(new Map())
+      : new CodeReader(new Map());
+  if (mode === "QR") reader.possibleFormats = [BarcodeFormat.QR_CODE];
+  if (mode === "Barcode")
+    reader.possibleFormats = [
+      BarcodeFormat.EAN_13,
+      BarcodeFormat.EAN_8,
+      BarcodeFormat.UPC_A,
+      BarcodeFormat.UPC_E,
+      BarcodeFormat.CODE_128,
+      BarcodeFormat.CODE_39,
+      BarcodeFormat.CODE_93,
+      BarcodeFormat.ITF,
+      BarcodeFormat.CODABAR,
+    ];
+  return reader;
 }

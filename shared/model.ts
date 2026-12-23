@@ -98,6 +98,7 @@ export type Product = {
   expiry: string | null;
   promo: any;
 };
+export const itemQR = (p: Product) => "item:" + p.barcode;
 export type Customer = {
   id: string;
   name: string;

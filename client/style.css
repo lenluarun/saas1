@@ -2148,3 +2148,29 @@ td small,
     max-width: 100%;
   }
 }
+
+.inventory-list .mobile-price, .inventory-list .mobile-code {display:none}
+.inventory-list strong {color:var(--text);font-weight:700}
+.inventory-list input[type="checkbox"] {width:17px;height:17px;vertical-align:middle;cursor:pointer}
+.inventory-list :is(th,td):first-child {padding-right:0}
+.inventory-picked {padding:12px 20px;border-top:1px solid var(--line);font-size:13px;gap:14px}
+.code-details {overflow-wrap:anywhere}
+.code-details .qr {margin:auto}
+.qr-downloads {gap:10px}
+.qr-downloads progress {width:100%}
+.qr-downloads .btn {white-space:normal}
+.qr-downloads p {font-size:13px;line-height:1.5}
+@media(max-width: 760px){
+ .inventory-list .idcell {white-space:normal;width:215px;overflow-wrap:anywhere}
+ .inventory-list .mobile-price {display:block;font-size:14px;margin:5px 0}
+ .inventory-list .mobile-code {display:block}
+ .inventory-list :is(th,td):nth-child(4), .inventory-list td:nth-child(3) button {display:none}
+ .inventory-list td:nth-child(2) {vertical-align:top}
+}
+.item-capture {display:grid;gap:10px;margin:8px 0}
+.item-capture video {width:100%;max-height:40dvh;object-fit:contain;background:#111;border-radius:8px}
+.item-capture video[hidden] {display:none}
+.item-capture .image-choice {position:relative;display:inline-flex;flex-direction:row;align-items:center;overflow:hidden;cursor:pointer}
+.item-capture .image-choice input {position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}
+.item-capture .image-choice:focus-within {outline:2px solid var(--text)}
+.item-capture select {max-width:100%}

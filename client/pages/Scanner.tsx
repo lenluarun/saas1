@@ -223,7 +223,7 @@ export function Scanner() {
         throw Error("Camera requires HTTPS or localhost");
       const Reader =
         mode === "Event entry"
-          ? (await import("../TicketReader")).TicketReader
+          ? (await import("../CodeReader")).CodeReader
           : (await import("@zxing/browser")).BrowserMultiFormatReader;
       if (gen.current !== generation) return;
       const reader = new Reader(undefined, {

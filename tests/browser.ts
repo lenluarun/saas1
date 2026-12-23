@@ -1,3 +1,7 @@
+import { readFile } from "node:fs/promises";
+import { unzipSync } from "fflate";
+import jsQR from "jsqr";
+import { PDFDocument } from "pdf-lib";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { randomUUID, randomBytes } from "node:crypto";
@@ -59,6 +63,22 @@ try {
     await page.getByRole("link", { name: "Owner portal" }).count(),
     0,
   );
+  await db.collection("plans").insertOne({
+    name: "Growth",
+    monthly: 0,
+    annual: 0,
+    trialDays: 10,
+    features: { retail: true },
+    limits: { products: 2500 },
+  });
+  await page
+    .locator(".pressnav")
+    .getByRole("link", { name: "Pricing" })
+    .click();
+  await page.getByText("10-day trial").waitFor();
+  assert.equal(await page.locator(".pricing-grid section").count(), 6);
+  assert.match(await page.locator(".plan-price").innerText(), /₹0 \/ month/);
+  assert.match(await page.locator(".plan-price").innerText(), /₹0 \/ year/);
   await page.route("**/api/mode", (route) =>
     route.fulfill({ json: { demo: false, setup: false, available: false } }),
   );
@@ -212,6 +232,94 @@ try {
   await shop.locator(".producttile").first().waitFor();
   assert.equal(await shop.locator(".producttile").count(), 50);
   const account = await (await shop.request.get("/api/data")).json();
+  await shop.goto("/inventory");
+  const qrDialog = shop.getByRole("dialog");
+  const downloadQR = async (name: RegExp) => {
+    const file = shop.waitForEvent("download", { timeout: 60000 });
+    await qrDialog.getByRole("button", { name }).click();
+    const result = await file;
+    const bytes = await readFile(await result.path());
+    await result.delete();
+    return bytes;
+  };
+  const row = shop.locator(".inventory-list tbody tr");
+  await row.first().getByRole("checkbox").check();
+  await row.nth(1).getByRole("checkbox").check();
+  await shop.getByText("Download selected").click();
+  const picked = unzipSync(await downloadQR(/QR codes · SVG/));
+  assert.equal(Object.keys(picked).length, 2);
+  assert.ok(
+    Object.values(picked).every((file) =>
+      new TextDecoder().decode(file).includes("<svg"),
+    ),
+  );
+  await qrDialog.getByLabel("Close dialog").click();
+  await shop.getByText("Clear selection").click();
+  await shop
+    .getByPlaceholder("Search inventory")
+    .fill(account.products[0].barcode);
+  await shop.getByRole("button", { name: "Download QR codes" }).click();
+  const scope = qrDialog.getByLabel("Include");
+  await scope.selectOption("filtered");
+  assert.equal(
+    (await downloadQR(/QR codes · PNG/)).subarray(1, 4).toString(),
+    "PNG",
+  );
+  await scope.selectOption("all");
+  const pack = unzipSync(await downloadQR(/Download everything/));
+  assert.equal(Object.keys(pack).length, 154);
+  for (const folder of ["PNG", "SVG", "Labels"]) {
+    const file = Object.keys(pack).find((k) =>
+      k.startsWith(folder + "/0001-"),
+    )!;
+    const src =
+      "data:image/" +
+      (folder === "SVG" ? "svg+xml" : "png") +
+      ";base64," +
+      Buffer.from(pack[file]).toString("base64");
+    const pixels = await shop.evaluate(async (url) => {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 320;
+      const ctx = canvas.getContext("2d")!;
+      const size = Math.min(img.width, img.height);
+      ctx.drawImage(img, 0, 0, size, size, 0, 0, 320, 320);
+      return Array.from(ctx.getImageData(0, 0, 320, 320).data);
+    }, src);
+    assert.equal(
+      jsQR(new Uint8ClampedArray(pixels), 320, 320)?.data,
+      "item:" + account.products[0].barcode,
+    );
+  }
+  assert.equal(
+    (await PDFDocument.load(pack["QR-labels.pdf"])).getPageCount(),
+    3,
+  );
+  assert.equal(
+    JSON.parse(new TextDecoder().decode(pack["inventory.json"])).length,
+    50,
+  );
+  assert.ok(pack["inventory.xlsx"].length && pack["inventory.csv"].length);
+  await qrDialog.getByLabel("Close dialog").click();
+  await shop.setViewportSize({ width: 390, height: 844 });
+  await row.first().getByText("QR / download").click();
+  await qrDialog.getByText(/₹/).first().waitFor();
+  assert.equal(
+    (await downloadQR(/Price labels/)).subarray(1, 4).toString(),
+    "PNG",
+  );
+  assert.deepEqual(
+    (await (await shop.request.get("/api/data")).json()).products,
+    account.products,
+  );
+  await qrDialog.getByLabel("Close dialog").click();
+  await shop.setViewportSize({ width: 1360, height: 960 });
+  await shop.goto("/pos");
+  console.log(
+    "Inventory QR single, selected, filtered and full downloads passed",
+  );
   const brand = {
     ...account.tenant.brand,
     upi: "example@bank",
@@ -302,9 +410,11 @@ try {
   await shop.setViewportSize({ width: 390, height: 844 });
   await shop.getByText("Camera / code").click();
   await shop.getByLabel("Code type").selectOption("QR");
-  const qr = await (
-    await import("qrcode")
-  ).default.toDataURL("item:" + barcode, { width: 300 });
+  const qr =
+    "data:image/png;base64," +
+    Buffer.from(
+      pack[Object.keys(pack).find((name) => name.startsWith("Labels/0001-"))!],
+    ).toString("base64");
   await feed(shop, qr);
   await shop.getByText("Start camera").click();
   await shop.locator(".stepper span").getByText("3", { exact: true }).waitFor();
@@ -498,6 +608,80 @@ try {
   assert.deepEqual((await state()).products, sale.products);
   console.log(
     "Event form, cash ticket, delete/restore, private pass, camera QR review, confirmation and duplicate denial passed",
+  );
+  await shop.goto("/inventory");
+  await shop.getByText("Scan to add or edit", { exact: true }).click();
+  await feed(shop, qr);
+  await qrDialog.getByText("Start camera").click();
+  await qrDialog.getByText("Edit product", { exact: true }).waitFor();
+  assert.equal(
+    await qrDialog.getByLabel("Barcode / QR value").inputValue(),
+    barcode,
+  );
+  await qrDialog.getByLabel("Close dialog").click();
+  const inventoryScan = shop.getByRole("button", {
+    name: "Scan to add or edit",
+  });
+  await inventoryScan.click();
+  await shop.evaluate(() =>
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+      configurable: true,
+      async value() {
+        throw new DOMException("blocked", "NotAllowedError");
+      },
+    }),
+  );
+  await qrDialog.getByText("Start camera").click();
+  await qrDialog.getByText(/Camera access is blocked/).waitFor();
+  await qrDialog
+    .getByLabel("Read product code from image")
+    .setInputFiles({
+      name: "qr.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(
+        pack[Object.keys(pack).find((name) => name.startsWith("PNG/0001-"))!],
+      ),
+    });
+  await qrDialog.getByText("Edit product", { exact: true }).waitFor();
+  await qrDialog.getByLabel("Close dialog").click();
+  const newQR = await (
+    await import("qrcode")
+  ).default.toDataURL("item:00005262", { width: 300 });
+  await inventoryScan.click();
+  await feed(shop, newQR);
+  await qrDialog.getByText("Start camera").click();
+  await qrDialog.getByLabel("Product name").waitFor();
+  assert.equal(
+    await qrDialog.getByLabel("Barcode / QR value").inputValue(),
+    "00005262",
+  );
+  await qrDialog.getByLabel("Product name").fill("Camera test");
+  await qrDialog.getByLabel("SKU", { exact: true }).fill("CAM-1");
+  await qrDialog.getByLabel(/Selling price/).fill("12.50");
+  await qrDialog.getByLabel("Stock on hand").fill("2");
+  await qrDialog.getByLabel("Barcode / QR value").fill("");
+  await qrDialog.getByText("Scan barcode or QR").click();
+  await shop.waitForFunction(
+    () =>
+      document.querySelector<HTMLInputElement>('[name="barcode"]')?.value ===
+      "00005262",
+  );
+  assert.equal(
+    await qrDialog.getByLabel("Product name").inputValue(),
+    "Camera test",
+  );
+  await qrDialog.getByRole("button", { name: "Add product" }).click();
+  await qrDialog.waitFor({ state: "hidden" });
+  const afterScan = (await state()).products;
+  const added = afterScan.find((p: any) => p.sku === "CAM-1");
+  assert.equal(added.price, 1250);
+  assert.equal(added.barcode, "00005262");
+  assert.deepEqual(
+    afterScan.filter((p: any) => p.sku !== "CAM-1"),
+    sale.products,
+  );
+  console.log(
+    "Camera add/edit, permission recovery and downloaded QR label lookup passed",
   );
   await phone.close();
   await shop.close();

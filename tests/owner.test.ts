@@ -108,6 +108,16 @@ test("owner console, enforced quotas, support, revocation, suspension and recove
     },
   };
   assert.equal((await agency("owner/plan", plan)).status, 200);
+  const publicPlans = await (await call("public/plans")).json();
+  assert.equal(publicPlans.length, 6);
+  assert.deepEqual(
+    publicPlans.find((p: any) => p.name === "Custom"),
+    plan,
+  );
+  assert.deepEqual(
+    publicPlans.find((p: any) => p.name === "Free"),
+    { name: "Free" },
+  );
   const update = { ...tenant, plan: "Custom", expires: null };
   assert.equal((await agency("owner/business", update)).status, 200);
   const branch = { tenant_id: tenant.id, name: "Branch", address: "India" };

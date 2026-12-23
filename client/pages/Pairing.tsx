@@ -1,5 +1,6 @@
+import { ItemCapture } from "../ItemCapture";
 import { useEffect, useRef, useState } from "react";
-import { ScanBarcode, Smartphone } from "lucide-react";
+import { Smartphone } from "lucide-react";
 import { api } from "../offline";
 import { Mark, useWS } from "../ui";
 import { QR } from "./Receipts";
@@ -9,16 +10,13 @@ export function Phone() {
   const [token] = useState(() => location.hash.slice(1)),
     [message, setMessage] = useState(""),
     [error, setError] = useState(""),
-    [active, setActive] = useState(false),
     [code, setCode] = useState(""),
     [busy, setBusy] = useState(false);
-  const video = useRef<HTMLVideoElement>(null),
-    lock = useRef(false);
+  const lock = useRef(false);
   const send = async (value: string) => {
     if (lock.current || !value.trim()) return;
     lock.current = true;
     setBusy(true);
-    setActive(false);
     setError("");
     setMessage("");
     try {
@@ -37,40 +35,6 @@ export function Phone() {
       setBusy(false);
     }
   };
-  useEffect(() => {
-    if (!active) return;
-    let done = false,
-      stop: (() => void) | undefined;
-    import("@zxing/browser")
-      .then(async ({ BrowserMultiFormatReader }) => {
-        if (done) return;
-        if (!navigator.mediaDevices)
-          throw Error("Camera requires HTTPS. You can still enter a code.");
-        const reader =
-          await new BrowserMultiFormatReader().decodeFromConstraints(
-            { video: { facingMode: { ideal: "environment" } } },
-            video.current!,
-            (result) => {
-              if (result && !done) {
-                done = true;
-                void send(result.getText());
-              }
-            },
-          );
-        stop = () => reader.stop();
-        if (done) stop();
-      })
-      .catch((e) => {
-        if (!done) {
-          setError(e.message);
-          setActive(false);
-        }
-      });
-    return () => {
-      done = true;
-      stop?.();
-    };
-  }, [active]);
   return (
     <main className="login">
       <section className="card">
@@ -87,12 +51,10 @@ export function Phone() {
               Send one product at a time to the paired cart. The camera pauses
               after each scan.
             </p>
-            <video
-              hidden={!active}
-              style={{ width: "100%" }}
-              ref={video}
-              muted
-              playsInline
+            <ItemCapture
+              disabled={busy}
+              onRead={(value) => void send(value)}
+              startLabel={message ? "Scan next item" : "Start camera"}
             />
             <form
               className="form"
@@ -101,22 +63,6 @@ export function Phone() {
                 void send(code);
               }}
             >
-              <button
-                type="button"
-                disabled={busy}
-                className="btn primary"
-                onClick={() => {
-                  setActive(!active);
-                  setError("");
-                }}
-              >
-                <ScanBarcode size={18} />
-                {active
-                  ? "Stop camera"
-                  : message
-                    ? "Scan next item"
-                    : "Start camera"}
-              </button>
               <label>
                 Barcode, SKU or product QR
                 <input

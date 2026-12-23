@@ -113,6 +113,17 @@ app.use("/api", (req, res, next) => {
     return res.status(415).json({ error: "JSON required" });
   next();
 });
+app.get("/api/public/plans", async (_req, res) => {
+  const configured = await query.find(
+    "plans",
+    {},
+    {},
+    "name monthly annual trialDays features limits",
+  );
+  res.json(
+    plans.map((name) => configured.find((p) => p.name === name) ?? { name }),
+  );
+});
 app.use("/api/public/bill", digitalRoutes());
 app.use("/api/portal", bookingRoutes());
 type Context = { user: User; tenant: Tenant };
@@ -308,17 +319,15 @@ app.post("/api/public/pass", async (req, res) => {
   const { t } = open(token, "entry");
   const pass = await transaction(t, (q) => entryPass(q, t, token));
   if (!pass) throw Error("Pass unavailable");
-  res
-    .set("Cache-Control", "no-store")
-    .json({
-      number: ticketNumber(pass.id),
-      name: pass.name,
-      venue: pass.venue,
-      tier: pass.tier,
-      admit: pass.admit,
-      starts_at: pass.starts_at,
-      used: !!pass.used_at,
-    });
+  res.set("Cache-Control", "no-store").json({
+    number: ticketNumber(pass.id),
+    name: pass.name,
+    venue: pass.venue,
+    tier: pass.tier,
+    admit: pass.admit,
+    starts_at: pass.starts_at,
+    used: !!pass.used_at,
+  });
 });
 app.get("/api/public/receipt/:token{/pdf}", async (req, res) => {
   const v = open(req.params.token, "receipt");
