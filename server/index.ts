@@ -1,3 +1,4 @@
+import { hasVerifiedDatabase } from "./installation";
 import { owner, plans } from "./owner";
 import { sessions } from "./sessions";
 import { security, resets, verifyFactor, limited, ip } from "./security";
@@ -66,7 +67,7 @@ app.get("/health/ready", async (_req, res) => {
       process.env.NODE_ENV === "production" &&
       process.env.EDGE_LOCAL !== "1"
     ) {
-      if (!(await db.collection("migration").findOne({ state: "verified" })))
+      if (!(await hasVerifiedDatabase(db)))
         return res.sendStatus(503);
       if (
         !(await db

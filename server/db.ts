@@ -4,10 +4,25 @@ import { initialize, keys } from "./schema";
 
 const test = process.env.NODE_ENV === "test";
 export const dataDir = process.env.DATA_DIR || ".data/live";
-const uri = test
+const configured = test
   ? process.env.MONGODB_TEST_URI || "mongodb://127.0.0.1:27017/?replicaSet=rs0"
   : process.env.MONGODB_URI;
-if (!uri) throw Error("Set MONGODB_URI for a replica set");
+if (!configured) throw Error("Set MONGODB_URI for a replica set");
+// A separately managed Worker secret can be rotated without editing the URI.
+function connectionString(value: string) {
+  if (test || !process.env.ATLAS_PASSWORD) return value;
+  const parsed = new URL(value);
+  if (
+    parsed.protocol !== "mongodb+srv:" ||
+    !parsed.hostname.endsWith(".mongodb.net") ||
+    !parsed.username ||
+    parsed.password
+  )
+    throw Error("ATLAS_PASSWORD requires an Atlas URI with only a username");
+  parsed.password = encodeURIComponent(process.env.ATLAS_PASSWORD);
+  return parsed.href;
+}
+const uri = connectionString(configured);
 const production =
   process.env.NODE_ENV === "production" &&
   !(
