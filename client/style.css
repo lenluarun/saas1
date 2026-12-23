@@ -2082,3 +2082,69 @@ td small,
 .login .card {width:min(94vw,420px);padding:clamp(18px,5vw,32px)}
 .login .tabs a {flex:1}
 .login .check input {flex-shrink:0}
+
+.form fieldset.question-editor {
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--side);
+  padding: 16px;
+}
+.form .required-toggle {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+}
+.required-toggle input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+}
+.ticket-fields {
+  display: grid;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.ticket-fields :is(input,select,textarea) {
+  width: 100%;
+  min-width: 0;
+}
+.ticket-group {
+  border-top: 1px solid currentColor;
+  padding-top: 10px;
+  margin-top: 18px;
+}
+.bookingpanel form > .pressbtn {
+  width: 100%;
+  justify-content: center;
+}
+.scanresult.review {
+  background: #24416b;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.scanresult.review dl {
+  margin: 12px 0;
+  text-align: left;
+}
+.scanresult.review dt {
+  font-size: 13px;
+  color: #c4dcff;
+  margin-top: 8px;
+}
+.scanresult.review dd {
+  white-space: pre-wrap;
+}
+.scanresult.review .btn {
+  background: #fff;
+}
+@media (max-width: 760px) {
+  .scanresult.review {
+    flex-wrap: nowrap;
+    justify-content: safe center;
+    overflow-y: auto;
+  }
+  .scanresult.review > * {
+    flex: none;
+    max-width: 100%;
+  }
+}

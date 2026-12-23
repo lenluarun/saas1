@@ -350,3 +350,73 @@ test("poster validator rejects disguised uploads and writes a new object", async
   );
   assert.match(path, /^\/media\/.+\.png$/);
 });
+
+test("public form validates every pass, keeps answers out of wallets and replaces them on transfer", async () => {
+  const event = randomUUID(),
+    business = await identity("business"),
+    attendee = await identity("attendee");
+  const questions = [{ label: "Department", type: "text", required: true }];
+  await transaction("maple", async (q) => {
+    await q.insert("events", {
+      id: event,
+      name: "Expo",
+      venue: "Hall",
+      starts_at: new Date(),
+      ends_at: new Date(Date.now() + 600000),
+      tiers: [{ name: "Free", price: 0, group: 1, capacity: 3 }],
+      questions,
+    });
+    await q.publish({ id: event, published: true });
+  });
+  const listing = (await (await call("/p/programme")).json()).events.find(
+    (e: any) => e.id === event,
+  );
+  assert.deepEqual(listing.questions, questions);
+  const body = {
+    id: randomUUID(),
+    event,
+    tenant: "maple",
+    tier: "Free",
+    quantity: 2,
+    names: ["Pat", "Kim"],
+  };
+  assert.equal((await call("/p/bookings", body, business)).status, 400);
+  const answers = [["Design"], ["Sales"]];
+  assert.equal(
+    (await call("/p/bookings", { ...body, answers }, business)).status,
+    200,
+  );
+  assert.equal(
+    (
+      await call(
+        "/p/bookings",
+        { ...body, answers: answers.slice().reverse() },
+        business,
+      )
+    ).status,
+    400,
+  );
+  const [order] = await (await call("/p/bookings", undefined, business)).json();
+  assert.equal(order.answers, undefined);
+  const read = async (id: string) =>
+    (await transaction("maple", (q) => q.ticket({ id })))[0].answers;
+  for (const [i, p] of order.passes.entries()) {
+    assert.equal(p.answers, undefined);
+    assert.deepEqual(await read(p.id), answers[i]);
+  }
+  const ticket = order.passes[0].id;
+  const invite = await (
+    await call("/p/share", { id: body.id, ticket }, business)
+  ).json();
+  const token = invite.path.split("/").pop();
+  assert.deepEqual(
+    await (await call("/p/claim-form", { token }, attendee)).json(),
+    { questions },
+  );
+  assert.equal((await call("/p/claim", { token }, attendee)).status, 400);
+  assert.equal(
+    (await call("/p/claim", { token, answers: ["Events"] }, attendee)).status,
+    200,
+  );
+  assert.deepEqual(await read(ticket), ["Events"]);
+});

@@ -109,9 +109,6 @@
 .pressfilters button:hover {
   background: #e9e8dd;
 }
-.pressnav nav .navowner {
-  background: var(--yellow);
-}
 .pressmenubtn {
   display: none;
 }

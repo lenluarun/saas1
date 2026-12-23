@@ -1,3 +1,5 @@
+import { entryPass, scanTicket } from "./tickets";
+import { ticketNumber } from "../shared/tickets";
 import { receiptPdf } from "./pdf";
 import { mobile } from "../shared/model";
 import { enrollment, team } from "./enrollment";
@@ -301,6 +303,23 @@ app.post("/api/logout", async (req, res) => {
   res.clearCookie("tm_session");
   res.json({ ok: true });
 });
+app.post("/api/public/pass", async (req, res) => {
+  const token = z.string().max(3000).parse(req.body.token);
+  const { t } = open(token, "entry");
+  const pass = await transaction(t, (q) => entryPass(q, t, token));
+  if (!pass) throw Error("Pass unavailable");
+  res
+    .set("Cache-Control", "no-store")
+    .json({
+      number: ticketNumber(pass.id),
+      name: pass.name,
+      venue: pass.venue,
+      tier: pass.tier,
+      admit: pass.admit,
+      starts_at: pass.starts_at,
+      used: !!pass.used_at,
+    });
+});
 app.get("/api/public/receipt/:token{/pdf}", async (req, res) => {
   const v = open(req.params.token, "receipt");
   const [t] = await query.find("tenants", { id: v.t }, {}, "name brand");
@@ -566,6 +585,25 @@ app.get("/api/barcode", async (req, res) => {
     }),
   );
 });
+app.post("/api/verify-ticket", async (req, res) => {
+  const { user, tenant } = ctx(res);
+  allow(user, ["owner", "manager", "gate"]);
+  if (!tenant.features.events) throw Error("Feature disabled");
+  const event_id = z.string().min(1).max(250).parse(req.body.event_id);
+  res
+    .set("Cache-Control", "no-store")
+    .json(
+      await transaction(tenant.id, (q) =>
+        scanTicket(
+          q,
+          tenant.id,
+          user.event_id,
+          { token: req.body.token, event_id },
+          false,
+        ),
+      ),
+    );
+});
 app.get("/api/passlist/:event", async (req, res) => {
   const { user, tenant } = ctx(res);
   allow(user, ["owner", "gate", "manager"]);
@@ -575,7 +613,7 @@ app.get("/api/passlist/:event", async (req, res) => {
   const rows = await transaction(tenant.id, (q) =>
     q.ticket(
       { event_id: req.params.event },
-      "holder digest tier admit used_at gate",
+      "id holder digest tier admit used_at gate",
     ),
   );
   res.json(rows);

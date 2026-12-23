@@ -1,3 +1,5 @@
+import { questions, validateAnswers, scanTicket } from "./tickets";
+import { ticketNumber } from "../shared/tickets";
 import { installCatalog } from "./catalog";
 import { mobile } from "../shared/model";
 import { dayStart } from "./db";
@@ -12,7 +14,7 @@ import {
   type Role,
 } from "../shared/model";
 import { invoiceNumber } from "./invoices";
-import { open, seal, digest, hashPassword } from "./crypto";
+import { seal, digest, hashPassword } from "./crypto";
 import { connections } from "./integrations";
 import { receive, consume, restore } from "./stock";
 const text = z.string().trim().min(1).max(250);
@@ -674,6 +676,29 @@ export async function perform(
         result = { done, order: o.reference };
         break;
       }
+      case "deleteEvent":
+      case "restoreEvent": {
+        allow(user, ["owner", "manager"]);
+        roleFeature(t, "events");
+        const event_id = text.parse(input.event_id);
+        if (user.event_id && user.event_id !== event_id)
+          throw Error("Permission denied");
+        const deleting = kind === "deleteEvent";
+        const [event] = await q.change(
+          "events",
+          { id: event_id, deleted_at: deleting ? null : { $ne: null } },
+          { $set: { deleted_at: deleting ? new Date() : null } },
+        );
+        if (!event) throw Error("Event unavailable");
+        if (deleting)
+          await q.change(
+            "event_listings",
+            { event_id },
+            { $set: { published: false } },
+          );
+        result = { id: event_id };
+        break;
+      }
       case "event": {
         allow(user, ["owner", "manager"]);
         roleFeature(t, "events");
@@ -684,6 +709,7 @@ export async function perform(
             starts_at: z.string().datetime(),
             ends_at: z.string().datetime(),
             tiers,
+            questions,
           })
           .parse(input);
         if (
@@ -699,7 +725,9 @@ export async function perform(
           starts_at: a.starts_at,
           ends_at: a.ends_at,
           tiers: a.tiers,
+          questions: a.questions,
         });
+        result = { id };
         break;
       }
       case "issue": {
@@ -708,6 +736,15 @@ export async function perform(
         const [e] = await q.lockEvent(text.parse(input.event_id));
         if (!e || new Date(e.ends_at).getTime() <= Date.now())
           throw Error("Event has ended");
+        if (user.event_id && user.event_id !== e.id)
+          throw Error("Permission denied");
+        const holder = z
+          .string()
+          .trim()
+          .max(100)
+          .default("")
+          .parse(input.holder);
+        const answers = validateAnswers(e.questions, input.answers);
         const tier = e.tiers.find((r: any) => r.name === input.tier);
         if (!tier) throw Error("Select a pass");
         const [count] = await q.capacity(e.id, tier.name, false);
@@ -740,6 +777,8 @@ export async function perform(
           id: id,
           tier: tier.name,
           admit: tier.group,
+          holder,
+          answers,
           recipient: recipient,
           digest: digest(token),
         });
@@ -774,7 +813,7 @@ export async function perform(
             tenant_id: t.id,
             id: id,
             reference: ref,
-            customer: recipient || "Event attendee",
+            customer: holder || recipient || "Event attendee",
             channel: "Events",
             subtotal: tier.price,
             discount: 0,
@@ -809,51 +848,18 @@ export async function perform(
               total: tier.price,
             });
         }
-        result = { token, tier: tier.name, admit: tier.group };
+        result = {
+          token,
+          number: ticketNumber(id),
+          tier: tier.name,
+          admit: tier.group,
+        };
         break;
       }
       case "checkin": {
         allow(user, ["owner", "manager", "gate"]);
         roleFeature(t, "events");
-        let v;
-        try {
-          v = open(textToken(input.token), "entry");
-        } catch {
-          result = { status: "invalid" };
-          break;
-        }
-        if (v.t !== t.id) {
-          result = { status: "invalid" };
-          break;
-        }
-        const [pass] = await q.ticket({
-          id: v.id,
-          digest: digest(input.token),
-        });
-        if (
-          !pass ||
-          (user.event_id && user.event_id !== pass.event_id) ||
-          new Date(pass.starts_at).getTime() > Date.now() ||
-          (input.event_id && pass.event_id !== input.event_id)
-        ) {
-          result = { status: "invalid" };
-          break;
-        }
-        if (pass.used_at) {
-          result = { status: "duplicate", time: pass.used_at, gate: pass.gate };
-          break;
-        }
-        await q.change(
-          "tickets",
-          { id: v.id, used_at: null },
-          { $set: { used_at: new Date(), gate: text.parse(input.gate) } },
-        );
-        result = {
-          status: "valid",
-          ...(pass.holder ? { holder: pass.holder } : {}),
-          tier: pass.tier,
-          admit: pass.admit,
-        };
+        result = await scanTicket(q, t.id, user.event_id, input, true);
         break;
       }
       case "staff": {
@@ -963,7 +969,4 @@ export async function perform(
     );
     return result;
   });
-}
-function textToken(v: any) {
-  return z.string().min(20).max(3000).parse(v);
 }

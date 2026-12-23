@@ -13,7 +13,7 @@ import {
   Volume2,
   XCircle,
 } from "lucide-react";
-import { cachePasses, checkOffline } from "../offline";
+import { api, cachePasses, checkOffline } from "../offline";
 import { Head, Thumb, useWS } from "../ui";
 import { money, type Product } from "../../shared/model";
 const beep = (status: string) => {
@@ -58,7 +58,12 @@ export function Scanner() {
         ? sessionStorage.getItem("scan.mode")!
         : modes[0],
     ),
-    [event, V] = useState(d.events[0]?.id || ""),
+    [event, V] = useState(
+      sessionStorage.getItem("scan.event") &&
+        d.events.some((e) => e.id === sessionStorage.getItem("scan.event"))
+        ? sessionStorage.getItem("scan.event")!
+        : d.events.find((e) => !e.deleted_at)?.id || d.events[0]?.id || "",
+    ),
     [gate, G] = useState("Gate 1"),
     [order, O] = useState(""),
     [input, I] = useState(""),
@@ -68,6 +73,8 @@ export function Scanner() {
     [zoom, Z] = useState(1),
     [cool, C] = useState(1.5),
     [result, R] = useState<any>(),
+    [checking, Checking] = useState(false),
+    [reading, Reading] = useState(false),
     [product, P] = useState<Product | null>(null),
     [price, Price] = useState(""),
     [full, F] = useState(
@@ -105,12 +112,19 @@ export function Scanner() {
   );
   function feedback(r: any) {
     R(r);
-    beep(r.status);
+    if (r.status !== "review") beep(r.status);
+    if (mode === "Event entry")
+      requestAnimationFrame(() =>
+        shell.current
+          ?.querySelector(".scanresult")
+          ?.scrollIntoView({ block: "nearest" }),
+      );
   }
   scan.current = async (raw: string) => {
     const code = raw.trim().split("/pass/").pop() || "";
     if (
       !code ||
+      (mode === "Event entry" && result) ||
       busy.current ||
       (last.current.text === code &&
         Date.now() - last.current.time < cool * 1000)
@@ -121,11 +135,16 @@ export function Scanner() {
     I("");
     try {
       if (mode === "Event entry") {
+        Reading(true);
         if (!event) throw Error("Select an event");
+        if (!gate.trim() || gate.trim().length > 250)
+          throw Error("Enter a gate name");
         const r = navigator.onLine
-          ? await act("checkin", { token: code, gate, event_id: event })
+          ? await api("/verify-ticket", { token: code, event_id: event })
           : await checkOffline(d, event, code, gate);
-        feedback(r);
+        feedback(
+          r.status === "review" ? { ...r, code, event, gate: gate.trim() } : r,
+        );
       } else if (mode === "Packing") {
         const match = d.orders.find((o) => o.tracking === code);
         if (match) {
@@ -170,9 +189,31 @@ export function Scanner() {
         message: (e as Error).message,
       });
     } finally {
+      Reading(false);
       busy.current = false;
     }
   };
+  async function admit() {
+    if (busy.current || result?.status !== "review") return;
+    busy.current = true;
+    Checking(true);
+    try {
+      const { code, gate, event } = result;
+      const r = navigator.onLine
+        ? await act("checkin", { token: code, gate, event_id: event })
+        : await checkOffline(d, event, code, gate, true);
+      feedback(r);
+    } catch (e) {
+      feedback({
+        status: "invalid",
+        title: "Admission unconfirmed",
+        message: (e as Error).message + " · Verify again.",
+      });
+    } finally {
+      Checking(false);
+      busy.current = false;
+    }
+  }
   async function camera() {
     off();
     const generation = gen.current;
@@ -180,9 +221,12 @@ export function Scanner() {
     try {
       if (!navigator.mediaDevices?.getUserMedia)
         throw Error("Camera requires HTTPS or localhost");
-      const { BrowserMultiFormatReader } = await import("@zxing/browser");
+      const Reader =
+        mode === "Event entry"
+          ? (await import("../TicketReader")).TicketReader
+          : (await import("@zxing/browser")).BrowserMultiFormatReader;
       if (gen.current !== generation) return;
-      const reader = new BrowserMultiFormatReader(undefined, {
+      const reader = new Reader(undefined, {
         delayBetweenScanAttempts: 100,
         delayBetweenScanSuccess: 250,
       });
@@ -241,6 +285,7 @@ export function Scanner() {
         : XCircle;
   const title =
     result?.title ||
+    (result?.status === "review" ? "Review ticket" : "") ||
     (result?.status === "valid"
       ? "VALID — " + result.tier
       : result?.status === "duplicate"
@@ -248,6 +293,9 @@ export function Scanner() {
         : "INVALID / EXPIRED TICKET");
   const message =
     result?.message ||
+    (result?.status === "review"
+      ? [result.holder, result.tier, result.gate].filter(Boolean).join(" · ")
+      : "") ||
     (result?.status === "valid"
       ? (result.holder ? result.holder + " · " : "") +
         "Admit " +
@@ -277,8 +325,10 @@ export function Scanner() {
           <label>
             Scanning mode
             <select
+              disabled={checking || reading}
               value={mode}
               onChange={(e) => {
+                off();
                 M(e.target.value);
                 R(null);
                 P(null);
@@ -296,22 +346,30 @@ export function Scanner() {
               <label>
                 Event
                 <select
+                  disabled={checking || reading}
                   value={event}
                   onChange={(e) => {
                     V(e.target.value);
+                    sessionStorage.setItem("scan.event", e.target.value);
                     R(null);
                   }}
                 >
                   {d.events.map((ev) => (
                     <option key={ev.id} value={ev.id}>
                       {ev.name}
+                      {ev.deleted_at ? " (sales closed)" : ""}
                     </option>
                   ))}
                 </select>
               </label>
               <label>
                 Gate
-                <input value={gate} onChange={(e) => G(e.target.value)} />
+                <input
+                  maxLength={250}
+                  disabled={!!result || reading}
+                  value={gate}
+                  onChange={(e) => G(e.target.value)}
+                />
               </label>
               <button
                 className="btn"
@@ -359,13 +417,17 @@ export function Scanner() {
             <label>
               Scanner or manual input
               <input
+                disabled={mode === "Event entry" && !!result}
                 autoFocus
                 value={input}
                 placeholder="Scan or enter code"
                 onChange={(e) => I(e.target.value)}
               />
             </label>
-            <button className="btn primary" disabled={!input.trim()}>
+            <button
+              className="btn primary"
+              disabled={!input.trim() || (mode === "Event entry" && !!result)}
+            >
               <ScanLine size={16} />
               Verify code
             </button>
@@ -450,13 +512,52 @@ export function Scanner() {
           </div>
           {result && (
             <div className={"scanresult " + result.status} role="status">
-              <Icon />
+              {result.status === "review" ? <ScanLine /> : <Icon />}
               <div>
                 <h2>{title}</h2>
+                {result.number && <strong>{result.number}</strong>}
                 <p>{message}</p>
+                {result.status === "review" && (
+                  <>
+                    <p>{d.events.find((e) => e.id === result.event)?.name}</p>
+                    {result.offline && (
+                      <p>Offline · Custom answers are available online only.</p>
+                    )}
+                    <dl>
+                      {result.answers?.map(
+                        (a: { label: string; value: string }) => (
+                          <div key={a.label}>
+                            <dt>{a.label}</dt>
+                            <dd>{a.value || "—"}</dd>
+                          </div>
+                        ),
+                      )}
+                    </dl>
+                    <button className="btn" disabled={checking} onClick={admit}>
+                      {checking
+                        ? "Checking in…"
+                        : "Confirm entry · Admit " + result.admit}
+                    </button>
+                  </>
+                )}
               </div>
-              <button className="btn" onClick={() => R(null)}>
-                Next scan
+              <button
+                className="btn"
+                disabled={checking}
+                onClick={() => {
+                  R(null);
+                  I("");
+                  last.current.time = Date.now();
+                  requestAnimationFrame(() =>
+                    shell.current
+                      ?.querySelector<HTMLInputElement>(
+                        "input[placeholder='Scan or enter code']",
+                      )
+                      ?.focus(),
+                  );
+                }}
+              >
+                {result.status === "review" ? "Cancel" : "Next scan"}
               </button>
             </div>
           )}

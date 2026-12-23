@@ -1,3 +1,5 @@
+import { QuestionEditor, TicketFields } from "../TicketForm";
+import type { Question } from "../../shared/tickets";
 import { ReplaceCatalog } from "./Enrollment";
 import { CameraItem, Codes, ImportItems } from "./RegisterTools";
 import { useEffect, useState } from "react";
@@ -920,11 +922,15 @@ export function Orders() {
     </>
   );
 }
-function NewEvent() {
+function NewEvent({ copy }: { copy?: EventRow }) {
   const { act, close, notice, d } = useWS(),
-    [tiers, T] = useState([
-      { name: "General Admission", price: 15, capacity: 100, group: 1 },
-    ]),
+    [questions, Questions] = useState<Question[]>(copy?.questions || []),
+    [busy, Busy] = useState(false),
+    [tiers, T] = useState(
+      copy?.tiers.map((t) => ({ ...t, price: t.price / 100 })) || [
+        { name: "General Admission", price: 15, capacity: 100, group: 1 },
+      ],
+    ),
     [err, E] = useState("");
   return (
     <>
@@ -935,8 +941,14 @@ function NewEvent() {
           e.preventDefault();
           const f = Object.fromEntries(new FormData(e.currentTarget));
           try {
+            if (busy) return;
+            Busy(true);
             await act("event", {
               ...f,
+              questions: questions.map((q) => ({
+                ...q,
+                options: q.options?.map((s) => s.trim()).filter(Boolean),
+              })),
               starts_at: new Date(String(f.starts_at)).toISOString(),
               ends_at: new Date(String(f.ends_at)).toISOString(),
               tiers: tiers.map((t) => ({
@@ -948,6 +960,8 @@ function NewEvent() {
             notice("Event created");
           } catch (e) {
             E((e as Error).message);
+          } finally {
+            Busy(false);
           }
         }}
       >
@@ -959,7 +973,19 @@ function NewEvent() {
         ].map(([k, l, t]) => (
           <label key={k}>
             {l}
-            <input name={k} type={t} required />
+            <input
+              name={k}
+              type={t}
+              defaultValue={
+                copy &&
+                (k === "venue"
+                  ? copy.venue
+                  : k === "name"
+                    ? copy.name + " (copy)"
+                    : "")
+              }
+              required
+            />
           </label>
         ))}
         {tiers.map((t, i) => (
@@ -999,6 +1025,15 @@ function NewEvent() {
                 />
               </label>
             ))}
+            {tiers.length > 1 && (
+              <button
+                className="btn"
+                type="button"
+                onClick={() => T(tiers.filter((_, j) => j !== i))}
+              >
+                Remove tier
+              </button>
+            )}
           </fieldset>
         ))}
         <button
@@ -1010,14 +1045,20 @@ function NewEvent() {
         >
           Add pass tier
         </button>
+        <QuestionEditor fields={questions} onChange={Questions} />
         {err && <p className="error">{err}</p>}
-        <button className="btn primary">Create event</button>
+        <button className="btn primary" disabled={busy}>
+          Create event
+        </button>
       </form>
     </>
   );
 }
 function Issue({ ev }: { ev: EventRow }) {
   const { d, act } = useWS(),
+    [holder, Holder] = useState(""),
+    [answers, Answers] = useState<string[]>([]),
+    [number, NumberLabel] = useState(""),
     [tier, T] = useState(ev.tiers[0].name),
     [delivery, D] = useState("Download"),
     [payment, Pay] = useState("Complimentary"),
@@ -1033,6 +1074,12 @@ function Issue({ ev }: { ev: EventRow }) {
         <p>
           {tier} · {ev.venue}
         </p>
+        <p>
+          {dateLabel(ev.starts_at)} · Admit{" "}
+          {ev.tiers.find((t) => t.name === tier)?.group}
+        </p>
+        <p>{holder}</p>
+        <strong>{number}</strong>
         <QR value={token} size={220} />
         <p>
           {delivery === "Download"
@@ -1055,6 +1102,19 @@ function Issue({ ev }: { ev: EventRow }) {
         <button className="btn noprint" onClick={() => print()}>
           Print / save pass
         </button>
+        <button
+          className="btn noprint"
+          onClick={() => {
+            K("");
+            Holder("");
+            Answers([]);
+            V("");
+            E("");
+            Pay("Complimentary");
+          }}
+        >
+          Issue another
+        </button>
       </div>
     );
   return (
@@ -1070,11 +1130,14 @@ function Issue({ ev }: { ev: EventRow }) {
           try {
             const r = await act("issue", {
               event_id: ev.id,
+              holder,
+              answers,
               tier,
               delivery,
               to,
               payment,
             });
+            NumberLabel(r.number);
             K(r.token);
           } catch (e) {
             E((e as Error).message);
@@ -1093,6 +1156,20 @@ function Issue({ ev }: { ev: EventRow }) {
             ))}
           </select>
         </label>
+        <label>
+          Ticket holder
+          <input
+            required
+            maxLength={100}
+            value={holder}
+            onChange={(e) => Holder(e.target.value)}
+          />
+        </label>
+        <TicketFields
+          fields={ev.questions}
+          values={answers}
+          onChange={Answers}
+        />
         <label>
           Payment received
           <select value={payment} onChange={(e) => Pay(e.target.value)}>
@@ -1130,8 +1207,63 @@ function Issue({ ev }: { ev: EventRow }) {
     </>
   );
 }
+function EventStatus({ ev }: { ev: EventRow }) {
+  const { act, close, notice } = useWS();
+  const [busy, Busy] = useState(false),
+    [error, E] = useState("");
+  const label = ev.deleted_at ? "Restore event" : "Delete event";
+  return (
+    <div className="form">
+      <h2>{label}?</h2>
+      <strong>{ev.name}</strong>
+      <p>
+        {ev.deleted_at
+          ? "The event will return to your list. Publish it separately to reopen online bookings."
+          : "This removes the event from public listings and stops new sales. Issued tickets remain valid and past sales are preserved. You can restore it from Deleted events."}
+      </p>
+      {error && <p className="error">{error}</p>}
+      <div className="actions">
+        <button className="btn" disabled={busy} onClick={close}>
+          Cancel
+        </button>
+        <button
+          className="btn primary"
+          disabled={busy}
+          onClick={async () => {
+            Busy(true);
+            try {
+              await act(ev.deleted_at ? "restoreEvent" : "deleteEvent", {
+                event_id: ev.id,
+              });
+              close();
+              notice(
+                ev.deleted_at
+                  ? "Event restored"
+                  : "Event moved to Deleted events",
+              );
+            } catch (e) {
+              E((e as Error).message);
+              Busy(false);
+            }
+          }}
+        >
+          {label}
+        </button>
+      </div>
+    </div>
+  );
+}
 export function Events() {
   const { d, go, modal } = useWS();
+  const [deleted, Deleted] = useState(false),
+    [search, Search] = useState("");
+  const visible = d.events.filter(
+    (ev) =>
+      !!ev.deleted_at === deleted &&
+      (ev.name + " " + ev.venue)
+        .toLowerCase()
+        .includes(search.trim().toLowerCase()),
+  );
   return (
     <>
       <Head
@@ -1148,13 +1280,37 @@ export function Events() {
           <ScanLine size={15} />
           Gate scanner
         </button>
-        <button className="btn primary" onClick={() => modal(<NewEvent />)}>
+        <button
+          className="btn primary"
+          onClick={() => {
+            Deleted(false);
+            Search("");
+            modal(<NewEvent />);
+          }}
+        >
           <Plus size={15} />
           Create event
         </button>
       </Head>
+      <div className="actions wrap mb">
+        <input
+          aria-label="Find an event"
+          placeholder="Search events or venues"
+          value={search}
+          onChange={(e) => Search(e.target.value)}
+        />
+        <button
+          className="btn"
+          onClick={() => {
+            Deleted(!deleted);
+            Search("");
+          }}
+        >
+          {deleted ? "Active events" : "Deleted events"}
+        </button>
+      </div>
       <div className="twocol">
-        {d.events.map((ev) => (
+        {visible.map((ev) => (
           <section className="card pad" key={ev.id}>
             <span className="metricicon purple">
               <Ticket size={17} />
@@ -1181,18 +1337,60 @@ export function Events() {
                 </span>
               </div>
             ))}
-            <button
-              className="btn primary mt"
-              onClick={() => modal(<Issue ev={ev} />)}
-            >
-              <Ticket size={15} />
-              Issue ticket
-            </button>
+            <p className="muted mt">
+              {ev.questions?.length || 0} custom questions
+            </p>
+            <div className="actions wrap mt">
+              {!deleted && (
+                <button
+                  className="btn primary"
+                  disabled={Date.parse(ev.ends_at) <= Date.now()}
+                  onClick={() => modal(<Issue ev={ev} />)}
+                >
+                  <Ticket size={15} />
+                  {Date.parse(ev.ends_at) <= Date.now()
+                    ? "Event ended"
+                    : "Issue ticket"}
+                </button>
+              )}
+              <button
+                className="btn"
+                onClick={() => {
+                  sessionStorage.setItem("scan.event", ev.id);
+                  sessionStorage.setItem("scan.mode", "Event entry");
+                  go("Scanner");
+                }}
+              >
+                Scan tickets
+              </button>
+              <button
+                className="btn"
+                onClick={() => {
+                  Deleted(false);
+                  Search("");
+                  modal(<NewEvent copy={ev} />);
+                }}
+              >
+                Duplicate
+              </button>
+              <button
+                className="btn"
+                onClick={() => modal(<EventStatus ev={ev} />)}
+              >
+                {deleted ? "Restore event" : "Delete event"}
+              </button>
+            </div>
           </section>
         ))}
       </div>
-      {!d.events.length && (
-        <Empty>Create your first event to issue passes.</Empty>
+      {!visible.length && (
+        <Empty>
+          {deleted
+            ? "No deleted events found."
+            : search
+              ? "No matching events."
+              : "Create your first event to issue passes."}
+        </Empty>
       )}
       <section className="card mt">
         <CardHead

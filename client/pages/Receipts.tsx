@@ -457,7 +457,11 @@ export function PublicView({ type, token }: { type: string; token: string }) {
     [mode, M] = useState(""),
     [msg, G] = useState("");
   useEffect(() => {
-    if (type !== "pass")
+    if (type === "pass")
+      api("/public/pass", { token })
+        .then(D)
+        .catch((e) => E(e.message));
+    else
       api("/public/" + (type === "r" ? "receipt" : "order") + "/" + token)
         .then(D)
         .catch((e) => E(e.message));
@@ -467,9 +471,25 @@ export function PublicView({ type, token }: { type: string; token: string }) {
       <main className="public">
         <div className="card pad text-center printarea">
           <Ticket />
-          <h1>Entry pass</h1>
-          <QR value={token} size={230} />
-          <p>Present this code at the event gate.</p>
+          <h1>{data?.name || "Entry pass"}</h1>
+          {data && (
+            <>
+              <p>
+                {data.venue} · {new Date(data.starts_at).toLocaleString()}
+              </p>
+              <p>
+                {data.tier} · Admit {data.admit}
+              </p>
+              <strong>{data.number}</strong>
+            </>
+          )}
+          {data?.used ? (
+            <p>Already checked in</p>
+          ) : (
+            <QR value={token} size={230} />
+          )}
+          {error && <p className="error">{error}</p>}
+          {!data?.used && !error && <p>Present this code at the event gate.</p>}
           <button className="btn noprint" onClick={() => window.print()}>
             Print pass
           </button>

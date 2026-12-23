@@ -316,3 +316,81 @@ test("inventory import uses rupees and rolls back the entire batch on duplicate 
     }),
   );
 });
+
+test("custom fields, gate preview, deletion, restoration and retail isolation", async () => {
+  const { scanTicket } = await import("../server/tickets");
+  const retail = async () => (await snapshot(owner, tenant)).products;
+  const before = await retail();
+  const event = {
+    name: "Conference",
+    venue: "Hall",
+    starts_at: new Date(Date.now() - 60000).toISOString(),
+    ends_at: new Date(Date.now() + 3600000).toISOString(),
+    tiers: [{ name: "Entry", price: 1500, capacity: 3, group: 1 }],
+    questions: [
+      { type: "select", label: "Session", required: true, options: ["A", "B"] },
+      { type: "email", label: "Email", required: false },
+    ],
+  };
+  await assert.rejects(
+    run("event", {
+      ...event,
+      questions: [event.questions[0], event.questions[0]],
+    }),
+  );
+  const { id } = await run("event", event);
+  await transaction(tenant.id, (q) => q.publish({ id, published: true }));
+  const issue = { event_id: id, tier: "Entry", holder: "Pat", payment: "Cash" };
+  for (const answers of [[], ["C"], ["B", "bad"], ["A", "", "extra"]])
+    await assert.rejects(run("issue", { ...issue, answers }));
+  const pass = await run("issue", {
+    ...issue,
+    answers: ["A", "pat@example.invalid"],
+  });
+  const verify = (assigned?: string) =>
+    transaction(tenant.id, (q) =>
+      scanTicket(
+        q,
+        tenant.id,
+        assigned,
+        { event_id: id, token: pass.token },
+        false,
+      ),
+    );
+  assert.deepEqual(await verify("other"), { status: "invalid" });
+  const review = await verify(id);
+  assert.equal(review.status, "review");
+  assert.ok("answers" in review);
+  assert.equal(review.holder, "Pat");
+  assert.equal(review.number, pass.number);
+  assert.deepEqual(review.answers, [
+    { label: "Session", value: "A" },
+    { label: "Email", value: "pat@example.invalid" },
+  ]);
+  assert.equal((await verify()).status, "review");
+  await assert.rejects(
+    run("deleteEvent", { event_id: id }, randomUUID(), {
+      ...owner,
+      role: "gate",
+    }),
+    /Permission/,
+  );
+  await run("deleteEvent", { event_id: id });
+  await assert.rejects(run("issue", { ...issue, answers: ["B"] }));
+  await assert.rejects(
+    transaction(tenant.id, (q) => q.publish({ id, published: true })),
+  );
+  assert.ok(!(await query.programme()).some((e) => e.id === id));
+  assert.equal(
+    (await run("checkin", { event_id: id, token: pass.token, gate: "A" }))
+      .status,
+    "valid",
+  );
+  assert.equal((await verify()).status, "duplicate");
+  await run("restoreEvent", { event_id: id });
+  const restored = (await transaction(tenant.id, (q) => q.listings())).find(
+    (e) => e.id === id,
+  );
+  assert.equal(restored.published, false);
+  assert.deepEqual(await retail(), before);
+});

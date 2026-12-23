@@ -1,3 +1,5 @@
+import { TicketFields } from "../TicketForm";
+import { ticketNumber, type Question } from "../../shared/tickets";
 import { Publisher } from "../Publisher";
 import { useEffect, useState } from "react";
 import {
@@ -37,6 +39,7 @@ type Show = {
   starts_at: string;
   ends_at: string;
   tiers: Tier[];
+  questions?: Question[];
 };
 type Buyer = {
   id: string;
@@ -112,9 +115,6 @@ function Nav() {
         <a href="/business">Business desk</a>
         <a href="/tickets">My tickets</a>
         <a href="/signup">Business &amp; staff signup</a>
-        <a className="navowner" href="/owner">
-          Owner portal <ArrowUpRight size={16} />
-        </a>
       </nav>
     </header>
   );
@@ -234,8 +234,12 @@ function Home({ events, retry }: { events: Show[]; retry?: () => void }) {
                 Run your business, create invoices and publish events from one
                 workspace.
               </p>
-              <a className="pressbtn black" href={retry ? "/features" : "/staff"}>
-                {retry ? "Explore features" : "Staff sign-in"} <ArrowUpRight size={17} />
+              <a
+                className="pressbtn black"
+                href={retry ? "/features" : "/staff"}
+              >
+                {retry ? "Explore features" : "Staff sign-in"}{" "}
+                <ArrowUpRight size={17} />
               </a>
             </>
           )}
@@ -261,7 +265,9 @@ function Home({ events, retry }: { events: Show[]; retry?: () => void }) {
       </section>
       {retry ? (
         <section className="businessstrip" role="status" id="programme">
-          <div className="stripstar"><Asterisk size={32} /></div>
+          <div className="stripstar">
+            <Asterisk size={32} />
+          </div>
           <p>The event programme is temporarily unavailable.</p>
           <button type="button" className="pressbtn" onClick={retry}>
             Try again <ArrowRight size={17} />
@@ -293,7 +299,9 @@ function Auth({
   demo: boolean;
   complete: () => void;
 }) {
-  const [mode, M] = useState(location.pathname==="/register"?"register":"login"),
+  const [mode, M] = useState(
+      location.pathname === "/register" ? "register" : "login",
+    ),
     [busy, B] = useState(false),
     [error, E] = useState("");
   async function submit(v: any) {
@@ -315,7 +323,15 @@ function Auth({
         {role === "business" ? "Business account" : "Attendee account"}
       </div>
       <h2>{mode === "login" ? "Sign in" : "Create account"}</h2>
-      <p><a className="presslink" href="/signup">Open a store</a> · <a className="presslink" href="/join">Join as staff</a></p>
+      <p>
+        <a className="presslink" href="/signup">
+          Open a store
+        </a>{" "}
+        ·{" "}
+        <a className="presslink" href="/join">
+          Join as staff
+        </a>
+      </p>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -400,6 +416,7 @@ function Detail({
 }) {
   const [name, T] = useState(e.tiers[0].name),
     [qty, Q] = useState(1),
+    [answers, Answers] = useState<string[][]>([]),
     [names, Names] = useState<string[]>([]),
     [role, R] = useState<Buyer["role"]>("attendee"),
     [busy, B] = useState(false),
@@ -421,6 +438,7 @@ function Detail({
         event: e.id,
         tier: tier.name,
         quantity: qty,
+        answers: Array.from({ length: qty }, (_, i) => answers[i] || []),
         names: Array.from(
           { length: qty },
           (_, i) => names[i] ?? (i === 0 ? account.name : ""),
@@ -470,7 +488,12 @@ function Detail({
         <div className="bookingpanel">
           <h2>Book your pass</h2>
           {account ? (
-            <>
+            <form
+              onSubmit={(ev) => {
+                ev.preventDefault();
+                if (!busy) void book();
+              }}
+            >
               <p>
                 {account.company || account.name} ·{" "}
                 {account.role === "business"
@@ -502,20 +525,34 @@ function Detail({
               {Array.from(
                 { length: Math.min(20, Math.max(0, qty)) },
                 (_, i) => (
-                  <label key={i}>
-                    Ticket holder {i + 1}
-                    <input
-                      maxLength={100}
-                      value={names[i] ?? (i === 0 ? account.name : "")}
-                      onChange={(e) =>
-                        Names((old) => {
+                  <div className="ticket-group" key={i}>
+                    <label>
+                      Ticket holder {i + 1}
+                      <input
+                        required
+                        maxLength={100}
+                        value={names[i] ?? (i === 0 ? account.name : "")}
+                        onChange={(e) =>
+                          Names((old) => {
+                            const n = [...old];
+                            n[i] = e.target.value;
+                            return n;
+                          })
+                        }
+                      />
+                    </label>
+                    <TicketFields
+                      fields={e.questions}
+                      values={answers[i] || []}
+                      onChange={(values) =>
+                        Answers((old) => {
                           const n = [...old];
-                          n[i] = e.target.value;
+                          n[i] = values;
                           return n;
                         })
                       }
                     />
-                  </label>
+                  </div>
                 ),
               )}
               <div className="booktotal">
@@ -528,7 +565,7 @@ function Detail({
               <button
                 className="pressbtn yellow"
                 disabled={busy || qty < 1 || qty > 20 || !Number.isInteger(qty)}
-                onClick={book}
+                type="submit"
               >
                 {busy
                   ? "Opening checkout…"
@@ -542,7 +579,7 @@ function Detail({
                   {error}
                 </p>
               )}
-            </>
+            </form>
           ) : (
             <>
               <div className="pressfilters">
@@ -721,10 +758,26 @@ function Wallet({
                                   Pass {i + 1} <ArrowUpRight size={14} />
                                 </b>
                                 <small>
-                                  {p.holder} · Admit {p.admit}
+                                  {p.holder} · Admit {p.admit} ·{" "}
+                                  {ticketNumber(p.id)}
                                 </small>
                               </a>
-                              {!business&&<a className="presslink" href={"mailto:?subject=Event%20ticket&body="+encodeURIComponent("Your private pass: "+location.origin+"/pass/"+p.token)}>Email ticket</a>}
+                              {!business && (
+                                <a
+                                  className="presslink"
+                                  href={
+                                    "mailto:?subject=Event%20ticket&body=" +
+                                    encodeURIComponent(
+                                      "Your private pass: " +
+                                        location.origin +
+                                        "/pass/" +
+                                        p.token,
+                                    )
+                                  }
+                                >
+                                  Email ticket
+                                </a>
+                              )}
                               {business && (
                                 <button
                                   className="presslink"
@@ -748,7 +801,18 @@ function Wallet({
                               )}
                               {share.ticket === p.id && (
                                 <label className="sharefield">
-                                  <a className="presslink" href={"mailto:?subject=Claim%20ticket&body="+encodeURIComponent("Claim your ticket: "+share.url)}>Email invitation</a> Share this private link
+                                  <a
+                                    className="presslink"
+                                    href={
+                                      "mailto:?subject=Claim%20ticket&body=" +
+                                      encodeURIComponent(
+                                        "Claim your ticket: " + share.url,
+                                      )
+                                    }
+                                  >
+                                    Email invitation
+                                  </a>{" "}
+                                  Share this private link
                                   <input
                                     value={share.url}
                                     readOnly
@@ -829,6 +893,14 @@ function Claim({
 }) {
   const [error, E] = useState(""),
     [busy, B] = useState(false);
+  const [fields, Fields] = useState<Question[]>(),
+    [answers, Answers] = useState<string[]>([]);
+  useEffect(() => {
+    if (account?.role === "attendee")
+      api("/portal/claim-form", { token })
+        .then((v) => Fields(v.questions))
+        .catch((e) => E(e.message));
+  }, [account, token]);
   return (
     <section className="signingrid">
       <div>
@@ -849,14 +921,15 @@ function Claim({
               ? "Demo attendee"
               : account.email}
           </p>
+          <TicketFields fields={fields} values={answers} onChange={Answers} />
           {error && <p className="presserror">{error}</p>}
           <button
             className="pressbtn yellow"
-            disabled={busy}
+            disabled={busy || !fields}
             onClick={async () => {
               B(true);
               try {
-                await api("/portal/claim", { token });
+                await api("/portal/claim", { token, answers });
                 location.assign("/tickets");
               } catch (e) {
                 E((e as Error).message);
@@ -928,7 +1001,9 @@ export function Programme() {
           <div className="press-empty">Loading programme…</div>
         ) : route === "claim" ? (
           <Claim token={tenant} account={account} demo={demo} reload={load} />
-        ) : route === "business" || route === "tickets" || route === "register" ? (
+        ) : route === "business" ||
+          route === "tickets" ||
+          route === "register" ? (
           <Wallet
             role={route === "business" ? "business" : "attendee"}
             account={account}
@@ -953,7 +1028,9 @@ export function Programme() {
             Lenlu BM.
           </a>
           <div>
-            <a href="/features">Features</a><a href="/pricing">Pricing</a><a href="/help">Help</a>
+            <a href="/features">Features</a>
+            <a href="/pricing">Pricing</a>
+            <a href="/help">Help</a>
             <a href="/business">Business desk</a>
             <a href="/tickets">My tickets</a>
             <a href="/staff">

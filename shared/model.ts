@@ -141,6 +141,8 @@ export type Sale = {
   cashier: string;
 };
 export type EventRow = {
+  questions?: import("./tickets").Question[];
+  deleted_at?: string | null;
   id: string;
   name: string;
   venue: string;
