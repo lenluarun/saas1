@@ -1,4 +1,7 @@
-import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+import fontkit from "@pdf-lib/fontkit";
+import { dm400, dm700 } from "./receipt-fonts";
+import { passDate, passQR, ticketNumber } from "../shared/tickets";
+import { PDFDocument, rgb } from "pdf-lib";
 import QRCode from "qrcode";
 import { invoiceSummary, type Sale } from "../shared/model";
 
@@ -26,14 +29,15 @@ export async function renderPdf(
 ) {
   const pdf = await PDFDocument.create();
   pdf.setTitle(s.reference);
-  const regular = await pdf.embedFont(StandardFonts.Helvetica),
-    bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  pdf.registerFontkit(fontkit);
+  const regular = await pdf.embedFont(dm400),
+    bold = await pdf.embedFont(dm700);
   const supported = new Set(regular.getCharacterSet());
   const clean = (v: string) =>
-    Array.from(v.replace(/₹/g, "INR ").replace(/\s+/g, " "), (c) =>
+    Array.from(v.replace(/\s+/g, " "), (c) =>
       supported.has(c.codePointAt(0)!) ? c : "?",
     ).join("");
-  const amount = (n: number) => "INR " + (n / 100).toFixed(2);
+  const amount = (n: number) => "₹" + (n / 100).toFixed(2);
   let page = pdf.addPage([595, 842]),
     y = 795;
   function next(height: number) {
@@ -87,7 +91,7 @@ export async function renderPdf(
     y: 814,
     width: 515,
     height: 6,
-    color: rgb(1, 0.84, 0.14),
+    color: gold,
   });
   row(seller.name, "INVOICE", 17, true);
   if (seller.brand.address) row(seller.brand.address);
@@ -136,19 +140,19 @@ export async function renderPdf(
   return Buffer.from(await pdf.save());
 }
 
-import { rollRows, invoiceRows } from "../shared/invoice";
+import { receiptRows, invoiceRows, labels, inr } from "../shared/invoice";
 const ink = rgb(0.06, 0.12, 0.19),
   muted = rgb(0.28, 0.34, 0.4),
-  gold = rgb(1, 0.85, 0.18),
-  light = rgb(0.93, 0.95, 0.96);
+  gold = rgb(1, 0.85, 0.18);
 async function canvas(title: string) {
   const pdf = await PDFDocument.create();
   pdf.setTitle(title);
-  const regular = await pdf.embedFont(StandardFonts.Helvetica),
-    bold = await pdf.embedFont(StandardFonts.HelveticaBold),
+  pdf.registerFontkit(fontkit);
+  const regular = await pdf.embedFont(dm400),
+    bold = await pdf.embedFont(dm700),
     chars = new Set(regular.getCharacterSet());
   const clean = (s: string) =>
-    Array.from(String(s).replace(/₹/g, "INR ").replace(/\s+/g, " "), (c) =>
+    Array.from(String(s).replace(/\s+/g, " "), (c) =>
       chars.has(c.codePointAt(0)!) ? c : "?",
     ).join("");
   function wrap(value: string, width: number, size: number, strong = false) {
@@ -170,76 +174,67 @@ async function canvas(title: string) {
 }
 export async function ticketPdf(r: any, code: string) {
   const { pdf, regular, bold, wrap } = await canvas("Admission ticket");
-  const page = pdf.addPage([450, 630]);
-  page.drawRectangle({ x: 26, y: 604, width: 398, height: 6, color: gold });
-  page.drawText("ENTRY PASS", {
-    x: 26,
-    y: 567,
-    size: 18,
-    font: bold,
-    color: ink,
-  });
-  page.drawText("ADMIT " + r.admit, {
-    x: 328,
-    y: 568,
-    size: 13,
-    font: bold,
-    color: ink,
-  });
-  let y = 532;
-  for (const [value, size, heavy] of [
-    [r.name, 18, true],
-    [r.venue, 12, false],
-    [
-      new Date(r.starts_at).toLocaleString("en-IN", {
-        timeZone: "Asia/Kolkata",
-      }) + " IST",
-      12,
-      false,
-    ],
-    [r.holder || "Guest", 13, true],
-    [r.tier, 12, false],
-  ] as const) {
-    const lines = wrap(value, 390, size, heavy);
-    for (const [i, s] of lines.slice(0, 2).entries()) {
-      page.drawText(i === 1 && lines.length > 2 ? s.slice(0, -3) + "..." : s, {
-        x: 28,
-        y,
-        size,
-        font: heavy ? bold : regular,
-        color: ink,
-      });
-      y -= size + 4;
+  // Lay out all lines before placing the QR. Long venue and holder names
+  // expand this single pass without entering the code's quiet zone.
+  const width = 280,
+    black = rgb(0, 0, 0),
+    rows: { text: string; size: number; heavy: boolean; baseline: number }[] =
+      [];
+  let top = 56;
+  function line(text: string, size = 14, heavy = false) {
+    if (!text) return;
+    for (const part of wrap(text, width - 26, size, heavy)) {
+      top += size;
+      rows.push({ text: part, size, heavy, baseline: top });
+      top += 7;
     }
-    y -= 4;
+  }
+  const when = passDate(r.starts_at);
+  line(r.name, 16, true);
+  line([r.tier, r.venue].filter(Boolean).join(" · "));
+  line(when.day + " · Admit " + r.admit);
+  line(when.time, 11);
+  line(r.holder || "Guest");
+  line(code.length <= 20 ? code : ticketNumber(r.id), 14, true);
+  const count = QRCode.create(code, passQR(code)).modules.size;
+  const side = Math.min(280, (206 * (count + 8)) / count);
+  const qrTop = top;
+  top += side;
+  line("Present at entry.");
+  const height = top + 12;
+  const page = pdf.addPage([width, height]);
+  page.drawSvgPath(
+    "M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z M13 5v2 M13 11v2 M13 17v2",
+    {
+      x: width / 2 - 13,
+      y: height - 27,
+      scale: 26 / 24,
+      borderWidth: 2,
+      borderColor: black,
+    },
+  );
+  for (const r of rows) {
+    const font = r.heavy ? bold : regular;
+    page.drawText(r.text, {
+      font,
+      size: r.size,
+      x: (width - font.widthOfTextAtSize(r.text, r.size)) / 2,
+      y: height - r.baseline,
+      color: black,
+    });
   }
   const image = await pdf.embedPng(
     await QRCode.toBuffer(code, {
-      width: 510,
       margin: 4,
-      errorCorrectionLevel: "M",
+      scale: Math.max(6, Math.ceil(700 / (count + 8))),
+      ...passQR(code),
     }),
   );
-  page.drawImage(image, { x: 124, y: 96, width: 202, height: 202 });
-  if (code.length <= 20)
-    page.drawText(code, {
-      x: 225 - bold.widthOfTextAtSize(code, 20) / 2,
-      y: 78,
-      font: bold,
-      size: 20,
-      color: ink,
-    });
-  page.drawLine({
-    start: { x: 26, y: 59 },
-    end: { x: 424, y: 59 },
-    color: light,
-  });
-  page.drawText("Present at the gate  /  Single use  /  Keep your QR private", {
-    x: 68,
-    y: 34,
-    size: 11,
-    font: bold,
-    color: ink,
+  page.drawImage(image, {
+    x: (width - side) / 2,
+    y: height - qrTop - side,
+    width: side,
+    height: side,
   });
   return Buffer.from(await pdf.save());
 }
@@ -259,7 +254,7 @@ export async function receiptPdf(
     y: 814,
     width: 515,
     height: 6,
-    color: rgb(1, 0.84, 0.14),
+    color: gold,
   });
   function next(h: number) {
     if (y - h >= 32) return;
@@ -292,7 +287,7 @@ export async function receiptPdf(
     if (field === "items" && (type === "header" || type === "columns")) {
       const line = type === "columns" ? sale.items[index++] : null;
       const left = line ? line.name : cells[0] + " / quantity";
-      const right = line ? "INR " + (line.total / 100).toFixed(2) : "Incl. tax";
+      const right = line ? "₹" + (line.total / 100).toFixed(2) : "Incl. tax";
       const names = wrap(
         left,
         500 - bold.widthOfTextAtSize(right, 11),
@@ -302,7 +297,7 @@ export async function receiptPdf(
       const info = line
         ? wrap(
             [
-              line.qty + " x INR " + (line.price / 100).toFixed(2),
+              line.qty + " x ₹" + (line.price / 100).toFixed(2),
               "HSN " + cells[1],
               "MRP " + cells[2],
               "Discount " + cells[3],
@@ -429,57 +424,159 @@ async function rollPdf(
     center?: boolean;
     rule?: boolean;
     qr?: boolean;
+    solid?: boolean;
+    muted?: boolean;
     height: number;
   };
   const lines: Line[] = [];
-  for (const row of rollRows(invoiceRows(sale, seller, url))) {
-    const { type, cells } = row;
-    const strong = ["heading", "accent", "name"].includes(type),
-      center =
-        type === "heading" ||
-        type === "name" ||
-        ["address", "registration", "footer"].includes(row.field || "");
+  const rows = receiptRows(invoiceRows(sale, seller, url), true);
+  let item = 0;
+  for (const [index, row] of rows.entries()) {
+    const { type, cells, field } = row;
+    const strong = ["heading", "accent", "name"].includes(type);
+    const meta = [
+      "address",
+      "registration",
+      "legal",
+      "food",
+      "supply",
+      "footer",
+      "reference",
+      "order",
+      "counter",
+      "customer",
+      "ship",
+      "phone",
+    ].includes(field || "");
+    const center = type === "heading" || type === "name" || meta;
+    const size = (width === 58 ? 9 : 9.75) + (type === "name" ? 1.5 : 0);
+    const detailSize = width === 58 ? 8.5 : 9;
+    const next = rows[index + 1];
+    if (
+      field === "title" &&
+      next?.field === "reference" &&
+      next.cells[0].startsWith(labels.reference + "  ")
+    ) {
+      const title =
+        seller.brand.invoice?.fields?.find(
+          (f: { key: string }) => f.key === "title",
+        )?.label || labels.title;
+      pair(title + " #" + sale.reference, "", size, true, true, true);
+      if (sale.status !== "Completed")
+        pair(sale.status, "", detailSize, false, true, false);
+      continue;
+    }
+    if (
+      field === "reference" &&
+      rows[index - 1]?.field === "title" &&
+      cells[0].startsWith(labels.reference + "  ")
+    ) {
+      pair(cells[1], "", detailSize, false, true, false, true);
+      continue;
+    }
+    if (field === "items" && type === "columns") {
+      const product = sale.items[item++];
+      pair(product.name, inr(product.total), size, false, false, false);
+      const details = [
+        product.regular && product.regular > product.price
+          ? "MRP " + inr(product.regular)
+          : "",
+        [
+          product.hsn ? "HSN " + product.hsn : "",
+          product.qty + " × " + inr(product.price),
+          "Tax " + product.tax / 100 + "% · " + inr(product.tax_amount),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        Number(cells[3]) > 0
+          ? "Item discount ₹" +
+            cells[3] +
+            " · Net ₹" +
+            cells[4] +
+            " · Value ₹" +
+            cells[6]
+          : "",
+      ];
+      for (const d of details.filter(Boolean))
+        pair(d, "", detailSize, false, false, false, true);
+      continue;
+    }
+    if (field === "items" && type === "header") {
+      pair(cells[0], "", size, true, false, true);
+      continue;
+    }
+    if (meta) {
+      const value =
+        field === "customer" && cells[0] === labels.customer
+          ? cells[1]
+          : cells.join(" · ");
+      pair(value, "", detailSize, strong, true, false, !strong);
+      continue;
+    }
     if (type === "qr") {
       lines.push({
         text: cells[0],
         size: 0,
         strong: false,
         qr: true,
-        height: 105,
+        height: 111,
       });
-      lines.push({
-        text: cells[1],
-        size: 8,
-        strong: true,
-        center: true,
-        height: 12,
-      });
+      for (const text of wrap(cells[1], area, 9))
+        lines.push({ text, size: 9, strong: false, center: true, height: 13 });
       continue;
     }
-    const size =
-      (width === 58 ? 8 : 9) +
-      (type === "name" ? 3 : type === "accent" ? 1 : 0);
+    pair(
+      cells[0],
+      cells[1] || "",
+      type === "note" ? detailSize : size,
+      strong,
+      center,
+      strong && type !== "name",
+      type === "note",
+    );
+  }
+  function pair(
+    left: string,
+    right: string,
+    size: number,
+    strong: boolean,
+    center: boolean,
+    rule: boolean,
+    muted = false,
+  ) {
+    const leading = Math.ceil(size * 1.45);
     const font = strong ? bold : regular;
-    const [left, right] = cells;
+
     const parts = wrap(left, area, size, strong),
-      values = right ? wrap(right, area, size, strong) : [];
+      values = right ? wrap(right, area - 1, size, true) : [];
     const fits =
       parts.length === 1 &&
       values.length === 1 &&
-      font.widthOfTextAtSize(parts[0] + "   " + values[0], size) < area;
+      font.widthOfTextAtSize(parts[0], size) +
+        bold.widthOfTextAtSize(values[0], size) +
+        7 <
+        area;
     for (const [i, text] of parts.entries())
       lines.push({
         text,
         right: fits ? values[0] : undefined,
         center,
         strong,
-        rule: i === 0 && strong && type !== "name",
+        rule: i === 0 && rule,
+        solid: strong && !!right,
+        muted,
         size,
-        height: size + (i === 0 && strong ? 8 : 3),
+        height: leading + (i === 0 && rule ? 10 : 0),
       });
     if (!fits)
       for (const value of values)
-        lines.push({ text: "", right: value, strong, size, height: size + 3 });
+        lines.push({
+          text: "",
+          right: value,
+          strong: true,
+          size,
+          height: leading,
+        });
   }
   let i = 0;
   while (i < lines.length) {
@@ -506,15 +603,18 @@ async function rollPdf(
       const font = l.strong ? bold : regular;
       if (l.rule)
         page.drawLine({
-          start: { x: margin, y: y - 1 },
-          end: { x: w - margin, y: y - 1 },
-          thickness: 0.65,
+          start: { x: margin, y: y - 5 },
+          end: { x: w - margin, y: y - 5 },
+          thickness: 0.55,
+          dashArray: l.solid ? undefined : [2, 2],
+          color: rgb(0.65, 0.65, 0.65),
         });
       y -= l.height;
       if (l.text)
         page.drawText(l.text, {
           font,
           size: l.size,
+          color: l.muted ? rgb(0.36, 0.39, 0.34) : rgb(0.13, 0.14, 0.12),
           x: l.center
             ? (w - font.widthOfTextAtSize(l.text, l.size)) / 2
             : margin,
@@ -522,9 +622,9 @@ async function rollPdf(
         });
       if (l.right)
         page.drawText(l.right, {
-          font,
+          font: bold,
           size: l.size,
-          x: w - margin - font.widthOfTextAtSize(l.right, l.size),
+          x: w - margin - bold.widthOfTextAtSize(l.right, l.size),
           y: y + 2,
         });
     }

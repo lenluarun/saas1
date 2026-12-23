@@ -1,5 +1,7 @@
+import { passDate, passQR } from "../../shared/tickets";
 import {
   rollRows,
+  receiptRows,
   defaultFields,
   type Field,
   savings,
@@ -8,7 +10,7 @@ import {
 import { Share } from "./Share";
 import { labels } from "../../shared/invoice";
 import { Publisher } from "../Publisher";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import {
   ArrowDown,
@@ -23,21 +25,29 @@ import {
 import { api } from "../offline";
 import { download, Head, Loading, Mark, useWS, Status } from "../ui";
 import { money, type Sale } from "../../shared/model";
-export function QR({ value, size = 132 }: { value: string; size?: number }) {
+export function QR({
+  value,
+  size = 132,
+  pass = false,
+}: {
+  value: string;
+  size?: number;
+  pass?: boolean;
+}) {
   const [img, I] = useState("");
   useEffect(() => {
     let live = true;
     QRCode.toDataURL(value, {
       width: size * 4,
       margin: 4,
-      errorCorrectionLevel: "M",
+      ...(pass ? passQR(value) : { errorCorrectionLevel: "M" as const }),
     }).then((v) => {
       if (live) I(v);
     });
     return () => {
       live = false;
     };
-  }, [value, size]);
+  }, [value, size, pass]);
   return img ? (
     <img
       width={size}
@@ -48,6 +58,46 @@ export function QR({ value, size = 132 }: { value: string; size?: number }) {
     />
   ) : null;
 }
+// Measure at the printable width, independent of the modal or phone viewport.
+// A fixed page length used to split short bills and leave an empty tail.
+function useReceiptPage(width: string) {
+  const ref = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const article = ref.current;
+    if (!article) return;
+    const style = document.createElement("style");
+    document.head.appendChild(style);
+    function measure() {
+      if (!article || !style.isConnected) return;
+      let size = "A4";
+      if (width === "58mm" || width === "80mm") {
+        const copy = article.cloneNode(true) as HTMLElement;
+        copy.setAttribute("aria-hidden", "true");
+        copy.style.cssText =
+          "position:fixed;visibility:hidden;top:0;left:0;pointer-events:none;border:0;padding:1mm;width:calc(" +
+          width +
+          " - 6mm)";
+        document.body.appendChild(copy);
+        const height = Math.ceil(
+          (copy.getBoundingClientRect().height * 25.4) / 96,
+        );
+        copy.remove();
+        size = width + " " + Math.min(4700, height + 9) + "mm";
+      }
+      style.textContent = "@media print{@page{size:" + size + ";margin:3mm}}";
+    }
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(article);
+    document.fonts.ready.then(measure);
+    return () => {
+      observer.disconnect();
+      style.remove();
+    };
+  }, [width]);
+  return ref;
+}
+
 export function Paper({
   sale,
   tenant,
@@ -61,27 +111,14 @@ export function Paper({
   blocks: string[];
   width?: string;
 }) {
+  const paper = useReceiptPage(width);
   tenant = sale.seller || tenant;
   const raw = invoiceRows(
     sale,
     tenant,
     token ? location.origin + "/r/" + token : "",
   );
-  const rows =
-    width === "A4"
-      ? raw
-      : raw.flatMap((r, i) =>
-          r.field !== "breakdown" || r.type === "heading"
-            ? [r]
-            : r.type === "header" && r.cells[0] !== "Total"
-              ? []
-              : rollRows([
-                  raw.find(
-                    (x) => x.field === "breakdown" && x.type === "header",
-                  )!,
-                  r,
-                ]).slice(1),
-        );
+  const rows = receiptRows(raw, width !== "A4");
   const format = (v: number) => money(v, 2, tenant.brand.currency || "INR");
   const compact = width !== "A4";
   const combined = rows.findIndex(
@@ -93,11 +130,16 @@ export function Paper({
   const customTitle = tenant.brand.invoice?.fields?.find(
     (x: Field) => x.key === "title",
   )?.label;
+  const taxLabels = rows.find(
+    (r) => r.field === "breakdown" && r.type === "header",
+  )?.cells;
   const isPreview = sale.status === "Preview";
   let item = 0;
   return (
     <article
+      ref={paper}
       className="paper printarea taxpaper"
+      data-page={width}
       style={{
         borderTopColor: tenant.brand.primary,
         maxWidth: compact ? width : "100%",
@@ -108,7 +150,7 @@ export function Paper({
         if (type === "qr")
           return (
             <div key={i} className="qrblock">
-              <QR value={cells[0]} size={94} />
+              <QR value={cells[0]} size={128} />
               <small>{cells[1]}</small>
             </div>
           );
@@ -190,7 +232,8 @@ export function Paper({
                 </small>
                 {Number(cells[3]) > 0 && (
                   <small>
-                    Item discount ₹{cells[3]} · Net ₹{cells[4]}
+                    Item discount ₹{cells[3]} · Net ₹{cells[4]} · Value ₹
+                    {cells[6]}
                   </small>
                 )}
               </div>
@@ -208,8 +251,8 @@ export function Paper({
         if (field === "payment" && type === "line")
           return (
             <div className="receiptline" key={i}>
-              <small>{cells[0]}</small>
-              <small>{cells[1]}</small>
+              <span>{cells[0]}</span>
+              <b>{cells[1]}</b>
             </div>
           );
         if (type === "heading")
@@ -223,7 +266,10 @@ export function Paper({
         if (cells.length > 2)
           return (
             <div
-              className={"taxrow row-" + type}
+              className={
+                "taxrow row-" +
+                (type === "header" && cells[0] === "Total" ? "sum" : type)
+              }
               key={i}
               style={{
                 gridTemplateColumns:
@@ -231,7 +277,9 @@ export function Paper({
               }}
             >
               {cells.map((x, k) => (
-                <span key={k}>{x}</span>
+                <span key={k} data-label={taxLabels?.[k]}>
+                  {x}
+                </span>
               ))}
             </div>
           );
@@ -368,13 +416,7 @@ export function ReceiptView({
           <option>A4</option>
         </select>
       </div>
-      <style>
-        {"@media print{@page{size:" +
-          (width === "A4" ? "A4" : width + " 270mm") +
-          ";margin:3mm}.paper{width:" +
-          (width === "A4" ? "100%" : "100%") +
-          "!important}}"}
-      </style>
+
       <Paper
         sale={sale}
         tenant={d.tenant}
@@ -685,27 +727,28 @@ export function PublicView({ type, token }: { type: string; token: string }) {
   if (type === "pass")
     return (
       <main className="public">
-        <div className="card pad text-center printarea">
-          <Ticket />
+        <div className="card pad text-center printarea classic-pass">
+          <Ticket size={26} />
           <h1>{data?.name || "Entry pass"}</h1>
           {data && (
             <>
               <p>
-                {data.venue} · {new Date(data.starts_at).toLocaleString()}
+                {data.tier} · {data.venue}
               </p>
               <p>
-                {data.tier} · Admit {data.admit}
+                {passDate(data.starts_at).day} · Admit {data.admit}
               </p>
+              <small>{passDate(data.starts_at).time}</small>
               <strong>{data.number}</strong>
             </>
           )}
           {data?.used ? (
             <p>Already checked in</p>
           ) : (
-            data && <QR value={data.code || token} size={230} />
+            data && <QR value={data.code || token} size={280} pass />
           )}
           {error && <p className="error">{error}</p>}
-          {!data?.used && !error && <p>Present this code at the event gate.</p>}
+          {!data?.used && !error && <p>Present at entry.</p>}
           <button className="btn noprint" onClick={() => window.print()}>
             Print pass
           </button>
@@ -759,11 +802,7 @@ export function PublicView({ type, token }: { type: string; token: string }) {
               <option>58mm</option>
               <option>80mm</option>
             </select>
-            <style>
-              {"@media print{@page{size:" +
-                (width === "A4" ? "A4" : width + " 270mm") +
-                ";margin:3mm}}"}
-            </style>
+
             <button className="btn" onClick={() => print()}>
               <Printer size={14} />
               Print / PDF

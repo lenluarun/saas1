@@ -371,3 +371,18 @@ export function rollRows(rows: PrintRow[]) {
   }
   return out;
 }
+
+// Keep item details together. Only the GST table needs one labelled line
+// per value on narrow paper. Reuse this order on screen and in the PDF.
+export function receiptRows(rows: PrintRow[], compact: boolean) {
+  if (!compact) return rows;
+  let header: PrintRow | undefined;
+  return rows.flatMap((r) => {
+    if (r.field !== "breakdown" || r.type === "heading") return [r];
+    if (!header) {
+      header = r;
+      return [];
+    }
+    return rollRows([header, r]).slice(1);
+  });
+}

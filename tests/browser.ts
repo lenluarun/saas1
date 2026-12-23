@@ -479,6 +479,17 @@ try {
     assert.ok(url?.endsWith("width=" + w));
     const response = await shop.request.get(url!);
     assert.equal((await response.body()).subarray(0, 4).toString(), "%PDF");
+    if (w !== "A4") {
+      await shop.locator(".taxpaper img.qr").waitFor();
+      await shop.evaluate(() => document.fonts.ready.then(() => true));
+      const doc = await PDFDocument.load(
+        await shop.pdf({ preferCSSPageSize: true }),
+      );
+      assert.equal(doc.getPageCount(), 1);
+      assert.ok(
+        Math.abs((doc.getPage(0).getWidth() * 25.4) / 72 - parseFloat(w)) < 0.5,
+      );
+    }
     assert.equal(
       await shop
         .locator(".taxpaper")
@@ -764,6 +775,13 @@ try {
   console.log(
     "Camera add/edit, permission recovery and downloaded QR label lookup passed",
   );
+  await shop.goto("/scanner");
+  await shop.getByLabel("Scanning mode").selectOption("Shelf check");
+  await feed(shop, newQR);
+  await shop.getByText("Start camera").click();
+  await shop.getByText("Add to checkout").click();
+  await shop.locator(".cartitem").getByText("Camera test").waitFor();
+  console.log("Mobile shelf QR result to checkout passed");
   await phone.close();
   await shop.close();
   assert.deepEqual(errors, []);
