@@ -218,6 +218,7 @@ export function Thumb({ p }: { p: { name: string; image: string } }) {
   );
 }
 export type Field = {
+  inputRef?: React.Ref<HTMLInputElement>;
   name: string;
   label: string;
   type?: string;
@@ -233,10 +234,12 @@ export function Form({
   fields,
   submit,
   label = "Save changes",
+  tools,
   sub,
 }: {
   title: string;
   fields: Field[];
+  tools?: React.ReactNode;
   submit: (data: any) => Promise<unknown>;
   label?: string;
   sub?: string;
@@ -248,6 +251,7 @@ export function Form({
     <>
       <h2>{title}</h2>
       {sub && <p className="muted">{sub}</p>}
+      {tools}
       <form
         className="form"
         onSubmit={async (e) => {
@@ -283,6 +287,7 @@ export function Form({
               </select>
             ) : (
               <input
+                ref={f.inputRef}
                 name={f.name}
                 type={f.type || "text"}
                 defaultValue={f.value}

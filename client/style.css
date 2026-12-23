@@ -2167,3 +2167,10 @@ td small,
  .inventory-list :is(th,td):nth-child(4), .inventory-list td:nth-child(3) button {display:none}
  .inventory-list td:nth-child(2) {vertical-align:top}
 }
+.item-capture {display:grid;gap:10px;margin:8px 0}
+.item-capture video {width:100%;max-height:40dvh;object-fit:contain;background:#111;border-radius:8px}
+.item-capture video[hidden] {display:none}
+.item-capture .image-choice {position:relative;display:inline-flex;flex-direction:row;align-items:center;overflow:hidden;cursor:pointer}
+.item-capture .image-choice input {position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}
+.item-capture .image-choice:focus-within {outline:2px solid var(--text)}
+.item-capture select {max-width:100%}

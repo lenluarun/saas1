@@ -26,7 +26,7 @@ import {
 } from "../../shared/model";
 import { api } from "../offline";
 import { Empty, Head, Thumb, useWS } from "../ui";
-import { CameraItem, itemQR } from "./RegisterTools";
+import { CameraItem, identifyItem } from "./RegisterTools";
 import { ProductForm } from "./Operations";
 import { QR, ReceiptView } from "./Receipts";
 function FindReceipt() {
@@ -98,6 +98,17 @@ function EditRegisterItem() {
 }
 export function POS() {
   const { d, act, modal, notice } = useWS();
+  const scanItem = () =>
+    modal(
+      <CameraItem
+        add={add}
+        onUnknown={
+          ["owner", "manager"].includes(d.user.role)
+            ? (code) => modal(<ProductForm code={code} />)
+            : undefined
+        }
+      />,
+    );
   const key = "cart/" + d.tenant.id + "/" + d.user.id;
   const [cart, L] = useState<Line[]>(() => {
     try {
@@ -276,7 +287,7 @@ export function POS() {
       }
       if (e.key === "F4") {
         e.preventDefault();
-        modal(<CameraItem add={add} />);
+        scanItem();
       }
     };
     window.addEventListener("keydown", key);
@@ -286,7 +297,7 @@ export function POS() {
     <>
       <Head title="Point of sale" sub="F2 search · F4 scan · F8 checkout">
         {pairing.button}
-        <button className="btn" onClick={() => modal(<CameraItem add={add} />)}>
+        <button className="btn" onClick={scanItem}>
           Camera / code
         </button>
         {["owner", "manager"].includes(d.user.role) && (
@@ -352,9 +363,7 @@ export function POS() {
             className="searchfield large"
             onSubmit={async (e) => {
               e.preventDefault();
-              const p = d.products.find((p) =>
-                [p.sku, p.barcode, itemQR(p)].includes(term),
-              );
+              const { match: p } = identifyItem(d.products, term);
               if (p) add(p);
               else if (term.startsWith("tm1.")) {
                 try {

@@ -1,9 +1,10 @@
+import { ItemCapture } from "../ItemCapture";
 import { QRDownloads } from "../QRDownloads";
 import { QuestionEditor, TicketFields } from "../TicketForm";
 import type { Question } from "../../shared/tickets";
 import { ReplaceCatalog } from "./Enrollment";
-import { CameraItem, Codes, ImportItems } from "./RegisterTools";
-import { useEffect, useState } from "react";
+import { CameraItem, Codes, ImportItems, identifyItem } from "./RegisterTools";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   Barcode,
@@ -64,9 +65,31 @@ export function SearchBox({
   );
 }
 export function ProductForm({ p, code }: { p?: Product; code?: string }) {
-  const { act, d } = useWS();
+  const { act, d, notice } = useWS();
+  const barcode = useRef<HTMLInputElement>(null);
   return (
     <Form
+      tools={
+        <ItemCapture
+          startLabel="Scan barcode or QR"
+          onRead={(raw) => {
+            const { code, match } = identifyItem(d.products, raw);
+            if (!code || code.length > 250)
+              return notice("Check the scanned product code");
+            if (match && match.id !== p?.id)
+              return notice(
+                "Already assigned to " +
+                  match.name +
+                  ". Open that product to edit it.",
+              );
+            if (barcode.current) {
+              barcode.current.value = match?.barcode || code;
+              barcode.current.scrollIntoView({ block: "nearest" });
+              notice("Product code filled");
+            }
+          }}
+        />
+      }
       title={p ? "Edit product" : "Add product"}
       label={p ? "Save product" : "Add product"}
       fields={[
@@ -74,6 +97,7 @@ export function ProductForm({ p, code }: { p?: Product; code?: string }) {
         { name: "sku", label: "SKU", value: p?.sku },
         {
           name: "barcode",
+          inputRef: barcode,
           label: "Barcode / QR value",
           value: p?.barcode || code,
         },
@@ -345,13 +369,8 @@ export function Inventory() {
             onClick={() =>
               modal(
                 <CameraItem
-                  onCode={(value) =>
-                    modal(
-                      <ProductForm
-                        p={d.products.find((p) => p.barcode === value)}
-                        code={value}
-                      />,
-                    )
+                  onCode={(value, match) =>
+                    modal(<ProductForm p={match} code={value} />)
                   }
                 />,
               )

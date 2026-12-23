@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { ItemCapture } from "../ItemCapture";
+import type { CodeMode } from "../CodeReader";
+import { useEffect, useState } from "react";
 import { api } from "../offline";
 import { useWS } from "../ui";
 import { QR } from "./Receipts";
@@ -36,114 +38,107 @@ export function Codes({ p }: { p: Product }) {
     </div>
   );
 }
+export function identifyItem(products: Product[], raw: string) {
+  const text = raw.trim();
+  const code = text.replace(/^item:/, "").trim();
+  const match =
+    products.find((p) => p.barcode === code) ??
+    products.find((p) => p.sku === code) ??
+    products.find((p) => p.barcode === text);
+  return { code, match };
+}
 export function CameraItem({
   add,
   onCode,
+  onUnknown,
 }: {
   add?: (p: Product) => void;
-  onCode?: (value: string) => void;
+  onCode?: (s: string, p?: Product) => void;
+  onUnknown?: (s: string) => void;
 }) {
-  const { d, close } = useWS(),
-    video = useRef<HTMLVideoElement>(null),
-    [mode, M] = useState("Auto"),
-    [code, C] = useState(""),
-    [error, E] = useState(""),
-    [on, O] = useState(false);
-  const accept = useRef<(s: string) => boolean>(() => false);
-  accept.current = (s) => {
-    if (!s.trim()) return false;
+  const { d, close } = useWS();
+  const [mode, setMode] = useState<CodeMode>("Auto"),
+    [input, setInput] = useState(""),
+    [error, setError] = useState(""),
+    [unknown, setUnknown] = useState("");
+  function accept(raw: string) {
+    const { code, match } = identifyItem(d.products, raw);
+    setInput(raw.trim());
+    setUnknown("");
+    setError("");
+    if (!code || code.length > 250) {
+      setError("Enter a product code between 1 and 250 characters.");
+      return;
+    }
     if (onCode) {
-      onCode(mode !== "Barcode" && s.startsWith("item:") ? s.slice(5) : s);
-      return true;
+      onCode(match?.barcode || code, match);
+      return;
     }
-    const p = d.products.find(
-      (p) =>
-        p.barcode === s ||
-        (mode !== "Barcode" && itemQR(p) === s) ||
-        (mode !== "QR" && p.sku === s),
-    );
-    if (!p) {
-      E("No matching item");
-      return false;
+    if (!match) {
+      setError("No matching item in inventory.");
+      setUnknown(code);
+      return;
     }
-    if (p.stock <= 0) {
-      E("Item out of stock");
-      return false;
+    if (match.stock <= 0) {
+      setError(match.name + " is out of stock.");
+      return;
     }
-    add?.(p);
+    add?.(match);
     close();
-    return true;
-  };
-  useEffect(() => {
-    if (!on) return;
-    let stop: (() => void) | undefined,
-      closed = false,
-      done = false;
-    import("@zxing/browser")
-      .then(async ({ BrowserMultiFormatReader }) => {
-        if (closed) return;
-        const c = await new BrowserMultiFormatReader().decodeFromConstraints(
-          { video: { facingMode: "environment" } },
-          video.current!,
-          (result) => {
-            if (result && !done && !closed) {
-              const text = result.getText();
-              const qr = result.getBarcodeFormat() === 11;
-              if (mode !== "Auto" && (mode === "QR") !== qr) return;
-              done = accept.current(text);
-            }
-          },
-        );
-        stop = () => c.stop();
-        if (closed) stop();
-      })
-      .catch((e) => {
-        if (!closed) {
-          E(e.message);
-          O(false);
-        }
-      });
-    return () => {
-      closed = true;
-      stop?.();
-    };
-  }, [on, mode]);
+  }
   return (
     <>
-      <h2>Scan an item</h2>
+      <h2>{onCode ? "Scan to add or edit" : "Scan an item"}</h2>
       <div className="form">
         <label>
           Code type
-          <select value={mode} onChange={(e) => M(e.target.value)}>
+          <select
+            value={mode}
+            onChange={(e) => {
+              setMode(e.target.value as CodeMode);
+              setError("");
+              setUnknown("");
+            }}
+          >
             <option value="Auto">Auto · barcode or QR</option>
             <option>Barcode</option>
             <option>QR</option>
           </select>
         </label>
-        <video
-          ref={video}
-          muted
-          playsInline
-          style={{ display: on ? "block" : "none", width: "100%" }}
-        />
-        <button className="btn" onClick={() => O(!on)}>
-          {on ? "Stop camera" : "Start camera"}
-        </button>
+        <ItemCapture key={mode} mode={mode} onRead={accept} />
         <form
+          className="form"
           onSubmit={(e) => {
             e.preventDefault();
-            accept.current(code.trim());
+            accept(input);
           }}
         >
           <label>
             Scan or enter value
-            <input autoFocus value={code} onChange={(e) => C(e.target.value)} />
+            <input
+              value={input}
+              autoComplete="off"
+              onChange={(e) => {
+                setInput(e.target.value);
+                setUnknown("");
+                setError("");
+              }}
+            />
           </label>
-          <button className="btn primary">
+          <button className="btn" disabled={!input.trim()}>
             {onCode ? "Use code" : "Add item"}
           </button>
         </form>
-        {error && <p className="error">{error}</p>}
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        {unknown && onUnknown && (
+          <button className="btn primary" onClick={() => onUnknown(unknown)}>
+            Add new inventory item
+          </button>
+        )}
       </div>
     </>
   );

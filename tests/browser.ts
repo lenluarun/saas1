@@ -410,9 +410,11 @@ try {
   await shop.setViewportSize({ width: 390, height: 844 });
   await shop.getByText("Camera / code").click();
   await shop.getByLabel("Code type").selectOption("QR");
-  const qr = await (
-    await import("qrcode")
-  ).default.toDataURL("item:" + barcode, { width: 300 });
+  const qr =
+    "data:image/png;base64," +
+    Buffer.from(
+      pack[Object.keys(pack).find((name) => name.startsWith("Labels/0001-"))!],
+    ).toString("base64");
   await feed(shop, qr);
   await shop.getByText("Start camera").click();
   await shop.locator(".stepper span").getByText("3", { exact: true }).waitFor();
@@ -606,6 +608,80 @@ try {
   assert.deepEqual((await state()).products, sale.products);
   console.log(
     "Event form, cash ticket, delete/restore, private pass, camera QR review, confirmation and duplicate denial passed",
+  );
+  await shop.goto("/inventory");
+  await shop.getByText("Scan to add or edit", { exact: true }).click();
+  await feed(shop, qr);
+  await qrDialog.getByText("Start camera").click();
+  await qrDialog.getByText("Edit product", { exact: true }).waitFor();
+  assert.equal(
+    await qrDialog.getByLabel("Barcode / QR value").inputValue(),
+    barcode,
+  );
+  await qrDialog.getByLabel("Close dialog").click();
+  const inventoryScan = shop.getByRole("button", {
+    name: "Scan to add or edit",
+  });
+  await inventoryScan.click();
+  await shop.evaluate(() =>
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+      configurable: true,
+      async value() {
+        throw new DOMException("blocked", "NotAllowedError");
+      },
+    }),
+  );
+  await qrDialog.getByText("Start camera").click();
+  await qrDialog.getByText(/Camera access is blocked/).waitFor();
+  await qrDialog
+    .getByLabel("Read product code from image")
+    .setInputFiles({
+      name: "qr.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(
+        pack[Object.keys(pack).find((name) => name.startsWith("PNG/0001-"))!],
+      ),
+    });
+  await qrDialog.getByText("Edit product", { exact: true }).waitFor();
+  await qrDialog.getByLabel("Close dialog").click();
+  const newQR = await (
+    await import("qrcode")
+  ).default.toDataURL("item:00005262", { width: 300 });
+  await inventoryScan.click();
+  await feed(shop, newQR);
+  await qrDialog.getByText("Start camera").click();
+  await qrDialog.getByLabel("Product name").waitFor();
+  assert.equal(
+    await qrDialog.getByLabel("Barcode / QR value").inputValue(),
+    "00005262",
+  );
+  await qrDialog.getByLabel("Product name").fill("Camera test");
+  await qrDialog.getByLabel("SKU", { exact: true }).fill("CAM-1");
+  await qrDialog.getByLabel(/Selling price/).fill("12.50");
+  await qrDialog.getByLabel("Stock on hand").fill("2");
+  await qrDialog.getByLabel("Barcode / QR value").fill("");
+  await qrDialog.getByText("Scan barcode or QR").click();
+  await shop.waitForFunction(
+    () =>
+      document.querySelector<HTMLInputElement>('[name="barcode"]')?.value ===
+      "00005262",
+  );
+  assert.equal(
+    await qrDialog.getByLabel("Product name").inputValue(),
+    "Camera test",
+  );
+  await qrDialog.getByRole("button", { name: "Add product" }).click();
+  await qrDialog.waitFor({ state: "hidden" });
+  const afterScan = (await state()).products;
+  const added = afterScan.find((p: any) => p.sku === "CAM-1");
+  assert.equal(added.price, 1250);
+  assert.equal(added.barcode, "00005262");
+  assert.deepEqual(
+    afterScan.filter((p: any) => p.sku !== "CAM-1"),
+    sale.products,
+  );
+  console.log(
+    "Camera add/edit, permission recovery and downloaded QR label lookup passed",
   );
   await phone.close();
   await shop.close();
