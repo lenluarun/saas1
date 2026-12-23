@@ -66,3 +66,148 @@ test("receipt layout preserves GST paise, discount totals, custom fields and QR 
   assert.ok(rollRows(rows).every((r) => r.cells.length <= 2));
   assert.equal(rows.find((r) => r.field === "savings")?.cells[1], "₹0.40");
 });
+
+test("Workspace install, scheduled snapshot, immediate refresh and revocation work with a simulated Apps Script account", () => {
+  const names =
+    "Events Listings Tickets Admissions Bookings Products Inventory Batches Movements Invoices Items Payments Bills Customers Orders Returns Staff Deliveries Activity".split(
+      " ",
+    );
+  const props: any = {},
+    tabs: any = {},
+    triggers: any[] = [],
+    reports: any[] = [];
+  let value = "00014",
+    revoked = false,
+    sent = 0,
+    quota = 1;
+  function tab(name: string) {
+    const sheet: any = {
+      setName: (next: string) => {
+        tabs[next] = sheet;
+      },
+      getLastRow: () => sheet.values?.length || 0,
+      getMaxRows: () => 100,
+      getMaxColumns: () => 25,
+      setFrozenRows() {},
+      setColumnWidths() {},
+      getRange: () => sheet,
+      setNumberFormat() {},
+      setValues: (rows: any) => (sheet.values = rows),
+      setBackground: () => sheet,
+      setFontColor: () => sheet,
+      setFontWeight: () => sheet,
+    };
+    tabs[name] = sheet;
+    return sheet;
+  }
+  const book = {
+    getId: () => "workbook1234",
+    getSheets: () => [tab("Summary")],
+    getSheetByName: (s: string) => tabs[s],
+    insertSheet: tab,
+  };
+  const context: any = {
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: (x: string) => props[x],
+        setProperty: (x: string, v: string) => (props[x] = v),
+        setProperties: (v: any) => Object.assign(props, v),
+        deleteProperty: (x: string) => delete props[x],
+      }),
+    },
+    Utilities: {
+      getUuid: () => "id",
+      base64EncodeWebSafe: () => "project",
+      computeDigest: () => [],
+      DigestAlgorithm: {},
+      newBlob: () => ({}),
+      base64Decode: () => [],
+    },
+    DriveApp: {
+      createFolder: () => ({ getId: () => "folder123456" }),
+      getFileById: () => ({ moveTo() {} }),
+    },
+    SpreadsheetApp: { create: () => book, openById: () => book, flush() {} },
+    LockService: {
+      getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }),
+    },
+    ScriptApp: {
+      getProjectTriggers: () => triggers,
+      deleteTrigger: (t: any) => triggers.splice(triggers.indexOf(t), 1),
+      newTrigger: (name: string) => ({
+        timeBased: () => ({
+          everyMinutes: (minutes: number) => ({
+            create: () =>
+              triggers.push({ minutes, getHandlerFunction: () => name }),
+          }),
+        }),
+      }),
+    },
+    MailApp: {
+      getRemainingDailyQuota: () => quota,
+      sendEmail: (m: any) => {
+        assert.equal(m.attachments.length, 1);
+        sent++;
+        quota--;
+      },
+    },
+    UrlFetchApp: {
+      fetch: (_: string, req: any) => {
+        const { method, params } = JSON.parse(req.payload);
+        const result =
+          method === "lenlu/pair"
+            ? { token: "test" }
+            : method === "tools/list"
+              ? {
+                  tools: [
+                    {
+                      name: "read_sheet",
+                      inputSchema: { properties: { sheet: { enum: names } } },
+                    },
+                  ],
+                }
+              : method === "tools/call"
+                ? {
+                    content: [
+                      {
+                        text: JSON.stringify(
+                          params.name === "read_sheet"
+                            ? {
+                                fields: ["product_id", "sku", "buyer.name"],
+                                rows: [[value, "001", "QA"]],
+                              }
+                            : params.name === "sync_complete"
+                              ? reports.push(params.arguments)
+                              : { ok: true },
+                        ),
+                      },
+                    ],
+                  }
+                : {};
+        return {
+          getResponseCode: () => (revoked ? 401 : 200),
+          getContentText: () => JSON.stringify({ result }),
+        };
+      },
+    },
+  };
+  new Script(
+    googleScript("https://example.invalid", "test", true),
+  ).runInNewContext(context);
+  context.installLenlu();
+  assert.equal(triggers[0].minutes, 5);
+  assert.equal(sent, 1);
+  assert.equal(Object.keys(tabs).length, 20);
+  assert.equal(Object.keys(reports[0].counts).length, 19);
+  assert.equal(tabs.Products.values[0].join(","), "Product ID,SKU,Buyer Name");
+  value = "00015";
+  context.syncLenlu();
+  assert.equal(tabs.Products.values[1][0], "00014");
+  context.refreshLenlu();
+  assert.equal(tabs.Products.values[1][0], "00015");
+  assert.equal(reports.length, 2);
+  revoked = true;
+  assert.throws(() => context.syncLenlu(), /disconnected/);
+  assert.equal(triggers.length, 0);
+  assert.equal(props.lenluKey, undefined);
+});

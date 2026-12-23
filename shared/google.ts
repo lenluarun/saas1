@@ -12,6 +12,10 @@ function request(method, params, key) {
  const response=UrlFetchApp.fetch(endpoint,{method:'post',contentType:'application/json',followRedirects:false,
  headers:{Authorization:'Bearer '+(key||props.getProperty('lenluKey')),Accept:'application/json, text/event-stream'},
  payload:JSON.stringify(body),muteHttpExceptions:true});
+ if(response.getResponseCode()===401&&!key){
+ stopLenlu();
+ throw Error('Google sync disconnected. Create a new private script in Lenlu settings.');
+ }
  if(response.getResponseCode()===202)return;
  if(response.getResponseCode()!==200)throw Error('Check your Lenlu connection: HTTP '+response.getResponseCode());
  const result=JSON.parse(response.getContentText()).result;
@@ -37,21 +41,31 @@ function installLenlu(){
  const book=SpreadsheetApp.create('Lenlu BM • Business records');
  DriveApp.getFileById(book.getId()).moveTo(folder);
  book.getSheets()[0].setName('Summary');
- props.setProperty('bookId',book.getId());
+ props.setProperties({bookId:book.getId(),folderId:folder.getId()});
  }
  ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==='syncLenlu').forEach(t=>ScriptApp.deleteTrigger(t));
  ScriptApp.newTrigger('syncLenlu').timeBased().everyMinutes(${mail ? 5 : 30}).create();
- syncLenlu();
+ refreshLenlu();
+}
+function heading(key){
+ return key.replace(/([a-z])([A-Z])/g,'$1 $2').split(/[_. ]/).map(s=>/^(sku|id|hsn|gst|pdf)$/i.test(s)?s.toUpperCase():s.charAt(0).toUpperCase()+s.slice(1)).join(' ');
 }
 function writeTab(book,title,rows){
  const sheet=book.getSheetByName(title)||book.insertSheet(title);
  const last=sheet.getLastRow(),width=rows[0].length;
  if(sheet.getMaxRows()<rows.length)sheet.insertRowsAfter(sheet.getMaxRows(),rows.length-sheet.getMaxRows());
  if(sheet.getMaxColumns()<width)sheet.insertColumnsAfter(sheet.getMaxColumns(),width-sheet.getMaxColumns());
- sheet.getRange(1,1,rows.length,width).setValues(rows);
+ const values=sheet.getRange(1,1,rows.length,width);
+ values.setNumberFormat('@');
+ values.setValues([title==='Summary'?rows[0]:rows[0].map(heading)].concat(rows.slice(1)));
+ if(!last)sheet.setColumnWidths(1,width,175);
  if(last>rows.length)sheet.getRange(rows.length+1,1,last-rows.length,width).clearContent();
  sheet.setFrozenRows(1);
  sheet.getRange(1,1,1,width).setBackground('#132337').setFontColor('#ffda24').setFontWeight('bold');
+}
+function refreshLenlu(){
+ props.setProperty('lastSync','0');
+ syncLenlu();
 }
 function syncLenlu(){
  const lock=LockService.getScriptLock();
@@ -74,6 +88,7 @@ function syncLenlu(){
  }
  if(Date.now()-Number(props.getProperty('lastSync'))<25*60000)return;
  const book=SpreadsheetApp.openById(props.getProperty('bookId'));
+ const counts={};
  const summary=[['Dataset','Rows / value'],['Last snapshot',new Date()],['Money units','Paise unless labelled INR'],['Product tax','Basis points']];
  const names=request('tools/list').tools.find(t=>t.name==='read_sheet').inputSchema.properties.sheet.enum;
  for(const name of names){
@@ -84,15 +99,22 @@ function syncLenlu(){
  rows=rows.concat(page.rows);
  cursor=page.next;
  }while(cursor);
- writeTab(book,name,rows);summary.push([name,rows.length-1]);
+ writeTab(book,name,rows);
+ counts[name]=rows.length-1;
+ summary.push([name,rows.length-1]);
  const col=k=>rows[0].indexOf(k);
  if(name==='Invoices')summary.push(['Completed sales INR',rows.slice(1).reduce((n,r)=>n+(r[col('status')]==='Completed'?Number(r[col('total')]):0),0)/100]);
  if(name==='Tickets')summary.push(['People admitted',rows.slice(1).reduce((n,r)=>n+(r[col('used_at')]?Number(r[col('admit')]):0),0)]);
  }
  writeTab(book,'Summary',summary);
  SpreadsheetApp.flush();
- callTool('sync_complete',{book:book.getId()});
+ callTool('sync_complete',{book:book.getId(),folder:props.getProperty('folderId')||undefined,counts:counts});
  props.setProperty('lastSync',String(Date.now()));
+ }catch(err){
+ if(props.getProperty('lenluKey')){
+ try{callTool('sync_failed');}catch(ignored){}
+ }
+ throw err;
  }finally{lock.releaseLock();}
 }
 function stopLenlu(){

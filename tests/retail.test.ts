@@ -434,6 +434,28 @@ test("store signup, tenant boundaries, device queue, GST, loyalty, PDFs, branche
   const sheets = (await rpc(conn, "tools/list")).tools.find(
     (v: any) => v.name === "read_sheet",
   ).inputSchema.properties.sheet.enum;
+  assert.equal(sheets.length, 19);
+  const report = {
+    book: "qaWorkbook012345",
+    folder: "qaFolder012345",
+    counts: Object.fromEntries(sheets.map((s: string) => [s, 0])),
+  };
+  assert.equal(
+    await tool("sync_complete", { ...report, counts: { Products: 1 } }),
+    false,
+  );
+  await tool("sync_failed");
+  assert.ok((await (await call("/workspace", owner)).json()).lastFailure);
+  assert.deepEqual(await tool("sync_complete", report), { ok: true });
+  assert.equal(
+    await tool("sync_complete", { ...report, book: "anotherWorkbook" }),
+    false,
+  );
+  const status = await (await call("/workspace", owner)).json();
+  assert.deepEqual(status.counts, report.counts);
+  assert.equal(status.lastFailure, undefined);
+  assert.equal(status.folder, report.folder);
+  assert.equal(JSON.stringify(status).includes(conn), false);
   for (const sheet of sheets) {
     const page = await tool("read_sheet", { sheet });
     assert.ok(page.fields, sheet);

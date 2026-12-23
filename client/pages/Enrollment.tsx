@@ -46,7 +46,7 @@ function AccountFields({ join = false, branch = false }) {
       {!join && (
         <>
           <label className="check">
-            <input name="starter" type="checkbox" defaultChecked />
+            <input name="starter" type="checkbox" />
             Start with 50 grocery products
           </label>
           <small>
