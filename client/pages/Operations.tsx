@@ -1,3 +1,4 @@
+import { QRDownloads } from "../QRDownloads";
 import { QuestionEditor, TicketFields } from "../TicketForm";
 import type { Question } from "../../shared/tickets";
 import { ReplaceCatalog } from "./Enrollment";
@@ -219,6 +220,7 @@ export function BarcodeLabel({ p }: { p: Product }) {
         <Printer size={15} />
         Print label
       </button>
+      <QRDownloads single={p} />
     </>
   );
 }
@@ -310,6 +312,7 @@ export function Inventory() {
       sessionStorage.removeItem("inventory.search");
       return s;
     }),
+    [selected, setSelected] = useState<Set<string>>(new Set()),
     [tab, T] = useState("All products");
   const found = d.products.filter(
       (p) =>
@@ -318,7 +321,18 @@ export function Inventory() {
           .includes(search.toLowerCase()) &&
         (tab === "All products" || p.stock <= p.reorder),
     ),
+    picked = d.products.filter((p) => selected.has(p.id)),
+    checked = found.length > 0 && found.every((p) => selected.has(p.id)),
     edit = ["owner", "manager"].includes(d.user.role);
+  function toggle(rows: Product[], value: boolean) {
+    setSelected((old) => {
+      const next = new Set(old);
+      for (const p of rows)
+        if (value) next.add(p.id);
+        else next.delete(p.id);
+      return next;
+    });
+  }
   return (
     <>
       <Head
@@ -356,6 +370,15 @@ export function Inventory() {
             Import items
           </button>
         )}
+        <button
+          className="btn"
+          disabled={!d.products.length}
+          onClick={() =>
+            modal(<QRDownloads filtered={found} selected={picked} />)
+          }
+        >
+          <Download size={16} /> Download QR codes
+        </button>
         {edit && (
           <select
             aria-label="Export inventory"
@@ -409,10 +432,40 @@ export function Inventory() {
           </div>
           <SearchBox value={search} set={S} hint="Search inventory" />
         </div>
+        {picked.length > 0 && (
+          <div className="actions wrap inventory-picked">
+            <strong>{picked.length} selected</strong>
+            <button
+              className="btn mini"
+              onClick={() =>
+                modal(<QRDownloads filtered={found} selected={picked} />)
+              }
+            >
+              Download selected
+            </button>
+            <button className="textbtn" onClick={() => setSelected(new Set())}>
+              Clear selection
+            </button>
+          </div>
+        )}
         <div className="scrolltable">
-          <table>
+          <table className="inventory-list">
             <thead>
               <tr>
+                <th>
+                  <input
+                    type="checkbox"
+                    aria-label="Select all results"
+                    disabled={!found.length}
+                    checked={checked}
+                    ref={(el) => {
+                      if (el)
+                        el.indeterminate =
+                          !checked && found.some((p) => selected.has(p.id));
+                    }}
+                    onChange={(e) => toggle(found, e.target.checked)}
+                  />
+                </th>
                 <th>Product</th>
                 <th>SKU / barcode</th>
                 <th>Price</th>
@@ -425,11 +478,28 @@ export function Inventory() {
               {found.map((p) => (
                 <tr key={p.id}>
                   <td>
+                    <input
+                      type="checkbox"
+                      aria-label={"Select " + p.name}
+                      checked={selected.has(p.id)}
+                      onChange={(e) => toggle([p], e.target.checked)}
+                    />
+                  </td>
+                  <td>
                     <div className="idcell">
                       <Thumb p={p} />
                       <div>
                         <b>{p.name}</b>
                         <small>{p.category}</small>
+                        <strong className="mobile-price">
+                          {money(p.price)} / {p.unit}
+                        </strong>
+                        <button
+                          className="textbtn mobile-code"
+                          onClick={() => modal(<Codes p={p} />)}
+                        >
+                          QR / download
+                        </button>
                       </div>
                     </div>
                   </td>
@@ -440,11 +510,13 @@ export function Inventory() {
                       className="textbtn"
                       onClick={() => modal(<Codes p={p} />)}
                     >
-                      QR / copy codes
+                      QR / copy / download
                     </button>
                   </td>
                   <td>
-                    {money(p.price)}{" "}
+                    <strong>
+                      {money(p.price)} / {p.unit}
+                    </strong>{" "}
                     {p.regular && p.regular > p.price ? (
                       <s>{money(p.regular)}</s>
                     ) : null}

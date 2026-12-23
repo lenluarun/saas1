@@ -112,6 +112,7 @@ function Nav() {
       </button>
       <nav className={open ? "open" : ""}>
         <a href="/#programme">Programme</a>
+        <a href="/pricing">Pricing</a>
         <a href="/business">Business desk</a>
         <a href="/tickets">My tickets</a>
         <a href="/signup">Business &amp; staff signup</a>

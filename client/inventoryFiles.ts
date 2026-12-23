@@ -59,7 +59,7 @@ export async function readItems(f: File) {
   }
   return f.text();
 }
-export async function exportItems(products: Product[], format: string) {
+export async function inventoryBlob(products: Product[], format: string) {
   const data = products.map((p) =>
     fields.map((k) =>
       k === "regular"
@@ -71,31 +71,28 @@ export async function exportItems(products: Product[], format: string) {
   );
   if (format === "xlsx") {
     const write = (await import("write-excel-file/browser")).default;
-    return write([[...fields], ...data]).toFile("inventory.xlsx");
+    return write([[...fields], ...data]).toBlob();
   }
-  const blob =
-    format === "csv"
-      ? new Blob(
-          [
-            Papa.unparse(
-              { fields: [...fields], data },
-              { escapeFormulae: true },
+  return format === "csv"
+    ? new Blob(
+        [Papa.unparse({ fields: [...fields], data }, { escapeFormulae: true })],
+        { type: "text/csv" },
+      )
+    : new Blob(
+        [
+          JSON.stringify(
+            data.map((row) =>
+              Object.fromEntries(fields.map((k, i) => [k, row[i]])),
             ),
-          ],
-          { type: "text/csv" },
-        )
-      : new Blob(
-          [
-            JSON.stringify(
-              data.map((row) =>
-                Object.fromEntries(fields.map((k, i) => [k, row[i]])),
-              ),
-              null,
-              2,
-            ),
-          ],
-          { type: "application/json" },
-        );
+            null,
+            2,
+          ),
+        ],
+        { type: "application/json" },
+      );
+}
+export async function exportItems(products: Product[], format: string) {
+  const blob = await inventoryBlob(products, format);
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
   link.download = "inventory." + format;

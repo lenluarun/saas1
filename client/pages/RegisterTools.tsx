@@ -2,13 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../offline";
 import { useWS } from "../ui";
 import { QR } from "./Receipts";
-import type { Product } from "../../shared/model";
-export const itemQR = (p: Product) => "item:" + p.barcode;
+import { itemQR, money, type Product } from "../../shared/model";
+import { QRDownloads } from "../QRDownloads";
+export { itemQR };
 export function Codes({ p }: { p: Product }) {
   const { notice } = useWS();
   return (
-    <div>
-      <QR value={itemQR(p)} size={88} />
+    <div className="form code-details">
+      <h2>{p.name}</h2>
+      <strong>
+        {money(p.price)} / {p.unit} · {p.sku}
+      </strong>
+      <QR value={itemQR(p)} size={180} />
       {[p.barcode, itemQR(p)].map((s, i) => (
         <div key={s}>
           <code>{s}</code>{" "}
@@ -27,6 +32,7 @@ export function Codes({ p }: { p: Product }) {
           </button>
         </div>
       ))}
+      <QRDownloads single={p} />
     </div>
   );
 }

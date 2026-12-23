@@ -347,3 +347,24 @@
     font-size: 21px;
   }
 }
+
+.pricing-grid {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));
+  gap:16px;
+  margin:24px 0;
+}
+.bm-security .pricing-grid section {
+  display:flex;
+  flex-direction:column;
+  gap:14px;
+  margin:0;
+}
+.pricing-grid h2 {font-weight:750;font-size:20px}
+.plan-price {font-size:14px}
+.plan-price strong {font-size:30px;letter-spacing:-.04em}
+.plan-price span {display:inline-block;background:#ffdc34;color:#171813;border-radius:4px;margin-top:10px;padding:3px 8px;font-weight:650;font-size:12px}
+.pricing-grid dl > div {display:flex;justify-content:space-between;padding:6px 0;border-top:1px solid var(--line);font-size:13px}
+.pricing-grid dt {text-transform:capitalize}
+.pricing-grid dd {font-weight:700}
+.pricing-grid a {margin-top:auto;text-decoration:none}

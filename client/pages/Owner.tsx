@@ -681,8 +681,8 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
               </div>
               <p>
                 {selected
-                  ? "Limits apply to businesses on this plan. Existing contracted prices stay unchanged."
-                  : "No commercial terms set. Blank limits allow unlimited use."}
+                  ? "Prices and limits appear on the public Pricing page. Existing contracted prices stay unchanged."
+                  : "Save to publish prices and limits on the Pricing page. Blank limits allow unlimited use."}
               </p>
               <form
                 className="form"

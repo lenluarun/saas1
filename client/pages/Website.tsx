@@ -1,3 +1,4 @@
+import { Pricing } from "./Pricing";
 import { useState } from "react";
 import { Publisher } from "../Publisher";
 import { api } from "../offline";
@@ -49,24 +50,7 @@ const pages: Record<string, [string, string[][]]> = {
       ],
     ],
   ],
-  pricing: [
-    "Business plans",
-    [
-      [
-        "Free, Starter and Growth",
-        "Discuss the staff, products and invoices you expect to manage. Your offer specifies access and any trial dates.",
-      ],
-      [
-        "Professional, Enterprise and Custom",
-        "Ask for a quote covering your branches, order volume, ticketing and branding needs.",
-        "/contact",
-      ],
-      [
-        "Pricing in INR",
-        "Confirm the subscription amount, billing period, taxes and renewal terms in writing before activation.",
-      ],
-    ],
-  ],
+  pricing: ["Business plans", []],
   help: [
     "Help centre",
     [
@@ -148,6 +132,7 @@ const pages: Record<string, [string, string[][]]> = {
 };
 export default function Website({ route }: { route: string }) {
   const [title, sections] = pages[route],
+    plan = new URLSearchParams(location.search).get("plan"),
     [msg, M] = useState("");
   return (
     <main className="bm-security" style={{ width: "min(820px,92%)" }}>
@@ -163,6 +148,7 @@ export default function Website({ route }: { route: string }) {
       >
         {title}
       </h1>
+      {route === "pricing" && <Pricing />}
       {sections.map(([name, body, path]) => (
         <section key={name}>
           <h3>{name}</h3>
@@ -198,6 +184,13 @@ export default function Website({ route }: { route: string }) {
               Message
               <textarea
                 name="message"
+                defaultValue={
+                  plan
+                    ? "Please send me the details for the " +
+                      plan.slice(0, 50) +
+                      " plan."
+                    : ""
+                }
                 maxLength={1200}
                 minLength={10}
                 required
