@@ -48,7 +48,10 @@ export type Pass = {
 export function seal(value: Pass) {
   const iv = randomBytes(12),
     c = createCipheriv("aes-256-gcm", key("encryption/v1"), iv);
-  const data = Buffer.concat([c.update(JSON.stringify(value)), c.final()]);
+  const data = Buffer.concat([
+    c.update(Buffer.from(JSON.stringify(value), "utf8")),
+    c.final(),
+  ]);
   const body = Buffer.concat([iv, c.getAuthTag(), data]).toString("base64url");
   return (
     "tm1." +
@@ -100,7 +103,10 @@ export async function checkPassword(p: string, h: string) {
 export function protect(value: string) {
   const iv = randomBytes(12),
     cipher = createCipheriv("aes-256-gcm", key("account/v1"), iv);
-  const data = Buffer.concat([cipher.update(value), cipher.final()]);
+  const data = Buffer.concat([
+    cipher.update(Buffer.from(value, "utf8")),
+    cipher.final(),
+  ]);
   return Buffer.concat([iv, cipher.getAuthTag(), data]).toString("base64url");
 }
 export function reveal(value: string) {
