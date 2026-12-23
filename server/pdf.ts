@@ -253,8 +253,14 @@ export async function receiptPdf(
     return rollPdf(sale, seller, url, width === "58mm" ? 58 : 80);
   const { pdf, regular, bold, wrap } = await canvas(sale.reference);
   let page = pdf.addPage([595, 842]),
-    y = 805;
-  page.drawRectangle({ x: 36, y: 813, width: 523, height: 6, color: gold });
+    y = 812;
+  page.drawRectangle({
+    x: 40,
+    y: 814,
+    width: 515,
+    height: 6,
+    color: rgb(1, 0.84, 0.14),
+  });
   function next(h: number) {
     if (y - h >= 32) return;
     page = pdf.addPage([595, 842]);
@@ -267,48 +273,116 @@ export async function receiptPdf(
     });
     y -= 18;
   }
-  for (const { type, cells } of invoiceRows(sale, seller, url)) {
+  let index = 0;
+  for (const { type, cells, field } of invoiceRows(sale, seller, url)) {
     if (type === "qr") {
-      next(104);
+      const caption = wrap(cells[1], 515, 10, true);
+      next(138 + caption.length * 12);
       const img = await pdf.embedPng(
         await QRCode.toBuffer(cells[0], { width: 480, margin: 4 }),
       );
-      page.drawImage(img, { x: 36, y: y - 98, width: 98, height: 98 });
-      page.drawText(wrap(cells[1], 390, 10, true)[0], {
-        x: 145,
-        y: y - 51,
-        font: bold,
-        size: 10,
-        color: ink,
-      });
-      y -= 103;
+      page.drawImage(img, { x: 40, y: y - 126, width: 126, height: 126 });
+      y -= 138;
+      for (const line of caption) {
+        page.drawText(line, { x: 40, y, font: bold, size: 10, color: ink });
+        y -= 12;
+      }
       continue;
     }
+    if (field === "items" && (type === "header" || type === "columns")) {
+      const line = type === "columns" ? sale.items[index++] : null;
+      const left = line ? line.name : cells[0] + " / quantity";
+      const right = line ? "INR " + (line.total / 100).toFixed(2) : "Incl. tax";
+      const names = wrap(
+        left,
+        500 - bold.widthOfTextAtSize(right, 11),
+        11,
+        true,
+      );
+      const info = line
+        ? wrap(
+            [
+              line.qty + " x INR " + (line.price / 100).toFixed(2),
+              "HSN " + cells[1],
+              "MRP " + cells[2],
+              "Discount " + cells[3],
+              "Net " + cells[4],
+              "Value " + cells[6],
+              "Tax " +
+                line.tax / 100 +
+                "% (" +
+                (line.tax_amount / 100).toFixed(2) +
+                ")",
+            ].join("   ·   "),
+            515,
+            9,
+          )
+        : [];
+      next(names.length * 14 + info.length * 11 + (line ? 4 : 45));
+      if (!line) {
+        page.drawLine({
+          start: { x: 40, y },
+          end: { x: 555, y },
+          thickness: 0.7,
+          color: rgb(0.75, 0.78, 0.8),
+        });
+        y -= 5;
+      }
+      page.drawText(right, {
+        font: bold,
+        x: 555 - bold.widthOfTextAtSize(right, 11),
+        y: y - 11,
+        size: 11,
+      });
+      for (const s of names) {
+        page.drawText(s, {
+          font: bold,
+          x: 40,
+          y: y - 11,
+          size: 11,
+          color: ink,
+        });
+        y -= 14;
+      }
+      for (const s of info) {
+        page.drawText(s, {
+          font: regular,
+          x: 40,
+          y: y - 9,
+          size: 9,
+          color: muted,
+        });
+        y -= 11;
+      }
+      y -= 4;
+      continue;
+    }
+    if (type === "name") cells.push("INVOICE");
     const table = type === "columns" || type === "header",
       heavy = ["header", "name", "heading", "accent"].includes(type),
       font = heavy ? bold : regular;
     const size =
       type === "name"
-        ? 16
-        : type === "accent"
-          ? 11
-          : table
-            ? 8
-            : type === "note"
-              ? 8.5
-              : 9;
+        ? 17
+        : field === "net"
+          ? 14
+          : type === "accent"
+            ? 11
+            : table
+              ? 8
+              : type === "note"
+                ? 8.5
+                : 9;
     const widths =
       cells.length === 1
         ? [523]
-        : cells.length === 2
-          ? [292, 231]
-          : cells.length === 6
-            ? [61, 128, 92, 88, 70, 84]
-            : cells[0].includes("%") ||
-                cells[0] === "Total" ||
-                cells[0] === "Slab"
-              ? [52, 111, 80, 70, 70, 55, 85]
-              : [166, 62, 60, 55, 60, 44, 76];
+        : type === "name"
+          ? [412, 111]
+          : cells.length === 2
+            ? [292, 231]
+            : cells.length === 6
+              ? [61, 128, 92, 88, 70, 84]
+              : [52, 111, 80, 70, 70, 55, 85];
     const parts = cells.map((c, i) => wrap(c, widths[i] - 12, size, heavy)),
       h =
         Math.max(...parts.map((p) => p.length)) * (size + 2) + (heavy ? 7 : 4);
@@ -358,9 +432,13 @@ async function rollPdf(
     height: number;
   };
   const lines: Line[] = [];
-  for (const { type, cells } of rollRows(invoiceRows(sale, seller, url))) {
+  for (const row of rollRows(invoiceRows(sale, seller, url))) {
+    const { type, cells } = row;
     const strong = ["heading", "accent", "name"].includes(type),
-      center = type === "heading" || type === "name";
+      center =
+        type === "heading" ||
+        type === "name" ||
+        ["address", "registration", "footer"].includes(row.field || "");
     if (type === "qr") {
       lines.push({
         text: cells[0],
@@ -395,7 +473,7 @@ async function rollPdf(
         right: fits ? values[0] : undefined,
         center,
         strong,
-        rule: i === 0 && strong,
+        rule: i === 0 && strong && type !== "name",
         size,
         height: size + (i === 0 && strong ? 8 : 3),
       });

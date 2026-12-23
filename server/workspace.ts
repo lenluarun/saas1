@@ -5,7 +5,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { audit, db, query, transaction } from "./db";
 import { checkPassword, digest } from "./crypto";
 import { ip, limited } from "./security";
-import { fileFor, htmlBody } from "./integrations";
+import { fileFor, brandedEmail } from "./integrations";
 
 // Each dataset is an allowlist. Never export payment credentials, login data,
 // invitation tokens, usable QR codes, or private receipt URLs to spreadsheets.
@@ -367,7 +367,7 @@ async function runTool(name: string, args: any, t: any, w: any) {
         to: p.to,
         subject: p.subject,
         text: p.message,
-        html: htmlBody(p.message),
+        html: await brandedEmail(row),
         filename: p.filename,
         bytes: file.toString("base64"),
       };

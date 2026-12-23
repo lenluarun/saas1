@@ -684,7 +684,33 @@ export class Query {
       "",
       10,
     );
+    const claimed = [];
     for (const row of rows) {
+      // Treat an interrupted document submission as uncertain. Never repeat it automatically.
+      if (
+        row.state === "sending" &&
+        ["WhatsApp", "Email"].includes(row.kind) &&
+        row.payload?.filename
+      ) {
+        await this.change(
+          "outbox",
+          {
+            tenant_id: row.tenant_id,
+            id: row.id,
+            state: "sending",
+            lease: row.lease,
+          },
+          {
+            $set: {
+              state: "failed",
+              problem:
+                "Provider acknowledgement lost. Check delivery before retrying.",
+            },
+          },
+        );
+        continue;
+      }
+      claimed.push(row);
       row.lease = randomUUID();
       await this.change(
         "outbox",
@@ -698,7 +724,7 @@ export class Query {
         },
       );
     }
-    return rows;
+    return claimed;
   }
   async archiveBills() {
     await transaction(null, async (q) => {

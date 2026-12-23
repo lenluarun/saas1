@@ -1,3 +1,4 @@
+import { delivery, whatsappWebhook } from "./delivery";
 import { workspace, mcp } from "./workspace";
 import { labels } from "../shared/invoice";
 import { dispatch } from "./dispatch";
@@ -67,6 +68,12 @@ app.use(
     strictTransportSecurity:
       process.env.NODE_ENV === "production" ? undefined : false,
   }),
+);
+app.get("/webhooks/whatsapp/:tenant", whatsappWebhook);
+app.post(
+  "/webhooks/whatsapp/:tenant",
+  express.raw({ type: "application/json", limit: "256kb" }),
+  whatsappWebhook,
 );
 app.get("/health/ready", async (_req, res) => {
   res.set("Cache-Control", "no-store");
@@ -516,6 +523,7 @@ app.use("/api", async (req, res, next) => {
   next();
 });
 app.use("/api/workspace", workspace);
+app.use("/api/delivery", delivery);
 app.use("/api/dispatch", dispatch);
 app.use("/api/team", team);
 app.use("/api/register", register);

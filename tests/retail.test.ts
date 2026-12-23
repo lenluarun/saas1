@@ -1,7 +1,7 @@
 import nodemailer from "nodemailer";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHmac } from "node:crypto";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { invoiceSummary } from "../shared/model";
@@ -294,6 +294,160 @@ test("store signup, tenant boundaries, device queue, GST, loyalty, PDFs, branche
     0,
   );
   await action(second, "owner", "sale", sale, 400);
+  await call("/delivery", cashier, undefined, 403);
+  assert.equal((await (await call("/delivery", second)).json()).rows.length, 0);
+  const testWA = {
+    kind: "WhatsApp",
+    business: "22222222",
+    phone: "12345678",
+    token: randomUUID(),
+    appSecret: randomUUID(),
+    verify: randomUUID(),
+    template: "invoice",
+    language: "en_US",
+  };
+  const setup = {
+    kind: testWA.kind,
+    password: credentials.password,
+    action: "save",
+    settings: testWA,
+  };
+  await call("/delivery/connect", owner, { ...setup, password: "wrong" }, 400);
+  await call("/delivery/connect", cashier, setup, 403);
+  const endpoint = base + "/webhooks/whatsapp/" + tenant.id;
+  async function statusUpdate(status: string, key: string = testWA.appSecret) {
+    const body = JSON.stringify({
+      object: "whatsapp_business_account",
+      entry: [
+        {
+          id: testWA.business,
+          changes: [
+            {
+              value: {
+                metadata: { phone_number_id: testWA.phone },
+                statuses: [{ id: "test", status }],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    return fetch(endpoint, {
+      method: "POST",
+      body,
+      headers: {
+        "content-type": "application/json",
+        "x-hub-signature-256":
+          "sha256=" + createHmac("sha256", key).update(body).digest("hex"),
+      },
+    });
+  }
+  try {
+    globalThis.fetch = async (url, init) => {
+      if (String(url).startsWith(base + "/")) return realFetch(url, init);
+      assert.ok(String(url).startsWith("https://graph.facebook.com/"));
+      if (String(url).includes("/phone_numbers"))
+        return Response.json({ data: [{ id: testWA.phone }] });
+      if (String(url).includes("/message_templates"))
+        return Response.json({
+          data: [
+            {
+              status: "APPROVED",
+              language: "en_US",
+              name: "invoice",
+              components: [
+                { type: "HEADER", format: "DOCUMENT" },
+                { type: "BODY", text: "Here is your PDF {{1}}" },
+              ],
+            },
+          ],
+        });
+      if (String(url).endsWith("/media"))
+        return Response.json({ id: "upload" });
+      if (String(url).endsWith("/messages")) {
+        whatsapp = JSON.parse(String(init?.body));
+        return Response.json({ messages: [{ id: "resent" }] });
+      }
+      return Response.json({ id: testWA.phone });
+    };
+    await call("/delivery/connect", owner, setup);
+    await call("/delivery/connect", owner, {
+      kind: "WhatsApp",
+      password: credentials.password,
+      action: "check",
+    });
+    const history = await (await call("/delivery", owner)).json();
+    assert.equal(history.rows.length, 2);
+    for (const hidden of [
+      testWA.token,
+      testWA.verify,
+      testWA.appSecret,
+      "/api/public/",
+      "expected",
+      "encrypted",
+    ])
+      assert.equal(JSON.stringify(history).includes(hidden), false);
+    assert.equal(
+      (
+        await fetch(
+          endpoint +
+            "?hub.mode=subscribe&hub.verify_token=" +
+            testWA.verify +
+            "&hub.challenge=12345",
+        )
+      ).status,
+      200,
+    );
+    assert.equal((await statusUpdate("failed", "invalid")).status, 403);
+    assert.equal((await statusUpdate("failed")).status, 200);
+    const job = history.rows.find((r: any) => r.kind === "WhatsApp").id;
+    await call("/delivery/retry", owner, { id: job }, 400);
+    await call("/delivery/retry", second, { id: job, confirmed: true }, 400);
+    await call("/delivery/retry", owner, { id: job, confirmed: true });
+    await call("/delivery/retry", owner, { id: job, confirmed: true }, 400);
+    await dispatchJobs();
+    assert.equal(whatsapp.type, "template");
+    assert.equal(
+      whatsapp.template.components[0].parameters[0].document.id,
+      "upload",
+    );
+    assert.match(whatsapp.template.components[1].parameters[0].text, /Savings/);
+    const filter = { tenant_id: tenant.id, id: job };
+    assert.equal(
+      (await db.collection("outbox").findOne(filter))?.providerId,
+      "resent",
+    );
+    await statusUpdate("failed");
+    assert.equal(
+      (await db.collection("outbox").findOne(filter))?.state,
+      "sent",
+    );
+    nodemailer.createTransport = (() => ({
+      verify: async () => true,
+      close() {},
+    })) as any;
+    const mail = {
+      kind: "Email",
+      host: "smtp.gmail.com",
+      address: "test@example.invalid",
+      appPassword: randomUUID(),
+    };
+    await call("/delivery/connect", owner, {
+      kind: "Email",
+      password: credentials.password,
+      action: "save",
+      settings: mail,
+    });
+    assert.equal(
+      JSON.stringify(await (await call("/delivery", owner)).json()).includes(
+        mail.appPassword,
+      ),
+      false,
+    );
+  } finally {
+    globalThis.fetch = realFetch;
+    nodemailer.createTransport = transport;
+  }
   for (const name of ["North", "South"])
     await action(owner, user.id, "event", {
       name,

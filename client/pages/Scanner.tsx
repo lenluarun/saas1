@@ -222,7 +222,7 @@ export function Scanner() {
       if (!navigator.mediaDevices?.getUserMedia)
         throw Error("Camera requires HTTPS or localhost");
       const Reader =
-        mode === "Event entry"
+        mode !== "Packing"
           ? (await import("../CodeReader")).CodeReader
           : (await import("@zxing/browser")).BrowserMultiFormatReader;
       if (gen.current !== generation) return;

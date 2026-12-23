@@ -28,7 +28,7 @@ import { api } from "../offline";
 import { Empty, Head, Thumb, useWS } from "../ui";
 import { CameraItem, identifyItem } from "./RegisterTools";
 import { ProductForm } from "./Operations";
-import { QR, ReceiptView } from "./Receipts";
+import { Paper, QR, ReceiptView } from "./Receipts";
 function FindReceipt() {
   const { modal } = useWS(),
     [code, C] = useState(""),
@@ -222,8 +222,22 @@ export function POS() {
     if (pairing.paired && !(await pairing.disconnect())) return;
     modal(
       <Checkout
-        total={amount.total}
-        confirm={async (payments, details) => {
+        draft={{
+          ...amount,
+          id: "Pending",
+          reference: "Preview",
+          status: "Preview",
+          payments: [],
+          channel: "Retail POS",
+          customer: selected?.name || name.trim() || "Walk-in customer",
+          customer_id: customer || null,
+          cashier: d.user.name,
+          created_at: new Date().toISOString(),
+          coupon,
+          details: { mobile: phone || selected?.phone || "" },
+          points: phone || customer ? Math.floor(amount.total / 100) : 0,
+        }}
+        confirm={async (payments, details, paper) => {
           const res = await act("sale", {
             items: lines,
             ...details,
@@ -255,6 +269,7 @@ export function POS() {
             modal(
               <ReceiptView
                 sale={sale}
+                initialWidth={paper}
                 token={res.token}
                 phone={phone}
                 contactEmail={selected?.email || email}
@@ -729,16 +744,20 @@ export function POS() {
   );
 }
 function Checkout({
-  total,
+  draft,
   confirm,
 }: {
-  total: number;
+  draft: Sale;
   confirm: (
     p: Pay[],
     details: { qr: boolean; address: string; gstin: string },
+    paper: string,
   ) => Promise<void>;
 }) {
   const { d } = useWS();
+  const total = draft.total;
+  const [preview, showPreview] = useState(false),
+    [paper, setPaper] = useState("80mm");
   const methods: Pay["method"][] = [
     "Cash",
     "Card",
@@ -758,6 +777,18 @@ function Checkout({
     [first, F] = useState(""),
     [busy, Y] = useState(false),
     [err, E] = useState("");
+  const cents = Math.round(Number(first) * 100);
+  const validSplit =
+    !split ||
+    (Number.isSafeInteger(cents) && cents > 0 && cents < total && a !== b);
+  const payments: Pay[] = split
+    ? validSplit
+      ? [
+          { method: a, amount: cents, ref },
+          { method: b, amount: total - cents, ref: ref2 },
+        ]
+      : []
+    : [{ method: a, amount: total, ref }];
   const upi =
     a === "UPI"
       ? split
@@ -768,28 +799,84 @@ function Checkout({
         : 0;
   return (
     <>
-      <h2>Take payment</h2>
-      <p className="checkouttotal">{money(total)}</p>
+      <h2>{preview ? "Bill preview" : "Take payment"}</h2>
+      <div className="receiptbar wrap">
+        {preview ? (
+          <>
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => showPreview(false)}
+            >
+              Back to payment
+            </button>
+            <select
+              value={paper}
+              aria-label="Preview paper size"
+              onChange={(e) => setPaper(e.target.value)}
+            >
+              {["58mm", "80mm", "A4"].map((w) => (
+                <option key={w}>{w}</option>
+              ))}
+            </select>
+          </>
+        ) : (
+          <>
+            <p className="checkouttotal">{money(total)}</p>
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              onClick={() => showPreview(true)}
+            >
+              <ReceiptText size={16} />
+              Preview bill
+            </button>
+          </>
+        )}
+      </div>
+      {preview && (
+        <section className="bill-draft">
+          <p role="status">
+            Unpaid preview · Invoice number{qr ? " and receipt QR" : ""} issued
+            after checkout.
+          </p>
+          {!validSplit && (
+            <p className="error">
+              Complete the split to preview payment amounts.
+            </p>
+          )}
+          <Paper
+            sale={{
+              ...draft,
+              payments,
+              details: { ...draft.details, qr, address, gstin },
+            }}
+            tenant={d.tenant}
+            blocks={d.template}
+            width={paper}
+          />
+          <button
+            type="button"
+            className="btn primary mt"
+            onClick={() => showPreview(false)}
+          >
+            Continue to payment
+          </button>
+        </section>
+      )}
       <form
+        style={preview ? { display: "none" } : undefined}
         className="form"
         onSubmit={async (e) => {
           e.preventDefault();
-          if (busy) return;
+          if (busy || preview) return;
           Y(true);
           E("");
           try {
-            const cents = Math.round(Number(first) * 100);
-            if (split && (cents <= 0 || cents >= total || a === b))
+            if (!validSplit)
               throw Error("Choose different methods and a valid split amount");
-            await confirm(
-              split
-                ? [
-                    { method: a, amount: cents, ref },
-                    { method: b, amount: total - cents, ref: ref2 },
-                  ]
-                : [{ method: a, amount: total, ref }],
-              { qr, address, gstin },
-            );
+            await confirm(payments, { qr, address, gstin }, paper);
           } catch (e) {
             E((e as Error).message);
           } finally {

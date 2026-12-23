@@ -71,6 +71,36 @@ export function ItemCapture({
     [devices, setDevices] = useState<MediaDeviceInfo[]>([]),
     [selected, setSelected] = useState(""),
     [loading, setLoading] = useState(false);
+  type Controls = {
+    torch?: boolean;
+    zoom?: { min: number; max: number; step?: number };
+  };
+  const [controls, setControls] = useState<Controls>({}),
+    [light, setLight] = useState(false),
+    [zoom, setZoom] = useState(1);
+  async function adjust(amount: number, torch: boolean) {
+    const track = stream.current?.getVideoTracks()[0],
+      id = epoch.current;
+    if (!track) return;
+    try {
+      await track.applyConstraints({
+        advanced: [
+          {
+            ...(controls.torch ? { torch } : {}),
+            ...(controls.zoom ? { zoom: amount } : {}),
+          } as MediaTrackConstraintSet,
+        ],
+      });
+      if (id === epoch.current) {
+        setLight(torch);
+        setZoom(amount);
+        setError("");
+      }
+    } catch {
+      if (id === epoch.current)
+        setError("This camera could not apply that setting. Try another lens.");
+    }
+  }
   function release() {
     epoch.current++;
     clearTimeout(timer.current);
@@ -80,6 +110,9 @@ export function ItemCapture({
   }
   function stop() {
     release();
+    setControls({});
+    setLight(false);
+    setZoom(1);
     setActive(false);
     setReady(false);
     setLoading(false);
@@ -143,6 +176,10 @@ export function ItemCapture({
       const caps = track.getCapabilities?.() as MediaTrackCapabilities & {
         focusMode?: string[];
       };
+      if (caps) {
+        setControls(caps as Controls);
+        setZoom((track.getSettings?.() as { zoom?: number })?.zoom || 1);
+      }
       if (caps?.focusMode?.includes("continuous"))
         void track
           .applyConstraints({
@@ -236,6 +273,29 @@ export function ItemCapture({
             ? "Centre one code in the frame and hold steady."
             : "Waiting for camera access…"}
         </p>
+      )}
+      {ready && controls.zoom && controls.zoom.max > controls.zoom.min && (
+        <label>
+          Zoom · {zoom.toFixed(1)}×
+          <input
+            type="range"
+            min={controls.zoom.min}
+            max={controls.zoom.max}
+            step={controls.zoom.step || 0.1}
+            value={zoom}
+            onChange={(e) => void adjust(e.target.valueAsNumber, light)}
+          />
+        </label>
+      )}
+      {ready && controls.torch && (
+        <button
+          type="button"
+          className="btn"
+          aria-pressed={light}
+          onClick={() => void adjust(zoom, !light)}
+        >
+          {light ? "Turn off torch" : "Turn on torch"}
+        </button>
       )}
       {active && devices.length > 1 && (
         <label>

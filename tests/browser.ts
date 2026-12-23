@@ -437,6 +437,35 @@ try {
   await shop.getByRole("button", { name: "Checkout", exact: true }).click();
   await shop.getByLabel("Payment method").selectOption("UPI");
   await shop.locator("img.qr").first().waitFor();
+  await shop.getByText("Customer GSTIN, address & payment reference").click();
+  await shop.getByLabel("Billing address and PIN").fill("QA Market Road");
+  await shop.getByLabel("UPI reference").fill("TEST-UPI");
+  const beforePreview = await (await shop.request.get("/api/data")).json();
+  await shop.getByRole("button", { name: "Preview bill" }).click();
+  const paper = shop.locator(".bill-draft .taxpaper");
+  for (const size of ["58mm", "A4", "80mm"]) {
+    await shop.getByLabel("Preview paper size").selectOption(size);
+    const text = await paper.innerText();
+    assert.match(text, /QA Market Road/);
+    assert.match(text, /TEST-UPI/);
+    assert.match(text, /318.60/);
+    assert.doesNotMatch(text, /9876543210/);
+    assert.match(text, /Total paid\s*₹0.00/);
+    assert.match(text, /Balance due\s*₹318.60/);
+    assert.ok(
+      await paper.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+    );
+    assert.equal(await paper.locator("img.qr").count(), 0);
+  }
+  const afterPreview = await (await shop.request.get("/api/data")).json();
+  assert.deepEqual(beforePreview.products, afterPreview.products);
+  assert.deepEqual(beforePreview.sales, afterPreview.sales);
+  await shop.getByRole("button", { name: "Back to payment" }).click();
+  assert.equal(await shop.getByLabel("UPI reference").inputValue(), "TEST-UPI");
+  assert.equal(await shop.getByLabel(/I verified/).isChecked(), false);
+  console.log(
+    "Unpaid preview, three sizes, preserved stock and UPI confirmation passed",
+  );
   await shop.getByLabel(/I verified/).check();
   await shop.getByText("Complete sale").click();
   await shop.getByText("Transaction details").waitFor();
@@ -487,6 +516,20 @@ try {
   await shop.goto("/settings");
   await shop.getByText("Google Workspace", { exact: true }).click();
   await shop.getByText("Generate private script").waitFor();
+  await shop.getByRole("button", { name: "PDF delivery", exact: true }).click();
+  await shop.getByText("Configure WhatsApp Business").click();
+  await shop.getByLabel("Phone number ID").waitFor();
+  await shop
+    .locator(".delivery-panel")
+    .getByRole("button", { name: "Email", exact: true })
+    .click();
+  await shop.getByText("Configure secure email").click();
+  await shop.getByLabel("Mail provider").waitFor();
+  assert.ok(
+    await shop.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth + 1,
+    ),
+  );
   await shop.getByText("Branding", { exact: true }).click();
   console.log("Thermal widths, receipt editor and Workspace settings passed");
   const merchantQr = await (
