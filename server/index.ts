@@ -1,3 +1,4 @@
+import { checkTaxId } from "../shared/gst";
 import { delivery, whatsappWebhook } from "./delivery";
 import { workspace, mcp } from "./workspace";
 import { labels } from "../shared/invoice";
@@ -785,6 +786,11 @@ app.post("/api/settings", async (req, res) => {
     }),
   });
   const a = schema.parse(req.body);
+  a.brand.taxId = checkTaxId(
+    a.brand.taxId,
+    a.brand.taxSystem || "",
+    tenant.brand,
+  );
   if (!user.agency && (a.brand.domain || "") !== (tenant.brand.domain || ""))
     throw Error("Contact the platform owner to change domains");
   if (

@@ -1,3 +1,4 @@
+import { validGstin } from "../../shared/gst";
 import { usePairing } from "./Pairing";
 import { mobile, invoiceSummary, upiUri } from "../../shared/model";
 import { useEffect, useRef, useState } from "react";
@@ -876,7 +877,13 @@ function Checkout({
           try {
             if (!validSplit)
               throw Error("Choose different methods and a valid split amount");
-            await confirm(payments, { qr, address, gstin }, paper);
+            if (gstin.trim() && !validGstin(gstin))
+              throw Error("Check the customer GSTIN format and check digit.");
+            await confirm(
+              payments,
+              { qr, address, gstin: gstin.trim() },
+              paper,
+            );
           } catch (e) {
             E((e as Error).message);
           } finally {
@@ -959,6 +966,7 @@ function Checkout({
               Customer GSTIN
               <input
                 value={gstin}
+                aria-invalid={!!gstin.trim() && !validGstin(gstin)}
                 maxLength={30}
                 onChange={(e) => setGstin(e.target.value.toUpperCase())}
               />

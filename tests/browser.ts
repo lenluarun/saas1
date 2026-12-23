@@ -470,7 +470,7 @@ try {
   await shop.getByText("Complete sale").click();
   await shop.getByText("Transaction details").waitFor();
   assert.equal(
-    await shop.getByLabel("WhatsApp mobile").inputValue(),
+    await shop.getByLabel("WhatsApp Business mobile").inputValue(),
     "9876543210",
   );
   for (const w of ["58mm", "80mm", "A4"]) {

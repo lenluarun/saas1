@@ -1,3 +1,4 @@
+import { hsnReport } from "../../shared/gst";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowDownLeft,
@@ -681,6 +682,32 @@ export function Reports() {
         >
           <Download size={15} />
           Export CSV
+        </button>
+        <button
+          className="btn"
+          disabled={!clean.length}
+          title="Completed sales for this period, grouped by HSN or SAC and tax rate"
+          onClick={() =>
+            csv("hsn-summary.csv", [
+              [
+                "HSN / SAC",
+                "Tax rate (%)",
+                "Taxable (INR)",
+                "Tax (INR)",
+                "Total (INR)",
+              ],
+              ...hsnReport(clean).map((r) => [
+                r.code,
+                (r.rate / 100).toFixed(2),
+                (r.taxable / 100).toFixed(2),
+                (r.tax / 100).toFixed(2),
+                (r.total / 100).toFixed(2),
+              ]),
+            ])
+          }
+        >
+          <Download size={15} />
+          HSN summary CSV
         </button>
       </Head>
       <div className="tabs">

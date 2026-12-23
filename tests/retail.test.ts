@@ -1,3 +1,4 @@
+import { hsnReport, validGstin } from "../shared/gst";
 import nodemailer from "nodemailer";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -81,8 +82,25 @@ test("store signup, tenant boundaries, device queue, GST, loyalty, PDFs, branche
     couponPercent: 10,
     upi: "test@bank",
   };
+  assert.ok(validGstin("27AAPFU0939F1ZV"));
+  assert.equal(validGstin("27AAPFU0939F1ZW"), false);
+  await call(
+    "/settings",
+    owner,
+    {
+      name: tenant.name,
+      brand: { ...brand, taxSystem: "GST", taxId: "27AAPFU0939F1ZW" },
+    },
+    400,
+  );
   await call("/settings", owner, { name: tenant.name, brand });
-  const product = { ...products[0], price: 10000, regular: 12000, tax: 1800 };
+  const product = {
+    ...products[0],
+    hsn: "0901",
+    price: 10000,
+    regular: 12000,
+    tax: 1800,
+  };
   await action(owner, user.id, "product", product);
   async function join(email: string, role: string, event_id?: string) {
     const { token } = await (
@@ -123,6 +141,13 @@ test("store signup, tenant boundaries, device queue, GST, loyalty, PDFs, branche
     phone: "9876543210",
     payments: [{ method: "UPI", amount: 10620 }],
   };
+  await action(
+    cashier,
+    clerk.id,
+    "sale",
+    { ...sale, gstin: "27AAPFU0939F1ZW" },
+    400,
+  );
   const op = randomUUID();
   const sold = await action(cashier, clerk.id, "sale", sale, 200, op);
   assert.deepEqual(
@@ -134,6 +159,10 @@ test("store signup, tenant boundaries, device queue, GST, loyalty, PDFs, branche
     phone: "+91 98765 43210",
   });
   const now = await data(owner);
+  assert.deepEqual(
+    hsnReport([...now.sales, { ...now.sales[0], status: "Refunded" }]),
+    [{ code: "0901", rate: 1800, taxable: 18000, tax: 3240, total: 21240 }],
+  );
   assert.equal(now.customers.length, 1);
   assert.equal(now.customers[0].points, 212);
   assert.equal(now.products[0].stock, 22);

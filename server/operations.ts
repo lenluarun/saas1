@@ -1,3 +1,4 @@
+import { validGstin } from "../shared/gst";
 import {
   newCode,
   codeFields,
@@ -230,7 +231,7 @@ export async function perform(
             customer_id: z.string().nullable().optional(),
             qr: z.boolean().default(true),
             address: z.string().trim().max(180).optional(),
-            gstin: z.string().trim().max(30).optional(),
+            gstin: z.string().trim().toUpperCase().max(15).optional(),
             phone: z
               .string()
               .trim()
@@ -240,6 +241,8 @@ export async function perform(
             email: z.string().trim().email().max(250).optional(),
           })
           .parse(input);
+        if (a.gstin && !validGstin(a.gstin))
+          throw Error("Check the customer GSTIN format and check digit.");
         const products = await q.find<Product>(
           "products",
           {

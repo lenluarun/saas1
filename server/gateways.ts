@@ -97,6 +97,7 @@ export async function orderPayment(
       amount: link.bill.total,
       currency: link.bill.currency || "INR",
       reference_id: link.id,
+      accept_partial: false,
       description: "Order payment",
       callback_url: track,
       callback_method: "get",
@@ -119,10 +120,21 @@ export async function orderPayment(
       );
       if (!json) throw Error("Razorpay payment link unavailable");
     } else json = await r.json();
+    if (
+      json.reference_id !== link.id ||
+      json.amount !== link.bill.total ||
+      json.currency !== payload.currency ||
+      typeof json.id !== "string" ||
+      !json.id
+    )
+      throw Error("Unexpected Razorpay payment link");
     url = json.short_url;
     external = json.id;
   }
-  z.string().url().parse(url);
+  z.string()
+    .url()
+    .regex(/^https:\/\//)
+    .parse(url);
   await transaction(t, (q) =>
     q.change(
       "gateway_sessions",
@@ -215,6 +227,12 @@ export async function gatewayWebhook(req: Request, res: Response) {
       return res.sendStatus(401);
     if (event.event !== "payment_link.paid") return res.sendStatus(204);
     if (
+      !draft.external_id ||
+      object.status !== "paid" ||
+      object.amount !== draft.bill.total
+    )
+      return res.sendStatus(409);
+    if (
       object.amount_paid !== draft.bill.total ||
       object.currency !== (draft.bill.currency || "INR")
     )
@@ -248,6 +266,7 @@ export async function gatewayWebhook(req: Request, res: Response) {
         product_id: l.product_id,
         qty: l.qty,
         name: l.name,
+        hsn: l.hsn,
         price: l.price,
         tax: l.tax,
         discount: l.discount,
@@ -258,6 +277,7 @@ export async function gatewayWebhook(req: Request, res: Response) {
       tenant_id: row.tenant_id,
       sale_id: id,
       method: "Card",
+      ref: object.id,
       amount: bill.total,
     });
     await q.change(
