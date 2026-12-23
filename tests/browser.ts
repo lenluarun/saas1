@@ -36,7 +36,27 @@ page.on("response", (r) => {
     errors.push(new URL(r.url()).pathname + " " + r.status());
 });
 try {
+  await page.route("**/api/portal/programme", (route) =>
+    route.fulfill({ status: 503, json: { error: "Service unavailable" } }),
+  );
+  await page.goto("/");
+  await page.getByRole("link", { name: "Explore features" }).waitFor();
+  await page
+    .getByText("The event programme is temporarily unavailable.")
+    .waitFor();
+  await page.unroute("**/api/portal/programme");
+  assert.deepEqual(errors.splice(0), ["/api/portal/programme 503"]);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByText("Upcoming events").waitFor();
+  await page.route("**/api/mode", (route) =>
+    route.fulfill({ json: { demo: false, setup: false, available: false } }),
+  );
   await page.goto("/owner");
+  await page.getByRole("button", { name: "Check connection" }).waitFor();
+  assert.equal(await page.locator("input[name=password]").isDisabled(), true);
+  await page.unroute("**/api/mode");
+  await page.getByRole("button", { name: "Check connection" }).click();
+  console.log("Programme and login recovery passed");
   await page.fill("input[name=email]", email);
   await page.fill("input[name=password]", password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();

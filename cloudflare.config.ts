@@ -25,15 +25,22 @@ export default defineConfig(({ mode }) => ({
     },
     env: {
       API: bindings.durableObject({ worker: name, exportName: "Application" }),
-      MEDIA: bindings.r2({ name: "lenlu-bm-media" }),
+      ...(process.env.ENABLE_R2 === "1"
+        ? { MEDIA: bindings.r2({ name: "lenlu-bm-media" }) }
+        : {}),
       JOBS: bindings.queue({ name: "lenlu-bm-jobs" }),
       EDGE_RUNTIME: bindings.text("1"),
       EDGE_LOCAL: bindings.text(mode === "localtest" ? "1" : "0"),
       MONGODB_URI: bindings.secret(),
       QR_SECRET: bindings.secret(),
+      ...(process.env.INITIAL_OWNER_ID
+        ? { INITIAL_OWNER_ID: bindings.text(process.env.INITIAL_OWNER_ID) }
+        : {}),
+      ...(process.env.SPLIT_ATLAS_SECRET === "1"
+        ? { ATLAS_PASSWORD: bindings.secret() }
+        : {}),
       PUBLIC_BASE_URL: bindings.text(
-        process.env.PUBLIC_BASE_URL ||
-          "https://lenlu-bm.arunesh12307.workers.dev",
+        process.env.PUBLIC_BASE_URL || "https://bm.lenlu.me",
       ),
       MONGODB_DB: bindings.text("lenlu_bm"),
       RELEASE: bindings.text(process.env.GITHUB_SHA || "local"),

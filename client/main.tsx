@@ -189,11 +189,13 @@ function Login({
   setup,
   demo,
   onLogin,
+  unavailable,
   brand,
 }: {
   setup: boolean;
   demo: boolean;
   onLogin: () => Promise<void>;
+  unavailable?: boolean;
   brand?: any;
 }) {
   const ownerPortal = ownerPath;
@@ -225,10 +227,19 @@ function Login({
             ? "Use your private setup code to create the first owner account."
             : brand?.name || "Your commerce workspace"}
         </p>
+        {unavailable && (
+          <div role="status" className="login-outage">
+            <p>Sign-in is temporarily unavailable. Please try again shortly.</p>
+            <button className="btn" type="button" onClick={onLogin}>
+              Check connection
+            </button>
+          </div>
+        )}
         <form
           className="form"
           onSubmit={async (e) => {
             e.preventDefault();
+            if (unavailable) return;
             const f = Object.fromEntries(new FormData(e.currentTarget));
             B(true);
             try {
@@ -278,6 +289,7 @@ function Login({
             {ownerPortal ? "Email or username" : "Email"}
             <input
               name="email"
+              disabled={unavailable}
               autoComplete="username"
               type={ownerPortal ? "text" : "email"}
               required
@@ -287,6 +299,7 @@ function Login({
             {setup ? "Password (12+ characters)" : "Password"}
             <input
               name="password"
+              disabled={unavailable}
               minLength={setup ? 12 : undefined}
               maxLength={128}
               autoComplete={setup ? "new-password" : "current-password"}
@@ -300,6 +313,7 @@ function Login({
                 Authenticator or recovery code (if enabled)
                 <input
                   autoComplete="one-time-code"
+                  disabled={unavailable}
                   name="code"
                   maxLength={32}
                 />
@@ -322,7 +336,7 @@ function Login({
               {error}
             </p>
           )}
-          <button className="btn primary" disabled={busy}>
+          <button className="btn primary" disabled={busy || unavailable}>
             {busy ? "Please wait…" : setup ? "Create owner account" : "Sign in"}{" "}
             <ArrowRight size={15} />
           </button>
@@ -520,6 +534,10 @@ function App() {
         }
         const config = await api("/mode");
         Mode(config);
+        if (config.available === false) {
+          D(null);
+          return;
+        }
         let data;
         try {
           data = await api("/data");
@@ -708,6 +726,7 @@ function App() {
         setup={mode.setup && location.pathname === "/owner"}
         demo={mode.demo}
         brand={mode.brand}
+        unavailable={mode.available === false}
         onLogin={() => boot(false)}
       />
     );

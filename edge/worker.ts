@@ -1,31 +1,86 @@
 import { DurableObject } from "cloudflare:workers";
 import { handleAsNodeRequest } from "cloudflare:node";
+import { db } from "../server/db";
+import { prepareDatabase } from "../server/installation";
 import { app } from "../server/index";
 import { dispatchJobs } from "../server/integrations";
 import { billMaintenance } from "../server/digital";
 
 interface Env {
   API: DurableObjectNamespace<Application>;
-  MEDIA: R2Bucket;
+  MEDIA?: R2Bucket;
+  INITIAL_OWNER_ID?: string;
+  ATLAS_PASSWORD?: string;
+  EDGE_LOCAL?: string;
+  MONGODB_URI: string;
   JOBS: Queue;
 }
 app.listen(3001);
 // Keep the driver and its TCP connections inside one Durable Object context.
 export class Application extends DurableObject<Env> {
+  private ready?: Promise<void>;
+  private retryAt = 0;
+  private ensureReady() {
+    if (this.env.EDGE_LOCAL === "1") return;
+    if (
+      this.env.INITIAL_OWNER_ID &&
+      !this.env.ATLAS_PASSWORD &&
+      !new URL(this.env.MONGODB_URI).password
+    )
+      throw Error("Atlas credentials missing");
+    if (Date.now() < this.retryAt) throw Error("Database unavailable");
+    return (this.ready ??= prepareDatabase(db, this.env.INITIAL_OWNER_ID).catch(
+      (e) => {
+        this.ready = undefined;
+        this.retryAt = Date.now() + 15000;
+        console.error("Database startup failed", e.name, e.code);
+        throw e;
+      },
+    ));
+  }
   async fetch(request: Request) {
+    if (
+      request.method === "GET" &&
+      new URL(request.url).pathname === "/api/data" &&
+      !request.headers.has("cookie")
+    ) {
+      return handleAsNodeRequest(3001, request);
+    }
+    try {
+      await this.ensureReady();
+    } catch {
+      return unavailable(request);
+    }
     app.locals.media = this.env.MEDIA;
     return handleAsNodeRequest(3001, request);
   }
   async runJobs() {
+    await this.ensureReady();
     await dispatchJobs();
     await billMaintenance();
   }
+}
+function unavailable(request: Request) {
+  const headers = { "cache-control": "no-store", "retry-after": "15" };
+  if (request.method === "GET" && new URL(request.url).pathname === "/api/mode")
+    return Response.json(
+      { demo: false, setup: false, brand: null, available: false },
+      { headers },
+    );
+  return Response.json(
+    {
+      error:
+        "The workspace is temporarily unavailable. Please try again shortly.",
+    },
+    { status: 503, headers },
+  );
 }
 const api = (env: Env) => env.API.getByName("lenlu", { locationHint: "apac" });
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/media/")) {
+      if (!env.MEDIA) return new Response(null, { status: 404 });
       const key = url.pathname.slice(7);
       if (!/^[0-9a-f-]{36}\.(png|jpg|webp)$/.test(key))
         return new Response(null, { status: 404 });

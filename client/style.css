@@ -2040,3 +2040,19 @@ td small,
 .product-publisher img { display: block; width: 112px; height: auto; }
 .login .product-publisher, .public .product-publisher { margin-top: 1rem; }
 .billpaper footer .product-publisher { display: flex; width: fit-content; margin-top: .75rem; }
+
+.login-outage {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 14px;
+  border-radius: 10px;
+  background: #fff3bf;
+  color: #372d08;
+  font-size: 14px;
+}
+.login-outage .btn {
+  background: white;
+  color: #161619;
+  border-color: #cab971;
+}

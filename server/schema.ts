@@ -56,7 +56,7 @@ const required: Record<string, string> = {
   limits: "expires",
   login_history: "created_at",
 };
-export async function initialize(db: Db) {
+export async function initialize(db: Db, preserveExistingValidators = false) {
   const existing = new Set(
     (await db.listCollections({}, { nameOnly: true }).toArray()).map(
       (x) => x.name,
@@ -114,8 +114,10 @@ export async function initialize(db: Db) {
     const validator = {
       $jsonSchema: { bsonType: "object", required: fields, properties },
     };
-    if (existing.has(table)) await db.command({ collMod: table, validator });
-    else await db.createCollection(table, { validator });
+    if (existing.has(table)) {
+      if (!preserveExistingValidators)
+        await db.command({ collMod: table, validator });
+    } else await db.createCollection(table, { validator });
     for (const index of unique)
       await db
         .collection(table)
