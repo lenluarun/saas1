@@ -202,7 +202,7 @@ function EventList({ events }: { events: Show[] }) {
     </section>
   );
 }
-function Home({ events }: { events: Show[] }) {
+function Home({ events, retry }: { events: Show[]; retry?: () => void }) {
   const feature = events.find((e) => e.cover === "design") || events[0];
   return (
     <>
@@ -233,8 +233,8 @@ function Home({ events }: { events: Show[] }) {
                 Run your business, create invoices and publish events from one
                 workspace.
               </p>
-              <a className="pressbtn black" href="/staff">
-                Staff sign-in <ArrowUpRight size={17} />
+              <a className="pressbtn black" href={retry ? "/features" : "/staff"}>
+                {retry ? "Explore features" : "Staff sign-in"} <ArrowUpRight size={17} />
               </a>
             </>
           )}
@@ -258,16 +258,28 @@ function Home({ events }: { events: Show[] }) {
           )}
         </div>
       </section>
-      <div className="businessstrip">
-        <div className="stripstar">
-          <Asterisk size={32} />
-        </div>
-        <p>Booking for a team?</p>
-        <a href="/business">
-          Visit the business desk <ArrowRight size={17} />
-        </a>
-      </div>
-      <EventList events={events} />
+      {retry ? (
+        <section className="businessstrip" role="status" id="programme">
+          <div className="stripstar"><Asterisk size={32} /></div>
+          <p>The event programme is temporarily unavailable.</p>
+          <button type="button" className="pressbtn" onClick={retry}>
+            Try again <ArrowRight size={17} />
+          </button>
+        </section>
+      ) : (
+        <>
+          <div className="businessstrip">
+            <div className="stripstar">
+              <Asterisk size={32} />
+            </div>
+            <p>Booking for a team?</p>
+            <a href="/business">
+              Visit the business desk <ArrowRight size={17} />
+            </a>
+          </div>
+          <EventList events={events} />
+        </>
+      )}
     </>
   );
 }
@@ -900,7 +912,9 @@ export function Programme() {
     <main className="press">
       <div className="pressframe">
         <Nav />
-        {error ? (
+        {error && !route ? (
+          <Home events={[]} retry={load} />
+        ) : error ? (
           <div className="press-empty">
             <p>{error}</p>
             <button className="pressbtn" onClick={load}>

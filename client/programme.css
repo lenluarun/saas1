@@ -928,3 +928,13 @@
   max-width: 220px;
   font-size: 11px;
 }
+.businessstrip .pressbtn {
+  flex: none;
+  margin-left: auto;
+  gap: 6px;
+  font-size: 12px;
+  border-width: 0 0 0 2px;
+}
+.businessstrip[role="status"] p {
+  padding: 12px;
+}
