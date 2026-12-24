@@ -18,6 +18,8 @@ For an existing installation, retain the original signing secret and back up bot
 
 For a **new**, privately provisioned installation only, set `INITIAL_OWNER_ID` to the existing platform owner's Atlas document ID and run `npm run db:prepare` from the administration environment. This explicit step replaces automatic setup on the first Worker request. It requires the sole platform tenant and super admin, refuses other business data or a partial migration, builds indexes and writes a verification record. A verified installation needs no new marker. Keep `INITIAL_OWNER_ID` outside the Worker. Public signup only grants ownership of a new tenant.
 
+Cloudflare pull request previews serve the static frontend with an isolated handler. They have no database, sign-in, webhooks, queues or scheduled jobs. Run the full browser tests and compiled Worker tests on the local replica set to verify authenticated flows.
+
 ### Read-only release checks
 
 - Before enabling the release gate, run `npm run db:check` using a full `MONGODB_URI` with read access and `MONGODB_DB=lenlu_bm`. It checks replica status, verification, the original owner link, active tenant ownership, session access and critical indexes. It returns counts and fixed diagnostic fields without printing identities or credentials. A nonzero exit blocks sign-off. The command never seeds or migrates data.
