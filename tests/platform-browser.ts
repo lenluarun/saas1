@@ -1,0 +1,159 @@
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import path from "node:path";
+import express from "express";
+import { chromium } from "playwright-core";
+const email = "owner@example.invalid",
+  password = randomBytes(24).toString("hex");
+Object.assign(process.env, {
+  NODE_ENV: "test",
+  DEMO_MODE: "false",
+  ADMIN_EMAIL: email,
+  ADMIN_PASSWORD: password,
+  QR_SECRET: randomBytes(32).toString("hex"),
+});
+delete process.env.SETUP_TOKEN;
+const { app } = await import("../server/index");
+const { db, client } = (await import("../server/db")).connection();
+app.use(express.static("dist"));
+app.get("/{*path}", (_req, res) =>
+  res.sendFile(path.resolve("dist/index.html")),
+);
+const server = app.listen(0, "127.0.0.1");
+await once(server, "listening");
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME_PATH || "/usr/bin/chromium",
+});
+const baseURL = "http://127.0.0.1:" + (server.address() as any).port;
+const owner = await browser.newPage({
+  baseURL,
+  viewport: { width: 1300, height: 920 },
+});
+const buyer = await browser.newPage({
+  baseURL,
+  viewport: { width: 375, height: 800 },
+});
+const errors: string[] = [];
+for (const page of [owner, buyer]) {
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.setDefaultTimeout(15000);
+}
+try {
+  assert.ok(
+    (
+      await owner.request.post("/api/login", { data: { email, password } })
+    ).ok(),
+  );
+  await owner.goto("/owner/homepage");
+  await owner.getByLabel("Headline").fill("City evenings");
+  await owner
+    .getByLabel("Introduction")
+    .fill("Find a date for your next night out.");
+  await owner.getByRole("button", { name: "Save homepage" }).click();
+  await owner.getByText("Changes saved.").waitFor();
+  await owner.goto("/owner/organizers");
+  await owner.getByRole("button", { name: "New event" }).waitFor();
+  const office = "/api/owner/organizers/maple";
+  const start = Date.now() + 600000;
+  const r = await owner.request.post(office + "/manage", {
+    data: {
+      kind: "event",
+      requestId: randomUUID(),
+      input: {
+        name: "Open Studio",
+        venue: "Garden Hall",
+        starts_at: new Date(start).toISOString(),
+        ends_at: new Date(start + 7200000).toISOString(),
+        tiers: [{ name: "Balcony", price: 5000, capacity: 4, group: 1 }],
+      },
+    },
+  });
+  assert.equal(r.status(), 200);
+  await owner.reload();
+  await owner.getByRole("button", { name: "Edit listing" }).click();
+  await owner.locator('input[name="slug"]').fill("open-studio");
+  await owner.getByLabel("Publish on the booking website").check();
+  await owner.getByRole("button", { name: "Save listing" }).click();
+  await owner.getByText(/Published · Garden Hall/).waitFor();
+  await owner.getByText("Organizer UPI payments").click();
+  await owner.getByLabel("UPI ID").fill("organizer@bank");
+  await owner.getByLabel("Offer direct UPI").check();
+  await owner.getByLabel("Confirm your password").fill(password);
+  await owner.getByRole("button", { name: "Save UPI settings" }).click();
+  await owner.getByText("Payment settings saved.").waitFor();
+  await owner.getByRole("button", { name: "New agreement" }).click();
+  await owner.getByLabel("Title", { exact: true }).fill("Venue hire");
+  await owner.getByLabel("Terms", { exact: true }).fill("Doors open at 7 pm.");
+  await owner.getByRole("button", { name: "Save draft" }).click();
+  await owner.getByText("Venue hire", { exact: true }).waitFor();
+  console.log(
+    "Owner homepage, listing, UPI and draft agreement editors passed",
+  );
+  await buyer.request.post("/api/portal/auth", {
+    data: {
+      mode: "register",
+      role: "attendee",
+      email: "buyer@example.invalid",
+      password,
+      name: "Attendee",
+    },
+  });
+  await buyer.goto("/");
+  await buyer.getByText("City evenings").waitFor();
+  await buyer.locator(".eventrow").waitFor();
+  for (const width of [375, 768, 1280]) {
+    await buyer.setViewportSize({ width, height: 900 });
+    assert.ok(
+      await buyer.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth + 1,
+      ),
+      "Home overflow " + width,
+    );
+  }
+  await buyer.setViewportSize({ width: 375, height: 820 });
+  await buyer.locator(".eventrow").click();
+  await buyer.waitForURL("**/e/open-studio");
+  await buyer.getByText("4 left", { exact: true }).waitFor();
+  assert.equal(
+    await buyer.locator('link[rel="canonical"]').getAttribute("href"),
+    baseURL + "/e/open-studio",
+  );
+  assert.ok(
+    await buyer.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth + 1,
+    ),
+    "Event overflow",
+  );
+  // Another operator issuing a pass must update this open page without navigation.
+  const issued = await owner.request.post(office + "/manage", {
+    data: {
+      kind: "issue",
+      requestId: randomUUID(),
+      input: { event_id: (await r.json()).id, tier: "Balcony", holder: "Guest" },
+    },
+  });
+  assert.equal(issued.status(), 200);
+  await buyer.getByText("3 left", { exact: true }).waitFor();
+  await buyer.getByRole("button", { name: /Continue to payment/ }).click();
+  await buyer.getByLabel("12-digit UPI bank reference").fill("123456789012");
+  await buyer.getByRole("button", { name: "Submit for verification" }).click();
+  await buyer.getByText("Awaiting bank review", { exact: true }).waitFor();
+  await owner.reload();
+  await owner.getByText("Verify 123456789012").click();
+  await owner.getByLabel("Credited amount").fill("50");
+  owner.once("dialog", (d) => d.accept());
+  await owner.getByRole("button", { name: "Confirm bank credit" }).click();
+  await buyer.getByText("Payment confirmed", { exact: true }).waitFor();
+  await buyer.getByRole("link", { name: /Open invoice/ }).waitFor();
+  assert.equal(await db.collection("tickets").countDocuments(), 2);
+  assert.deepEqual(errors, []);
+  console.log(
+    "Responsive layouts and direct bank review through pass issuance passed",
+  );
+} finally {
+  await browser.close();
+  server.close();
+  await db.dropDatabase();
+  await client.close();
+}

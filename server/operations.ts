@@ -41,7 +41,7 @@ const pay = z.object({
   method: z.enum(["Cash", "Card", "UPI", "Wallet", "Store credit"]),
   amount: z.number().int().nonnegative().max(2147483647).max(100000000),
 });
-const tiers = z
+export const tiers = z
   .array(
     z.object({
       name: text,

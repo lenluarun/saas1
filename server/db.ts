@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { MongoClient, type ClientSession, type Document } from "mongodb";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { initialize, keys } from "./schema";
 
 const test = process.env.NODE_ENV === "test";
@@ -111,7 +111,7 @@ function defaults(table: string): Document {
     orders: { status: "Awaiting packing", packed: {}, created_at: new Date() },
     tickets: { holder: "", used_at: null, gate: null },
     gateway_sessions: { state: "pending" },
-    bookings: { passes: [] },
+    bookings: { passes: [], created_at: new Date() },
     bills: { updated_at: new Date(), paid_at: null },
     outbox: { state: "pending", attempts: 0, next_attempt: new Date() },
   };
@@ -126,6 +126,81 @@ const projection = (fields: string) => ({
       .map((k) => [k, 1]),
   ),
 });
+export function eventSlug(tenant: string, id: string, name: string) {
+  const prefix =
+    name
+      .normalize("NFKD")
+      .toLowerCase()
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9]+/g, "-")
+      .slice(0, 42)
+      .replace(/^-|-$/g, "") || "event";
+  return (
+    prefix +
+    "--" +
+    createHash("sha256")
+      .update(JSON.stringify([tenant, id]))
+      .digest("hex")
+      .slice(0, 12)
+  );
+}
+// Keep uncertain Stripe sessions and submitted bank transfers reserved until verified.
+export const activeHold = () => ({
+  state: "reserved",
+  $or: [
+    { provider: "stripe" },
+    { upi_ref: { $type: "string" } },
+    { expires_at: { $gt: new Date() } },
+  ],
+});
+function inventoryStages() {
+  return (["tickets", "bookings"] as const).map((from) => {
+    const held = from === "bookings";
+    return {
+      $lookup: {
+        from,
+        localField: "id",
+        foreignField: "event_id",
+        let: { tenant: "$tenant_id" },
+        pipeline: [
+          {
+            $match: {
+              $expr: { $eq: ["$tenant_id", "$$tenant"] },
+              ...(held ? activeHold() : { voided_at: null }),
+            },
+          },
+          {
+            $group: {
+              _id: "$tier",
+              n: {
+                $sum: held ? { $multiply: ["$quantity", "$admit"] } : "$admit",
+              },
+            },
+          },
+        ],
+        as: held ? "heldRows" : "soldRows",
+      },
+    };
+  });
+}
+function withInventory(rows: any[]) {
+  return rows.map(({ soldRows, heldRows, ...event }) => ({
+    ...event,
+    slug: event.slug || eventSlug(event.tenant_id, event.id, event.name),
+    tiers: event.tiers.map((t: any) => {
+      const sold = soldRows.find((r: any) => r._id === t.name)?.n || 0;
+      const held = heldRows.find((r: any) => r._id === t.name)?.n || 0;
+      const remaining = Math.max(0, t.capacity - sold - held);
+      return {
+        ...t,
+        sold,
+        held,
+        remaining,
+        available: Math.floor(remaining / t.group),
+      };
+    }),
+  }));
+}
 export class Query {
   constructor(
     private readonly tenant: string | null,
@@ -311,7 +386,23 @@ export class Query {
   async events(id?: string) {
     return this.aggregate("events", id ? { id } : {}, [
       { $sort: { starts_at: -1 } },
-      this.join("tickets", "id", "event_id", "entries", "admit used_at"),
+      this.join(
+        "tickets",
+        "id",
+        "event_id",
+        "entries",
+        "admit used_at voided_at",
+      ),
+      {
+        $set: {
+          entries: {
+            $filter: {
+              input: "$entries",
+              cond: { $eq: [{ $ifNull: ["$$this.voided_at", null] }, null] },
+            },
+          },
+        },
+      },
       this.join("event_listings", "id", "event_id", "visibility", "published"),
       {
         $set: {
@@ -489,15 +580,7 @@ export class Query {
       {
         event_id,
         tier,
-        ...(held
-          ? {
-              state: "reserved",
-              $or: [
-                { provider: "stripe" },
-                { expires_at: { $gt: new Date() } },
-              ],
-            }
-          : {}),
+        ...(held ? activeHold() : { voided_at: null }),
       },
       [
         {
@@ -526,7 +609,7 @@ export class Query {
     return rows;
   }
   async ticket(filter: Document, fields = "") {
-    return this.aggregate("tickets", filter, [
+    return this.aggregate("tickets", { ...filter, voided_at: null }, [
       this.join(
         "events",
         "event_id",
@@ -543,7 +626,18 @@ export class Query {
     ]);
   }
   async publish({ id, ...fields }: any) {
-    if (!(await this.lockEvent(id)).length) throw Error("Unknown event");
+    const [event] = await this.lockEvent(id);
+    if (!event) throw Error("Unknown event");
+    const [existing] = await this.find(
+      "event_listings",
+      { event_id: id },
+      {},
+      "slug",
+    );
+    fields.slug =
+      fields.slug ||
+      existing?.slug ||
+      eventSlug(event.tenant_id, id, event.name);
     await this.change(
       "event_listings",
       { event_id: id },
@@ -551,71 +645,122 @@ export class Query {
       true,
     );
   }
-  async listings() {
-    return this.aggregate("events", { deleted_at: null }, [
-      { $sort: { starts_at: 1 } },
-      this.join("event_listings", "id", "event_id", "listing"),
-      {
-        $replaceWith: {
-          $mergeObjects: [
-            { published: false },
-            "$$ROOT",
-            { $first: "$listing" },
-          ],
-        },
-      },
-      {
-        $project: projection(
-          "id name venue category description cover published",
-        ),
-      },
-    ]);
+  async listings(includeDeleted = false, id?: string) {
+    return withInventory(
+      await this.aggregate(
+        "events",
+        includeDeleted ? {} : { deleted_at: null, ...(id ? { id } : {}) },
+        [
+          { $sort: { starts_at: 1 } },
+          this.join("event_listings", "id", "event_id", "listing"),
+          {
+            $replaceWith: {
+              $mergeObjects: [
+                { published: false },
+                "$$ROOT",
+                { $first: "$listing" },
+              ],
+            },
+          },
+          {
+            $project: projection(
+              "id tenant_id name venue category description cover banner slug published starts_at ends_at tiers questions deleted_at",
+            ),
+          },
+          ...inventoryStages(),
+        ],
+      ),
+    );
   }
-  async programme() {
+  async programme(light = false) {
     const disabled = await database()
       .collection("plans")
       .distinct("name", { "features.events": false });
-    return this.aggregate(
-      "events",
-      { deleted_at: null, ends_at: { $gt: new Date() } },
-      [
-        { $sort: { starts_at: 1, name: 1 } },
-        this.join("event_listings", "id", "event_id", "listing"),
-        { $unwind: "$listing" },
-        { $match: { "listing.published": true } },
-        {
-          $lookup: {
-            from: "tenants",
-            localField: "tenant_id",
-            foreignField: "id",
-            as: "business",
+    return withInventory(
+      await this.aggregate(
+        "events",
+        { deleted_at: null, ends_at: { $gt: new Date() } },
+        [
+          { $sort: { starts_at: 1, name: 1 } },
+          this.join("event_listings", "id", "event_id", "listing"),
+          { $unwind: "$listing" },
+          { $match: { "listing.published": true } },
+          {
+            $lookup: {
+              from: "tenants",
+              localField: "tenant_id",
+              foreignField: "id",
+              as: "business",
+            },
           },
-        },
-        { $unwind: "$business" },
-        {
-          $match: {
-            "business.features.events": true,
-            "business.status": "active",
-            "business.plan": { $nin: disabled },
-            $or: [
-              { "business.expires": null },
-              { "business.expires": { $gt: new Date() } },
-            ],
+          { $unwind: "$business" },
+          {
+            $lookup: {
+              from: "tenants",
+              localField: "business.parent_id",
+              foreignField: "id",
+              pipeline: [
+                {
+                  $match: {
+                    status: "active",
+                    "features.events": true,
+                    plan: { $nin: disabled },
+                    $or: [{ expires: null }, { expires: { $gt: new Date() } }],
+                  },
+                },
+                { $project: { _id: 1 } },
+              ],
+              as: "parent",
+            },
           },
-        },
-        {
-          $project: {
-            ...projection(
-              "id tenant_id name venue starts_at ends_at tiers questions",
-            ),
-            category: "$listing.category",
-            description: "$listing.description",
-            cover: "$listing.cover",
-            organizer: "$business.name",
-            currency: { $ifNull: ["$business.brand.currency", "INR"] },
+          {
+            $match: {
+              $or: [
+                { "business.parent_id": null },
+                { "parent.0": { $exists: true } },
+              ],
+            },
           },
-        },
-      ],
+          {
+            $match: {
+              "business.features.events": true,
+              "business.status": "active",
+              "business.plan": { $nin: disabled },
+              $or: [
+                { "business.expires": null },
+                { "business.expires": { $gt: new Date() } },
+              ],
+            },
+          },
+          {
+            $project: {
+              ...projection(
+                "id tenant_id name venue starts_at ends_at tiers questions",
+              ),
+              category: "$listing.category",
+              description: "$listing.description",
+              slug: "$listing.slug",
+              ...(light
+                ? {}
+                : { cover: "$listing.cover", banner: "$listing.banner" }),
+              acceptsUpi: {
+                $and: [
+                  { $eq: ["$business.event_upi.enabled", true] },
+                  {
+                    $eq: [
+                      { $ifNull: ["$business.brand.currency", "INR"] },
+                      "INR",
+                    ],
+                  },
+                ],
+              },
+              organizer: "$business.name",
+              currency: { $ifNull: ["$business.brand.currency", "INR"] },
+            },
+          },
+          ...inventoryStages(),
+        ],
+      ),
     );
   }
   async bookings(account_id: string, received: boolean) {
@@ -641,19 +786,58 @@ export class Query {
       { $replaceWith: { $mergeObjects: ["$$ROOT", "$event"] } },
       {
         $project: projection(
-          "id tenant_id event_id tier quantity unit_price currency state provider passes created_at checkout_url invoice_id name venue starts_at ends_at expires_at",
+          "id tenant_id event_id tier quantity unit_price currency state provider upi_uri upi_ref review_note passes created_at checkout_url invoice_id name venue starts_at ends_at expires_at",
         ),
       },
     ]);
   }
+  async passPage(event_id: string, page: number) {
+    return this.aggregate("tickets", { event_id }, [
+      { $sort: { issued_at: -1, id: 1 } },
+      { $skip: (page - 1) * 50 },
+      { $limit: 50 },
+      { $project: projection("id holder tier admit used_at voided_at") },
+    ]);
+  }
   async bookingReport() {
     return this.aggregate("bookings", {}, [
-      { $sort: { created_at: -1 } },
+      {
+        $set: {
+          state: {
+            $cond: [
+              {
+                $and: [
+                  { $eq: ["$state", "reserved"] },
+                  { $ne: ["$provider", "stripe"] },
+                  { $eq: [{ $ifNull: ["$upi_ref", null] }, null] },
+                  { $lte: ["$expires_at", new Date()] },
+                ],
+              },
+              "expired",
+              "$state",
+            ],
+          },
+        },
+      },
+      {
+        $set: {
+          review: {
+            $and: [
+              { $eq: ["$state", "reserved"] },
+              { $eq: ["$provider", "upi"] },
+              { $ne: [{ $ifNull: ["$upi_ref", null] }, null] },
+            ],
+          },
+        },
+      },
+      { $sort: { review: -1, created_at: -1 } },
       { $limit: 200 },
       this.join("events", "event_id", "id", "event", "name"),
       {
         $project: {
-          ...projection("id quantity tier state currency created_at"),
+          ...projection(
+            "id quantity tier state currency created_at provider upi_ref upi_payee checked_at paid_at expires_at review_note checkout_id",
+          ),
           buyer: "$buyer.name",
           company: "$buyer.company",
           name: { $first: "$event.name" },

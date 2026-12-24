@@ -11,6 +11,8 @@ import { mobile } from "../shared/model";
 import { enrollment, team } from "./enrollment";
 import { phone, register } from "./pair";
 import { hasVerifiedDatabase } from "./installation";
+import { agreements } from "./agreements";
+import { homepage, media } from "./homepage";
 import { owner, plans } from "./owner";
 import { sessions } from "./sessions";
 import { security, resets, verifyFactor, limited, ip } from "./security";
@@ -29,6 +31,8 @@ import {
   readSession,
   revokeSession,
   sessionLifetime,
+  cookieToken,
+  sessionOptions,
 } from "./sessions";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 
@@ -40,7 +44,7 @@ import { hashPassword, checkPassword, digest, open, seal } from "./crypto";
 import { perform, snapshot, salesChannels, allow, base } from "./operations";
 
 import type { Tenant, User } from "../shared/model";
-import { notify, stream } from "./live";
+import { notify, stream, notifyProgramme } from "./live";
 import { orderPayment, gatewayWebhook } from "./gateways";
 import { bookingRoutes, bookingWebhook, seedProgramme } from "./bookings";
 import { studioRoutes } from "./studio";
@@ -108,7 +112,10 @@ app.post(
   express.raw({ type: "application/json", limit: "256kb" }),
   gatewayWebhook,
 );
-app.use(express.json({ limit: "2mb" }));
+const parseBody = express.json({ limit: "2mb" });
+app.use((req, res, next) =>
+  req.path === "/api/owner/promotions" ? next() : parseBody(req, res, next),
+);
 let calls = 0;
 app.use("/api", (req, res, next) => {
   calls++;
@@ -118,13 +125,17 @@ app.use("/api", (req, res, next) => {
     (req.get("sec-fetch-site") === "cross-site" ||
       (req.get("origin") &&
         process.env.NODE_ENV === "production" &&
-        req.get("origin") !== process.env.PUBLIC_BASE_URL))
+        req.get("origin") !== process.env.PUBLIC_BASE_URL?.replace(/\/$/, "")))
   )
     return res.status(403).json({ error: "Cross-site request rejected" });
   if (req.method === "POST" && !req.is("application/json"))
     return res.status(415).json({ error: "JSON required" });
   next();
 });
+app.get("/api/public/homepage", async (_req, res) =>
+  res.json(await homepage()),
+);
+app.use("/api/public/promotions", media);
 app.get("/api/public/plans", async (_req, res) => {
   const configured = await query.find(
     "plans",
@@ -141,8 +152,7 @@ app.use("/api/public/bill", digitalRoutes());
 app.use("/api/portal", bookingRoutes());
 type Context = { user: User; tenant: Tenant };
 const ctx = (r: Response) => r.locals as Context;
-const tokenOf = (req: Request) =>
-  /\btm_session=([a-f0-9]{64})\b/.exec(req.get("cookie") || "")?.[1] || "";
+const tokenOf = (req: Request) => cookieToken(req.get("cookie"), "tm_session");
 async function session(res: Response, row: any, ttl = sessionLifetime) {
   const token = await createSession(
     {
@@ -157,13 +167,8 @@ async function session(res: Response, row: any, ttl = sessionLifetime) {
     { tenant_id: row.tenant_id, id: row.id },
     { $set: { last_login: new Date(), last_seen: new Date() } },
   );
-  res.cookie("tm_session", token, {
-    maxAge: ttl,
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "strict",
-    path: "/",
-  });
+  await revokeSession("staff", tokenOf(res.req));
+  res.cookie("tm_session", token, { ...sessionOptions("staff"), maxAge: ttl });
   res.json({ ok: true });
 }
 app.get("/api/mode", async (req, res) => {
@@ -324,7 +329,7 @@ app.post("/api/login", async (req, res) => {
 });
 app.post("/api/logout", async (req, res) => {
   await revokeSession("staff", tokenOf(req));
-  res.clearCookie("tm_session");
+  res.clearCookie("tm_session", sessionOptions("staff"));
   res.json({ ok: true });
 });
 app.get("/api/public/ticket/:token/pdf", async (req, res) => {
@@ -529,6 +534,7 @@ app.use("/api/team", team);
 app.use("/api/register", register);
 app.use("/api/security", security);
 app.use("/api/owner", owner);
+app.use("/api/agreements", agreements());
 app.post("/api/presence", async (_req, res) => {
   const { user } = ctx(res);
   await query.change(
@@ -581,6 +587,10 @@ app.post("/api/action/:kind", async (req, res) => {
     req.body.id,
   );
   res.json(result);
+  if (
+    ["event", "deleteEvent", "restoreEvent", "issue"].includes(req.params.kind)
+  )
+    notifyProgramme(req.params.kind !== "issue");
   void notify(tenant.id);
 });
 app.post("/api/register/receipt", async (req, res) => {
@@ -829,7 +839,13 @@ app.post("/api/settings", async (req, res) => {
 });
 app.get("/api/agency", async (_req, res) => {
   const { user } = ctx(res);
-  if (user.role !== "owner" || !user.agency) throw Error("Permission denied");
+  if (
+    user.role !== "owner" ||
+    !user.agency ||
+    res.locals.user.platform_role !== "SUPER_ADMIN" ||
+    res.locals.user.support
+  )
+    throw Error("Permission denied");
   res.json({
     tenants: await query.businesses(),
     calls,
@@ -840,7 +856,13 @@ app.get("/api/agency", async (_req, res) => {
 });
 app.post("/api/agency", async (req, res) => {
   const { user } = ctx(res);
-  if (user.role !== "owner" || !user.agency) throw Error("Permission denied");
+  if (
+    user.role !== "owner" ||
+    !user.agency ||
+    res.locals.user.platform_role !== "SUPER_ADMIN" ||
+    res.locals.user.support
+  )
+    throw Error("Permission denied");
   if (req.body.create) {
     const a = z
       .object({

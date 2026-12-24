@@ -16,13 +16,23 @@ export function googleAllowance(plan: string, extras = 0): number | null {
       return 0;
   }
 }
+export function annualPrice(monthly: number, discount: number) {
+  // Round once to paise using basis points.
+  return Math.round(
+    (monthly * 12 * (10000 - Math.round(discount * 100))) / 10000,
+  );
+}
 export function monthlyContract(t: {
   plan: string;
   monthly_fee?: number;
+  billing_cycle?: string;
+  annual_discount?: number;
   google_extras?: number;
 }) {
   return (
-    (t.monthly_fee ?? 0) +
+    (t.billing_cycle === "yearly"
+      ? Math.round(annualPrice(t.monthly_fee ?? 0, t.annual_discount ?? 0) / 12)
+      : (t.monthly_fee ?? 0)) +
     (t.plan === "Growth" ? (t.google_extras ?? 0) * googleExtraPrice : 0)
   );
 }

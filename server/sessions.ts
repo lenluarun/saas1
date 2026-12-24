@@ -17,6 +17,27 @@ type Session = Identity & {
   seen: Date;
   expires: Date;
 };
+export function cookieToken(
+  header: string | undefined,
+  name: "tm_session" | "tm_portal",
+) {
+  const matches = (header || "")
+    .split(";")
+    .map((s) => s.trim())
+    .filter((s) => s.startsWith(name + "="));
+  const value = matches.length === 1 ? matches[0].slice(name.length + 1) : "";
+  return /^[0-9a-f]{64}$/.test(value) ? value : "";
+}
+export function sessionOptions(kind: Identity["kind"]) {
+  return {
+    httpOnly: true,
+    secure:
+      process.env.NODE_ENV === "production" ||
+      process.env.PUBLIC_BASE_URL?.startsWith("https://") === true,
+    sameSite: kind === "staff" ? ("strict" as const) : ("lax" as const),
+    path: "/",
+  };
+}
 export const sessionLifetime = 12 * 3600000;
 export const sessions = () => database().collection<Session>("sessions");
 export async function checkSessions() {

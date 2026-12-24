@@ -1,0 +1,69 @@
+.control-panel {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.control-panel label:not(.check),
+.control-item {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+}
+.control-panel small {
+  display: block;
+  opacity: 0.8;
+  margin-top: 3px;
+}
+.control-panel summary {
+  cursor: pointer;
+  font-weight: 700;
+  padding-block: 5px;
+}
+.control-panel .form {
+  margin-top: 12px;
+}
+.control-panel input:not([type="checkbox"]),
+.control-panel textarea,
+.control-panel select {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+}
+.control-panel input[type="color"] {
+  height: 44px;
+}
+.control-panel a {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.control-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-block: 10px;
+}
+.control-line > :first-child {
+  margin-right: auto;
+}
+.control-line + .control-line {
+  border-top: 1px solid #8884;
+}
+.control-pair {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+}
+.control-item {
+  border: 1px solid #8885;
+  border-radius: 12px;
+  padding: 14px;
+}
+.control-panel [role="alert"] {
+  color: #dc4c3b;
+}
+details.control-panel:not([open]) > :not(summary) {
+  display: none;
+}
