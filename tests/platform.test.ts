@@ -1,0 +1,307 @@
+import test from "node:test";
+import { once } from "node:events";
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { PDFDocument } from "pdf-lib";
+
+test("owner and organizer controls, private agreements, seat contention, bank review, withdrawal and promotion lifecycle", async (t) => {
+  const email = "operator@example.invalid",
+    password = randomBytes(24).toString("hex");
+  Object.assign(process.env, {
+    NODE_ENV: "test",
+    DEMO_MODE: "false",
+    ADMIN_EMAIL: email,
+    ADMIN_PASSWORD: password,
+    QR_SECRET: randomBytes(32).toString("hex"),
+  });
+  delete process.env.SETUP_TOKEN;
+  const { app } = await import("../server/index");
+  const { db, client } = (await import("../server/db")).connection();
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    server.close();
+    await db.dropDatabase();
+    await client.close();
+  });
+  const url = "http://127.0.0.1:" + (server.address() as any).port + "/api/";
+  const call = (cookie: string, path: string, body?: object) =>
+    fetch(url + path, {
+      method: body ? "POST" : "GET",
+      headers: { cookie, "content-type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  const ok = async (cookie: string, path: string, body?: object) => {
+    const r = await call(cookie, path, body);
+    assert.equal(r.status, 200, path + " " + (r.ok ? "" : await r.text()));
+    return r.json();
+  };
+  const login = async (email: string, cookie = "") => {
+    const r = await call(cookie, "login", { email, password });
+    assert.equal(r.status, 200);
+    return r.headers.get("set-cookie")!.split(";")[0];
+  };
+  const old = await login(email),
+    admin = await login(email, old);
+  assert.equal((await call(old, "data")).status, 401);
+  assert.equal((await call("prefix-" + admin, "data")).status, 401);
+  assert.equal((await call(admin + "; " + admin, "data")).status, 401);
+  const merchant = "merchant@example.invalid";
+  await ok(admin, "agency", {
+    create: true,
+    name: "Hall",
+    slug: "hall",
+    owner: "Organizer",
+    email: merchant,
+    password,
+  });
+  const shop = await login(merchant);
+  const tenant = (await db.collection("tenants").findOne({ slug: "hall" }))!.id;
+  const base = "owner/organizers/" + tenant + "/";
+  assert.equal((await call(shop, base + "listings")).status, 403);
+  await ok(shop, "studio/upi", {
+    enabled: true,
+    vpa: "tickets@bank",
+    password,
+  });
+  const tier = { name: "Pair", price: 10950, capacity: 2, group: 2 };
+  const details = {
+    name: "Open day",
+    venue: "Hall",
+    starts_at: new Date(Date.now() - 60000).toISOString(),
+    ends_at: new Date(Date.now() + 86400000).toISOString(),
+    tiers: [tier],
+  };
+  const { id: event } = await ok(admin, base + "manage", {
+    kind: "event",
+    input: details,
+    requestId: randomUUID(),
+  });
+  const listing = {
+    id: event,
+    published: true,
+    slug: "open-day",
+    category: "Culture",
+    description: "Meet the artists.",
+    cover: "hall",
+    details,
+  };
+  await ok(shop, "studio/listings", listing);
+  const events = (await ok("", "portal/programme")).events;
+  assert.equal(events[0].slug, "open-day");
+  assert.equal(events[0].tiers[0].available, 1);
+  assert.equal(events[0].acceptsUpi, true);
+  assert.ok(!JSON.stringify(events).includes("tickets@bank"));
+  const { id: second } = await ok(admin, base + "manage", {
+    kind: "event",
+    input: details,
+    requestId: randomUUID(),
+  });
+  assert.equal(
+    (await call(shop, "studio/listings", { ...listing, id: second })).status,
+    409,
+  );
+  const draft = await PDFDocument.create();
+  draft.addPage();
+  const pdf = Buffer.from(await draft.save()).toString("base64");
+  const agreement = {
+    action: "save",
+    version: 0,
+    title: "Hire",
+    text: "Terms",
+    pdf,
+  };
+  const { id } = await ok(admin, base + "agreements", agreement);
+  assert.equal((await call(shop, "agreements/" + id)).status, 404);
+  await ok(admin, base + "agreements", { id, action: "share", version: 1 });
+  const file = await call(shop, "agreements/" + id + "?pdf=1");
+  assert.equal(file.status, 200);
+  assert.equal(Buffer.from(await file.arrayBuffer()).toString("base64"), pdf);
+  assert.equal((await call(admin, "agreements/" + id)).status, 404);
+  assert.equal(
+    (
+      await call(admin, base + "agreements", {
+        id,
+        action: "accept",
+        version: 2,
+      })
+    ).status,
+    400,
+  );
+  await ok(shop, "agreements", { id, action: "accept", version: 2 });
+  assert.equal(
+    (await call(admin, base + "agreements", { id, ...agreement, version: 3 }))
+      .status,
+    400,
+  );
+  assert.equal((await ok(admin, base + "agreements/" + id)).state, "accepted");
+  const buyer = async (name: string) => {
+    const r = await call("", "portal/auth", {
+      mode: "register",
+      role: "attendee",
+      name,
+      email: name + "@example.invalid",
+      password,
+    });
+    assert.equal(r.status, 200);
+    return r.headers.get("set-cookie")!.split(";")[0];
+  };
+  const buyers = await Promise.all([buyer("amy"), buyer("sam")]);
+  const book = {
+    tenant,
+    event,
+    tier: tier.name,
+    quantity: 1,
+    method: "upi",
+    quotedPrice: tier.price,
+  };
+  const outcomes = await Promise.all(
+    buyers.map((c) =>
+      call(c, "portal/bookings", { ...book, id: randomUUID() }),
+    ),
+  );
+  assert.deepEqual(outcomes.map((r) => r.status).sort(), [200, 400]);
+  const winner = outcomes.findIndex((r) => r.ok),
+    customer = buyers[winner];
+  const booking = await outcomes[winner].json();
+  assert.equal(
+    (await ok(customer, "portal/bookings", { ...book, id: randomUUID() })).id,
+    booking.id,
+  );
+  const [held] = await ok(customer, "portal/bookings");
+  assert.match(held.upi_uri, /tickets%40bank/);
+  assert.match(held.upi_uri, /am=109.50/);
+  assert.equal((await ok("", "portal/availability"))[0].tiers[0].held, 2);
+  assert.equal(
+    (
+      await call(shop, "studio/listings", {
+        ...listing,
+        details: { ...details, tiers: [{ ...tier, group: 1, capacity: 1 }] },
+      })
+    ).status,
+    400,
+  );
+  const ref = { id: booking.id, reference: "123456789012" };
+  assert.equal(
+    (await call(buyers[1 - winner], "portal/upi-reference", ref)).status,
+    400,
+  );
+  await ok(customer, "portal/upi-reference", ref);
+  assert.equal(await db.collection("tickets").countDocuments(), 0);
+  const review = { ...ref, amount: tier.price, decision: "approve" };
+  assert.equal(
+    (await call(shop, "studio/review", { ...review, amount: 1 })).status,
+    400,
+  );
+  await Promise.all([
+    ok(admin, base + "review", review),
+    ok(shop, "studio/review", review),
+  ]);
+  assert.equal(
+    await db.collection("payments").countDocuments({ method: "UPI" }),
+    1,
+  );
+  const [paid] = await ok(customer, "portal/bookings");
+  assert.equal(paid.state, "paid");
+  assert.equal(paid.passes.length, 1);
+  assert.equal((await ok("", "portal/availability"))[0].tiers[0].sold, 2);
+  const pass = paid.passes[0];
+  await ok(admin, base + "pass", { id: pass.id, voidPass: true });
+  assert.equal((await ok(shop, "passlist/" + event)).length, 0);
+  assert.equal((await ok("", "portal/availability"))[0].tiers[0].available, 1);
+  const next = await ok(customer, "portal/bookings", {
+    ...book,
+    id: randomUUID(),
+  });
+  await ok(customer, "portal/upi-reference", { ...ref, id: next.id });
+  assert.equal(
+    (await call(shop, "studio/review", { ...review, id: next.id })).status,
+    409,
+  );
+  assert.equal(
+    await db.collection("payments").countDocuments({ method: "UPI" }),
+    1,
+  );
+  await ok(shop, "studio/review", {
+    ...review,
+    id: next.id,
+    decision: "reject",
+    note: "Reference already settled",
+  });
+  const homepage = {
+    title: "This week",
+    intro: "Choose a show.",
+    accent: "#ffdd52",
+    label: "Hall",
+    hero: "",
+  };
+  assert.equal((await call(shop, "owner/homepage", homepage)).status, 403);
+  await ok(admin, "owner/homepage", homepage);
+  const png =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const banner = {
+    title: "Festival",
+    placement: "top",
+    href: "https://example.org",
+    active: true,
+    position: 3,
+  };
+  const ad = await ok(admin, "owner/promotions", { ...banner, upload: png });
+  const home = await ok("", "public/homepage");
+  assert.equal(home.content.title, homepage.title);
+  assert.equal(home.promotions[0].id, ad.id);
+  assert.equal(home.promotions[0].data, undefined);
+  const range = await fetch(url + "public/promotions/" + ad.id, {
+    headers: { range: "bytes=0-7" },
+  });
+  assert.equal(range.status, 206);
+  assert.equal((await range.arrayBuffer()).byteLength, 8);
+  await ok(admin, "owner/promotions", {
+    ...banner,
+    ...ad,
+    active: false,
+    version: 1,
+  });
+  assert.equal((await call("", "public/promotions/" + ad.id)).status, 404);
+  await ok(admin, "owner/promotions", {
+    ...banner,
+    ...ad,
+    remove: true,
+    version: 2,
+  });
+  assert.equal((await ok(admin, "owner/homepage")).promotions.length, 0);
+  const features = { events: true, retail: true, commerce: true };
+  await ok(admin, "owner/plan", {
+    name: "Custom",
+    monthly: 12345,
+    discount: 12.5,
+    annual: 0,
+    features,
+    trialDays: 3,
+    limits: {
+      staff: null,
+      products: null,
+      invoices: null,
+      events: null,
+      tickets: null,
+      branches: null,
+    },
+  });
+  assert.equal(
+    (await ok("", "public/plans")).find((p: any) => p.name === "Custom").annual,
+    129623,
+  );
+  await ok(admin, "owner/business", {
+    name: "Hall",
+    id: tenant,
+    plan: "Custom",
+    contract: "Festival",
+    monthly_fee: 20000,
+    annual_discount: 20,
+    billing_cycle: "yearly",
+    status: "active",
+    expires: null,
+    features,
+  });
+  assert.equal((await ok(admin, "owner/overview")).mrr, 16000);
+});

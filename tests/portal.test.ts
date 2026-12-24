@@ -512,3 +512,66 @@ test("Razorpay orders require a signed full payment for the assigned link and re
     delete process.env.RAZORPAY_WEBHOOK_SECRET;
   }
 });
+
+test("a missing Stripe response reuses the same request and reconciles a missed webhook only for the exact amount", async (t) => {
+  process.env.STRIPE_KEY = "test-fixture";
+  process.env.STRIPE_BOOKING_SECRET = "test-booking-signature";
+  t.after(() => {
+    globalThis.fetch = nativeFetch;
+    delete process.env.STRIPE_KEY;
+    delete process.env.STRIPE_BOOKING_SECRET;
+  });
+  const customer = await identity("attendee"),
+    other = await identity("attendee"),
+    id = randomUUID();
+  const body = {
+    id,
+    tenant: "maple",
+    event: "after-hours",
+    tier: "General Admission",
+    quantity: 1,
+  };
+  const requests: string[] = [];
+  let match = false;
+  globalThis.fetch = async (url, init) => {
+    if (String(url) === "https://api.stripe.com/v1/checkout/sessions") {
+      assert.equal(new Headers(init?.headers).get("Idempotency-Key"), id);
+      requests.push(String(init?.body));
+      if (requests.length === 1) throw Error("lost checkout response");
+      return Response.json({
+        id: "cs_recovered",
+        url: "https://checkout.stripe.com/recovered",
+      });
+    }
+    if (
+      String(url) === "https://api.stripe.com/v1/checkout/sessions/cs_recovered"
+    )
+      return Response.json({
+        id: "cs_recovered",
+        client_reference_id: id,
+        status: "complete",
+        payment_status: "paid",
+        amount_total: match ? 2400 : 1,
+        currency: "inr",
+      });
+    return nativeFetch(url, init);
+  };
+  assert.equal((await call("/p/bookings", body, customer)).status, 400);
+  assert.equal((await call("/p/reconcile", { id }, other)).status, 400);
+  assert.equal((await call("/p/reconcile", { id }, customer)).status, 200);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0], requests[1]);
+  assert.equal((await call("/p/reconcile", { id }, customer)).status, 400);
+  assert.equal((await query.find("sales", { id })).length, 0);
+  match = true;
+  const checks = await Promise.all([
+    call("/p/reconcile", { id }, customer),
+    call("/p/reconcile", { id }, customer),
+  ]);
+  assert.deepEqual(
+    checks.map((r) => r.status),
+    [200, 200],
+  );
+  assert.equal((await query.find("sales", { id })).length, 1);
+  assert.equal((await query.find("tickets", { bookingId: id })).length, 1);
+});

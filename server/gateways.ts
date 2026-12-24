@@ -41,6 +41,11 @@ export async function orderPayment(
       tenant_id: t,
       id: id,
       order_id: o.id,
+      // Stripe compares the entire request on an idempotent retry, including the signed callback URL.
+      track:
+        base() +
+        "/track/" +
+        seal({ t, id: orderId, p: "order", exp: Date.now() + 86400000 * 90 }),
       provider: provider,
       bill: {
         ...bill,
@@ -53,9 +58,10 @@ export async function orderPayment(
   });
   if (link.url) return { url: link.url };
   const track =
+    link.track ||
     base() +
-    "/track/" +
-    seal({ t, id: orderId, p: "order", exp: Date.now() + 86400000 * 90 });
+      "/track/" +
+      seal({ t, id: orderId, p: "order", exp: Date.now() + 86400000 * 90 });
   let url: string, external: string;
   if (provider === "Stripe") {
     const data = new URLSearchParams({

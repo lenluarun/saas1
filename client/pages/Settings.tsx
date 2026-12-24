@@ -1,3 +1,4 @@
+import { Agreements } from "./Platform";
 import { checkTaxId } from "../../shared/gst";
 import { Delivery } from "./Delivery";
 import { Google } from "./Google";
@@ -48,7 +49,7 @@ export function Settings() {
               ...(!(d.user as any).support &&
               (!d.user.department || d.user.department === "all") &&
               !d.user.event_id
-                ? ["Google Workspace", "PDF delivery"]
+                ? ["Google Workspace", "PDF delivery", "Agreements"]
                 : []),
               "Offline sync",
             ]
@@ -63,7 +64,9 @@ export function Settings() {
           </button>
         ))}
       </div>
-      {tab === "PDF delivery" ? (
+      {tab === "Agreements" ? (
+        <Agreements />
+      ) : tab === "PDF delivery" ? (
         <Delivery />
       ) : tab === "Google Workspace" ? (
         <Google />

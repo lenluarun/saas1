@@ -25,8 +25,18 @@ import { QR } from "./Receipts";
 import "@fontsource/barlow-condensed/latin-800.css";
 import "@fontsource/barlow-condensed/latin-900.css";
 import "../programme.css";
-type Tier = { name: string; price: number; capacity: number; group: number };
+type Tier = {
+  available?: number;
+  remaining?: number;
+  name: string;
+  price: number;
+  capacity: number;
+  group: number;
+};
 type Show = {
+  slug?: string;
+  banner?: string;
+  acceptsUpi?: boolean;
   id: string;
   tenant_id: string;
   name: string;
@@ -49,6 +59,9 @@ type Buyer = {
   role: "business" | "attendee";
 };
 type Booking = {
+  upi_uri?: string;
+  upi_ref?: string;
+  review_note?: string;
   id: string;
   tenant_id: string;
   event_id: string;
@@ -69,6 +82,7 @@ type Booking = {
     admit: number;
     holder?: string;
     assigned?: boolean;
+    voided?: boolean;
   }[];
   receipt: string;
   checkout_url?: string;
@@ -82,15 +96,20 @@ const cash = (c: number, cur: string) =>
     minimumFractionDigits: c % 100 ? 2 : 0,
   }).format(c / 100);
 const date = (s: string, opts: Intl.DateTimeFormatOptions) =>
-  new Date(s).toLocaleDateString("en-GB", opts);
+  s ? new Date(s).toLocaleDateString("en-GB", opts) : "—";
 const eventLink = (e: Show) =>
-  "/event/" + encodeURIComponent(e.tenant_id) + "/" + encodeURIComponent(e.id);
+  e.slug
+    ? "/e/" + e.slug
+    : "/event/" +
+      encodeURIComponent(e.tenant_id) +
+      "/" +
+      encodeURIComponent(e.id);
 const buyerHome = (a: Buyer) =>
   a.role === "business" ? "/business" : "/tickets";
 const cover = (e: Show) =>
   /^(https:\/\/|data:image\/|\/media\/)/.test(e.cover)
     ? e.cover
-    : "/programme/" + e.cover + ".jpg";
+    : "/programme/" + (e.cover || "hall") + ".jpg";
 export function Nav() {
   const [open, O] = useState(false);
   return (
@@ -192,10 +211,21 @@ function EventList({ events }: { events: Show[] }) {
               </span>
             </div>
             <div className="eventprice">
-              <small>From</small>
-              <b>
-                {cash(Math.min(...e.tiers.map((t) => t.price)), e.currency)}
-              </b>
+              <small>
+                {!e.tiers.length
+                  ? "Booking closed"
+                  : e.tiers.every((t) => t.available === 0)
+                    ? "Sold out"
+                    : e.tiers.every((t) => t.available != null)
+                      ? e.tiers.reduce((n, t) => n + (t.available ?? 0), 0) +
+                        " left · from"
+                      : "From"}
+              </small>
+              {e.tiers.length > 0 && (
+                <b>
+                  {cash(Math.min(...e.tiers.map((t) => t.price)), e.currency)}
+                </b>
+              )}
             </div>
             <img src={cover(e)} loading="lazy" alt="" />
             <span className="rowarrow">
@@ -210,6 +240,65 @@ function EventList({ events }: { events: Show[] }) {
     </section>
   );
 }
+type Homepage = {
+  content: {
+    title?: string;
+    intro?: string;
+    label?: string;
+    hero?: string;
+    accent?: string;
+  };
+  promotions: {
+    id: string;
+    title: string;
+    href: string;
+    placement: string;
+    mime: string;
+    version: number;
+  }[];
+};
+function Promotions({
+  items,
+  placement,
+}: {
+  items: Homepage["promotions"];
+  placement: string;
+}) {
+  return (
+    <>
+      {items
+        .filter((ad) => ad.placement === placement)
+        .map((ad) => {
+          const src = "/api/public/promotions/" + ad.id + "?v=" + ad.version;
+          return (
+            <figure key={ad.id} className="promotion">
+              {ad.mime.startsWith("video/") ? (
+                <video
+                  aria-label={ad.title}
+                  src={src}
+                  controls
+                  playsInline
+                  preload="metadata"
+                />
+              ) : (
+                <img loading="lazy" src={src} alt={ad.title} />
+              )}
+              <figcaption>
+                <small>Sponsored</small>
+                {ad.href ? (
+                  <a href={ad.href} rel="sponsored noopener noreferrer">
+                    {ad.title} ↗
+                  </a>
+                ) : (
+                  ad.title
+                )}
+              </figcaption>
+            </figure>
+          );
+        })}
+    </>
+  );
+}
 function Home({
   events,
   loading,
@@ -219,25 +308,56 @@ function Home({
   loading: boolean;
   retry?: () => void;
 }) {
+  const [page, setPage] = useState<Homepage>({ content: {}, promotions: [] });
+  useEffect(() => {
+    let live = true;
+    const refresh = () => {
+      if (!document.hidden)
+        loadApi("/public/homepage")
+          .then((p) => {
+            if (live) setPage(p);
+          })
+          .catch(() => {});
+    };
+    refresh();
+    const timer = setInterval(refresh, 60000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, []);
+  const { content, promotions } = page;
   const feature = events.find((e) => e.cover === "design") || events[0];
   return (
     <>
-      <section className="posterhero">
+      <Promotions items={promotions} placement="top" />
+      <section
+        className="posterhero"
+        style={{ "--yellow": content.accent } as React.CSSProperties}
+      >
         <div className="postertext">
           <div className="edition">
             <span />
-            Public programme <i /> {new Date().getFullYear()}
+            {content.label || "Public programme"} <i />{" "}
+            {new Date().getFullYear()}
           </div>
           <h1>
-            {events.length ? "THE EVENT" : "LENLU BM"}
-            <br />
-            {events.length ? "INDEX" : "BILL MARK"}
+            {content.title ? (
+              <strong className="customheadline">{content.title}</strong>
+            ) : (
+              <>
+                {events.length ? "THE EVENT" : "LENLU BM"}
+                <br />
+                {events.length ? "INDEX" : "BILL MARK"}
+              </>
+            )}
             <span>.</span>
           </h1>
           {events.length ? (
             <>
               <p>
-                Live events, independent markets and ideas worth showing up for.
+                {content.intro ||
+                  "Live events, independent markets and ideas worth showing up for."}
               </p>
               <a className="pressbtn black" href="#programme">
                 Explore events <ArrowDown size={17} />
@@ -246,8 +366,8 @@ function Home({
           ) : (
             <>
               <p>
-                Run your business, create invoices and publish events from one
-                workspace.
+                {content.intro ||
+                  "Run your business, create invoices and publish events from one workspace."}
               </p>
               <a
                 className="pressbtn black"
@@ -261,8 +381,15 @@ function Home({
         </div>
         <div className="posterart">
           <img
-            src={feature ? cover(feature) : "/programme/design.jpg"}
-            alt="Angular architecture in black and white"
+            src={
+              content.hero ||
+              (feature ? cover(feature) : "/programme/design.jpg")
+            }
+            alt={
+              content.hero
+                ? ""
+                : feature?.name || "Angular architecture in black and white"
+            }
           />
           <div className="globetile" aria-hidden="true">
             <Globe2 />
@@ -306,7 +433,9 @@ function Home({
               Visit the business desk <ArrowRight size={17} />
             </a>
           </div>
+          <Promotions items={promotions} placement="programme" />
           <EventList events={events} />
+          <Promotions items={promotions} placement="bottom" />
         </>
       )}
     </>
@@ -436,16 +565,44 @@ function Detail({
   onAuth: () => void;
   demo: boolean;
 }) {
-  const [name, T] = useState(e.tiers[0].name),
+  const [name, T] = useState(
+      (e.tiers.find((t) => t.available !== 0) || e.tiers[0]).name,
+    ),
+    [method, Method] = useState(e.acceptsUpi ? "upi" : "gateway"),
+    [gateway, Gateway] = useState<boolean>(),
     [qty, Q] = useState(1),
     [answers, Answers] = useState<string[][]>([]),
     [names, Names] = useState<string[]>([]),
     [role, R] = useState<Buyer["role"]>("attendee"),
     [busy, B] = useState(false),
     [error, E] = useState(""),
-    tier = e.tiers.find((t) => t.name === name)!;
+    tier = e.tiers.find((t) => t.name === name) || e.tiers[0];
+  useEffect(() => {
+    if (e.tiers.some((t) => t.price > 0))
+      loadApi(
+        "/portal/methods/" +
+          encodeURIComponent(e.tenant_id) +
+          "/" +
+          encodeURIComponent(e.id),
+      )
+        .then((x) => Gateway(x.gateway))
+        .catch(() => {});
+    document.title = e.name + " · " + e.organizer + " | Lenlu BM";
+    const link = document.createElement("link");
+    link.rel = "canonical";
+    link.href = location.origin + eventLink(e);
+    document.head.append(link);
+    const meta = document.createElement("meta");
+    meta.name = "description";
+    meta.content = (e.description || e.name + " at " + e.venue).slice(0, 160);
+    document.head.append(meta);
+    return () => {
+      link.remove();
+      meta.remove();
+    };
+  }, [e.slug, e.name, e.description]);
   async function book() {
-    if (!account) return;
+    if (!account || busy || qty > (tier.available ?? 20)) return;
     B(true);
     E("");
     const key = ["reserve", account.id, e.tenant_id, e.id, tier.name, qty].join(
@@ -460,6 +617,8 @@ function Detail({
         event: e.id,
         tier: tier.name,
         quantity: qty,
+        method: tier.price && e.acceptsUpi ? method : "gateway",
+        quotedPrice: tier.price,
         answers: Array.from({ length: qty }, (_, i) => answers[i] || []),
         names: Array.from(
           { length: qty },
@@ -467,8 +626,14 @@ function Detail({
         ),
       });
       sessionStorage.removeItem(key);
-      location.assign(v.url || buyerHome(account) + "?booking=" + v.id);
+      location.assign(
+        v.state === "paid"
+          ? buyerHome(account) + "?booking=" + v.id
+          : v.url || buyerHome(account) + "?booking=" + v.id,
+      );
     } catch (err) {
+      if ((err as { status?: number }).status === 410)
+        sessionStorage.removeItem(key);
       E((err as Error).message);
       B(false);
     }
@@ -481,6 +646,7 @@ function Detail({
           Programme
         </a>
       </div>
+      {e.banner && <img className="showbanner" src={e.banner} alt="" />}
       <section className="detailgrid">
         <div>
           <span className="presssectiontag">{e.category}</span>
@@ -509,6 +675,23 @@ function Detail({
         </div>
         <div className="bookingpanel">
           <h2>Book your pass</h2>
+          <div className="availability" aria-live="polite">
+            {e.tiers.map((t) => (
+              <div key={t.name}>
+                <span>
+                  {t.name} · {cash(t.price, e.currency)}
+                  {t.group > 1 ? " / " + t.group + " people" : ""}
+                </span>
+                <b>
+                  {t.available == null
+                    ? ""
+                    : t.available
+                      ? t.available + " left"
+                      : "Sold out"}
+                </b>
+              </div>
+            ))}
+          </div>
           {account ? (
             <form
               onSubmit={(ev) => {
@@ -524,9 +707,13 @@ function Detail({
               </p>
               <label>
                 Pass type
-                <select value={name} onChange={(v) => T(v.target.value)}>
+                <select value={tier.name} onChange={(v) => T(v.target.value)}>
                   {e.tiers.map((t) => (
-                    <option key={t.name} value={t.name}>
+                    <option
+                      key={t.name}
+                      value={t.name}
+                      disabled={t.available === 0}
+                    >
                       {t.name} — {cash(t.price, e.currency)}
                     </option>
                   ))}
@@ -538,7 +725,7 @@ function Detail({
                   <input
                     type="number"
                     min={1}
-                    max={20}
+                    max={Math.min(20, tier.available ?? 20)}
                     value={qty}
                     onChange={(v) => Q(Number(v.target.value))}
                   />
@@ -577,6 +764,27 @@ function Detail({
                   </div>
                 ),
               )}
+              {tier.price > 0 && !e.acceptsUpi && gateway === false && (
+                <p role="status">
+                  Online payment is unavailable. Contact the organizer.
+                </p>
+              )}
+              {e.acceptsUpi && tier.price > 0 && (
+                <label>
+                  Payment method
+                  <select
+                    value={method}
+                    onChange={(e) => Method(e.target.value)}
+                  >
+                    <option value="upi">
+                      Direct UPI · verified by organizer
+                    </option>
+                    {gateway && (
+                      <option value="gateway">Card via Stripe</option>
+                    )}
+                  </select>
+                </label>
+              )}
               <div className="booktotal">
                 <span>
                   {qty * tier.group}{" "}
@@ -586,7 +794,14 @@ function Detail({
               </div>
               <button
                 className="pressbtn yellow"
-                disabled={busy || qty < 1 || qty > 20 || !Number.isInteger(qty)}
+                disabled={
+                  busy ||
+                  (tier.price > 0 && !e.acceptsUpi && gateway === false) ||
+                  qty < 1 ||
+                  qty > (tier.available ?? 20) ||
+                  qty > 20 ||
+                  !Number.isInteger(qty)
+                }
                 type="submit"
               >
                 {busy
@@ -621,6 +836,78 @@ function Detail({
         </div>
       </section>
     </>
+  );
+}
+function UpiTransfer({
+  row: r,
+  refresh,
+}: {
+  row: Booking;
+  refresh: () => Promise<void>;
+}) {
+  const [error, setError] = useState(""),
+    [busy, setBusy] = useState(false);
+  if (r.state !== "reserved")
+    return (
+      <p>
+        {r.review_note || "The payment window has closed."} If debited, contact
+        the organizer with booking {r.id}. Do not pay again.
+      </p>
+    );
+  if (r.upi_ref)
+    return (
+      <p>
+        Reference {r.upi_ref} is awaiting bank verification. Do not pay again.
+        Keep booking number {r.id}.
+      </p>
+    );
+  if (!r.upi_uri) return <p>Contact the organizer for payment support.</p>;
+  return (
+    <div className="banktransfer">
+      <QR value={r.upi_uri} size={212} />
+      <div>
+        <h3>Pay {cash(r.quantity * r.unit_price, r.currency)} once</h3>
+        <p>
+          Check {new URL(r.upi_uri).searchParams.get("pa")} in your UPI app.
+          Submit the bank reference by {new Date(r.expires_at).toLocaleString()}
+          . Tickets are issued after the organizer checks the credit.
+        </p>
+        <a className="presslink" href={r.upi_uri}>
+          Open UPI app ↗
+        </a>
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setBusy(true);
+            try {
+              await api("/portal/upi-reference", {
+                id: r.id,
+                reference: new FormData(e.currentTarget).get("reference"),
+              });
+              await refresh();
+            } catch (err: any) {
+              setError(err.message);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <label>
+            12-digit UPI bank reference
+            <input
+              required
+              pattern="[0-9]{12}"
+              inputMode="numeric"
+              name="reference"
+            />
+          </label>
+          <button disabled={busy} className="pressbtn yellow">
+            Submit for verification
+          </button>
+        </form>
+        {error && <p role="alert">{error}</p>}
+      </div>
+    </div>
   );
 }
 function Wallet({
@@ -745,7 +1032,11 @@ function Wallet({
                     ? "Payment confirmed"
                     : r.state === "expired"
                       ? "Expired"
-                      : "Awaiting payment"}
+                      : r.state === "rejected"
+                        ? "Payment declined"
+                        : r.upi_ref
+                          ? "Awaiting bank review"
+                          : "Awaiting payment"}
                 </small>
                 <h3>{r.name}</h3>
                 <span>
@@ -766,7 +1057,9 @@ function Wallet({
                     <div className="passgrid">
                       {r.passes.map((p, i) => (
                         <div className="passholder" key={p.id}>
-                          {p.assigned ? (
+                          {p.voided ? (
+                            <p>Pass withdrawn</p>
+                          ) : p.assigned ? (
                             <div className="passtile">
                               <Check size={22} />
                               <b>Pass {i + 1}</b>
@@ -875,6 +1168,8 @@ function Wallet({
                       </a>
                     )}
                   </>
+                ) : r.provider === "upi" ? (
+                  <UpiTransfer row={r} refresh={refresh} />
                 ) : r.provider === "demo" && r.state === "reserved" ? (
                   <>
                     <p>
@@ -905,7 +1200,26 @@ function Wallet({
                       Your passes appear here when the payment provider confirms
                       payment.
                     </p>
-                    {r.checkout_url && (
+                    {r.provider === "stripe" && (
+                      <button
+                        disabled={!!busy}
+                        className="pressbtn"
+                        onClick={async () => {
+                          B(r.id);
+                          try {
+                            await api("/portal/reconcile", { id: r.id });
+                            await refresh();
+                          } catch (err: any) {
+                            E(err.message);
+                          } finally {
+                            B("");
+                          }
+                        }}
+                      >
+                        Check payment status
+                      </button>
+                    )}
+                    {r.checkout_url && +new Date(r.expires_at) > Date.now() && (
                       <a className="pressbtn yellow" href={r.checkout_url}>
                         Open payment checkout <ArrowUpRight size={16} />
                       </a>
@@ -1018,7 +1332,7 @@ export function Programme() {
     load();
   }, []);
   useEffect(() => {
-    if (!home || !loaded) return;
+    if ((!home && route !== "event" && route !== "e") || !loaded) return;
     let version = 0;
     const refresh = () => {
       if (document.hidden || !navigator.onLine) return;
@@ -1031,10 +1345,52 @@ export function Programme() {
           /* Keep the last successful programme during an outage. */
         });
     };
+    const syncAvailability = () => {
+      if (document.hidden || !navigator.onLine) return;
+      const current = ++version;
+      loadApi("/portal/availability")
+        .then((rows: Show[]) => {
+          if (current !== version) return;
+          const index = new Map(
+            rows.map((r) => [r.tenant_id + "/" + r.id, r.tiers]),
+          );
+          V((old) =>
+            old
+              .filter((e) => index.has(e.tenant_id + "/" + e.id))
+              .map((e) => ({
+                ...e,
+                tiers: index.get(e.tenant_id + "/" + e.id)!,
+              })),
+          );
+        })
+        .catch(() => {});
+    };
+    // Poll as a fallback for missed events, time-based expiry and multiple Node processes.
+    const timer = setInterval(syncAvailability, 15000);
+    const source =
+      typeof EventSource === "function"
+        ? new EventSource("/api/portal/live")
+        : null;
+    let scheduled: number | undefined,
+      full = false;
+    if (source)
+      source.onmessage = (event) => {
+        full ||= event.data === "programme";
+        if (scheduled !== undefined) return;
+        scheduled = window.setTimeout(() => {
+          scheduled = undefined;
+          if (full) refresh();
+          else syncAvailability();
+          full = false;
+        }, 350);
+      };
     document.addEventListener("visibilitychange", refresh);
     window.addEventListener("online", refresh);
     return () => {
       version++;
+      clearInterval(timer);
+      clearTimeout(scheduled);
+      source?.close();
       document.removeEventListener("visibilitychange", refresh);
       window.removeEventListener("online", refresh);
     };
@@ -1051,7 +1407,9 @@ export function Programme() {
     const t = setInterval(beat, 20000);
     return () => clearInterval(t);
   }, [account?.id]);
-  const event = events.find((e) => e.tenant_id === tenant && e.id === id);
+  const event = events.find((e) =>
+    route === "e" ? e.slug === tenant : e.tenant_id === tenant && e.id === id,
+  );
   return (
     <main className="press">
       <div className="pressframe">
@@ -1083,8 +1441,15 @@ export function Programme() {
             reload={load}
             events={events}
           />
-        ) : route === "event" ? (
-          event ? (
+        ) : route === "event" || route === "e" ? (
+          event && !event.tiers.length ? (
+            <section className="press-empty">
+              <h2>{event.name}</h2>
+              <p>{event.description}</p>
+              <p>Booking is closed.</p>
+              <a href="/#programme">Return to the programme</a>
+            </section>
+          ) : event ? (
             <Detail event={event} account={account} onAuth={load} demo={demo} />
           ) : (
             <div className="press-empty">

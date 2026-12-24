@@ -935,4 +935,121 @@
 .businessstrip[role="status"] p {
   padding: 12px;
 }
-.eventname .show-intro{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font:400 14px/1.4 "DM Sans",sans-serif;max-width:56ch;margin:6px 0;overflow-wrap:anywhere}
+.eventname .show-intro {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font:
+    400 14px/1.4 "DM Sans",
+    sans-serif;
+  max-width: 56ch;
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+.press .showbanner {
+  width: 100%;
+  max-height: clamp(170px, 32vw, 510px);
+  object-fit: cover;
+  border-block: 2px solid var(--ink);
+}
+.press .eventdesc {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.customheadline {
+  display: block;
+  max-width: 11ch;
+  font-size: 0.78em;
+  line-height: 0.96;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.postertext {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.press .edition {
+  flex-wrap: wrap;
+}
+.postertext .edition span {
+  background: var(--yellow);
+}
+.promotion {
+  margin: 0;
+  background: var(--ink);
+  color: var(--paper);
+  border-block: 1px solid var(--ink);
+}
+.promotion img,
+.promotion video {
+  display: block;
+  width: 100%;
+  max-height: 60vh;
+  object-fit: contain;
+}
+.promotion figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 15px;
+  padding: 12px 4%;
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.promotion small {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--yellow);
+}
+.availability {
+  border-block: 1px solid currentColor;
+  margin-block: 18px;
+  padding-block: 8px;
+}
+.availability > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+  padding-block: 6px;
+  overflow-wrap: anywhere;
+}
+.availability b {
+  flex-shrink: 0;
+}
+.banktransfer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 22px;
+  overflow-wrap: anywhere;
+}
+.banktransfer > div {
+  flex: 1 1 245px;
+}
+.banktransfer form {
+  display: grid;
+  gap: 10px;
+  margin-top: 18px;
+}
+.banktransfer input {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 10px;
+  border: 1px solid var(--ink);
+}
+@media (max-width: 600px) {
+  .press .eventprice small {
+    white-space: normal;
+  }
+  .banktransfer {
+    justify-content: center;
+  }
+  .postertext .customheadline {
+    font-size: 0.67em;
+  }
+}

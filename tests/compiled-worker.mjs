@@ -87,10 +87,10 @@ try {
   ]);
   for (const response of responses) {
     assert.equal(response.status, 200);
-    assert.deepEqual(
-      (await response.json()).events.map((e) => e.name),
-      ["Public event"],
-    );
+    const { events } = await response.json();
+    assert.deepEqual(events.map((e) => e.name), ["Public event"]);
+    assert.deepEqual(events[0].tiers, []);
+    assert.match(events[0].slug, /^public-event--[a-f0-9]{12}$/);
   }
   console.log(
     "Durable Object readiness, maintenance and programme isolation passed",

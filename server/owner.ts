@@ -1,6 +1,9 @@
-import { monthlyContract } from "../shared/workspacePlans";
+import { agreements } from "./agreements";
+import { editor } from "./homepage";
+import { annualPrice, monthlyContract } from "../shared/workspacePlans";
 import { protect, reveal, checkPassword } from "./crypto";
 import { limited } from "./security";
+import { eventOffice } from "./studio";
 import { Router } from "express";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
@@ -26,6 +29,7 @@ const planSchema = z.object({
   name: z.enum(plans),
   monthly: fee,
   annual: fee,
+  discount: z.number().min(0).max(100).nullable().default(null),
   trialDays: fee.max(365),
   features,
   limits: z.object({
@@ -48,6 +52,23 @@ owner.use((_req, res, next) => {
     return res.status(403).json({ error: "Platform access required" });
   next();
 });
+owner.use(editor);
+owner.use("/organizers/:tenant", async (req, res, next) => {
+  const [tenant] = await query.find("tenants", { id: req.params.tenant });
+  if (!tenant) throw Error("Business unavailable");
+  const actor = res.locals.user;
+  res.locals.platformActor = actor;
+  res.locals.user = {
+    ...actor,
+    tenant_id: tenant.id,
+    id: actor.tenant_id + "/" + actor.id,
+    agency: false,
+  };
+  res.locals.tenant = tenant;
+  next();
+});
+owner.use("/organizers/:tenant/agreements", agreements());
+owner.use("/organizers/:tenant", eventOffice());
 const resources: Record<string, string> = {
   notifications: "email message created_at",
   staff: "tenant_id id name role email department last_login last_seen agency",
@@ -251,6 +272,8 @@ owner.get("/overview", async (req, res) => {
 });
 owner.post("/plan", async (req, res) => {
   const plan = planSchema.parse(req.body);
+  if (plan.discount != null)
+    plan.annual = fee.parse(annualPrice(plan.monthly, plan.discount));
   const actor = res.locals.user;
   await transaction(null, async (q) => {
     await q.change("plans", { name: plan.name }, { $set: plan }, true);
@@ -267,6 +290,9 @@ owner.post("/business", async (req, res) => {
       features,
       status: z.enum(["active", "suspended", "archived"]),
       monthly_fee: fee,
+      contract: z.string().trim().max(100).optional(),
+      billing_cycle: z.enum(["monthly", "yearly"]).optional(),
+      annual_discount: z.number().min(0).max(100).optional(),
       google_extras: z
         .number()
         .int()

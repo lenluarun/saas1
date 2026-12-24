@@ -1,3 +1,10 @@
+import {
+  Agreements,
+  ListingEditor,
+  type Listing,
+  Review,
+  UpiSettings,
+} from "./Platform";
 import { Share } from "./Share";
 import {
   billAmount,
@@ -588,95 +595,8 @@ export function Billing() {
     </>
   );
 }
-type Listing = {
-  id: string;
-  name: string;
-  venue: string;
-  published: boolean;
-  category: string;
-  description: string;
-  cover: string;
-};
-function ListingEditor({ r, done }: { r: Listing; done: () => Promise<void> }) {
-  const [poster, Poster] = useState(r.cover || "hall");
-  const [err, E] = useState(""),
-    { close, notice } = useWS();
-  return (
-    <>
-      <h2>{r.name}</h2>
-      <form
-        className="form"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const f = new FormData(e.currentTarget);
-          try {
-            await api("/studio/listings", {
-              id: r.id,
-              category: f.get("category"),
-              cover: poster,
-              description: f.get("description"),
-              published: f.has("published"),
-            });
-            await done();
-            close();
-            notice("Programme updated");
-          } catch (e) {
-            E((e as Error).message);
-          }
-        }}
-      >
-        <label>
-          Category
-          <input
-            required
-            name="category"
-            defaultValue={r.category || "Events"}
-          />
-        </label>
-        <label>
-          Event description
-          <textarea name="description" defaultValue={r.description || ""} />
-        </label>
-        <label>
-          Event poster (PNG, JPEG or WebP, up to 650 KB)
-          <input
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            onChange={async (e) => {
-              const f = e.target.files?.[0];
-              if (!f) return;
-              if (f.size > 650000) {
-                E("Choose an image under 650 KB");
-                return;
-              }
-              const reader = new FileReader();
-              reader.onload = () => {
-                Poster(String(reader.result));
-                E("");
-              };
-              reader.readAsDataURL(f);
-            }}
-          />
-          {poster.startsWith("data:") && (
-            <img width="180" src={poster} alt="Poster preview" />
-          )}
-        </label>
-        <label className="check">
-          <input
-            type="checkbox"
-            name="published"
-            defaultChecked={r.published}
-          />
-          Publish on the booking website
-        </label>
-        {err && <p className="error">{err}</p>}
-        <button className="btn primary">Save listing</button>
-      </form>
-    </>
-  );
-}
 export function BookingOffice() {
-  const { d, go, modal, refresh } = useWS(),
+  const { d, go, modal, refresh, close } = useWS(),
     [list, L] = useState<Listing[]>([]),
     [orders, O] = useState<any[]>([]),
     [err, E] = useState("");
@@ -692,8 +612,16 @@ export function BookingOffice() {
       E((e as Error).message);
     }
   };
+  const fullOwner =
+    d.user.role === "owner" &&
+    (d.user.department || "all") === "all" &&
+    !(d.user as any).support;
   useEffect(() => {
     load();
+    const interval = setInterval(() => {
+      if (!document.hidden) void load();
+    }, 15000);
+    return () => clearInterval(interval);
   }, [d.sync]);
   return (
     <>
@@ -709,6 +637,18 @@ export function BookingOffice() {
         </button>
       </Head>
       {err && <p className="error">{err}</p>}
+      {fullOwner && (
+        <>
+          <UpiSettings
+            base="/studio"
+            settings={(d.tenant as any).event_upi}
+            done={async () => {
+              await refresh();
+            }}
+          />
+          <Agreements />
+        </>
+      )}
       <section className="card">
         <CardHead title="Event listings" />
         {list.map((r) => (
@@ -718,6 +658,17 @@ export function BookingOffice() {
               <small>
                 {r.venue} · {r.published ? "Published" : "Private"}
               </small>
+              {r.published && (
+                <a href={"/e/" + r.slug} target="_blank" rel="noreferrer">
+                  /e/{r.slug} ↗
+                </a>
+              )}
+              {r.tiers?.map((t) => (
+                <small key={t.name}>
+                  {t.name} · {t.sold} issued · {t.held} held · {t.available}{" "}
+                  passes left
+                </small>
+              ))}
             </div>
             <button
               className="btn"
@@ -727,6 +678,7 @@ export function BookingOffice() {
                     r={r}
                     done={async () => {
                       await load();
+                      close();
                       void refresh().catch(() => {});
                     }}
                   />,
@@ -766,7 +718,12 @@ export function BookingOffice() {
                     <td>
                       {r.quantity} × {r.tier}
                     </td>
-                    <td>{r.state}</td>
+                    <td>
+                      {r.provider} · {r.state}
+                      {fullOwner && (
+                        <Review row={r} base="/studio" done={load} />
+                      )}
+                    </td>
                     <td>{format(r.total, r.currency)}</td>
                   </tr>
                 ))}

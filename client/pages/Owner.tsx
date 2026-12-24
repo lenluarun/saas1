@@ -1,6 +1,7 @@
 import {
   googleAllowance,
   googleExtraPrice,
+  annualPrice,
   monthlyContract,
 } from "../../shared/workspacePlans";
 import { useEffect, useState } from "react";
@@ -25,6 +26,7 @@ import {
 } from "lucide-react";
 import { api, loadApi } from "../offline";
 import Security from "./Security";
+import { HomepageEditor, OrganizerOffice } from "./Platform";
 import "./owner.css";
 const reports: Record<string, string> = {
   notifications: "notifications",
@@ -91,6 +93,8 @@ const groups: [string, [string, string, any][]][] = [
   [
     "Events",
     [
+      ["organizers", "Organizer controls", Building2],
+      ["homepage", "Homepage & ads", FileText],
       ["events", "All events", Ticket],
       ["bookings", "Bookings", Ticket],
       ["tickets", "Tickets", Ticket],
@@ -232,7 +236,8 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
     const section =
       tab === "settings" || tab === "businesses"
         ? tab
-        : reports[tab] || tab === "subscriptions"
+        : reports[tab] ||
+            ["subscriptions", "organizers", "homepage"].includes(tab)
           ? "directory"
           : "dashboard";
     let live = true;
@@ -429,6 +434,10 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
             <Security />
           ) : !data ? (
             !overviewError && <p role="status">Loading platform records…</p>
+          ) : tab === "homepage" ? (
+            <HomepageEditor />
+          ) : tab === "organizers" ? (
+            <OrganizerOffice tenants={data.tenants} />
           ) : tab === "settings" ? (
             <>
               <div className="bm-grid">
@@ -548,6 +557,7 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                       id: edit.id,
                       features: collect(f),
                       monthly_fee: Math.round(+fields.monthly_fee * 100),
+                      annual_discount: Number(fields.annual_discount || 0),
                       google_extras: Number(fields.google_extras || 0),
                       paymentConfirmed: f.has("paymentConfirmed"),
                       expires: fields.expires
@@ -634,6 +644,36 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                           required
                         />
                       </label>
+                      <label>
+                        Contract name
+                        <input
+                          name="contract"
+                          defaultValue={edit.contract || ""}
+                          maxLength={100}
+                          placeholder="Optional negotiated plan"
+                        />
+                      </label>
+                      <label>
+                        Billing period
+                        <select
+                          name="billing_cycle"
+                          defaultValue={edit.billing_cycle || "monthly"}
+                        >
+                          <option value="monthly">Monthly</option>
+                          <option value="yearly">Yearly</option>
+                        </select>
+                      </label>
+                      <label>
+                        Contract yearly discount (%)
+                        <input
+                          name="annual_discount"
+                          type="number"
+                          min="0"
+                          max="100"
+                          step=".01"
+                          defaultValue={edit.annual_discount ?? 0}
+                        />
+                      </label>
                       {(edit.chosenPlan ?? edit.plan) === "Growth" && (
                         <fieldset className="form">
                           <legend>Google Workspace add-ons</legend>
@@ -713,6 +753,9 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                             name,
                             plan,
                             monthly_fee,
+                            billing_cycle,
+                            annual_discount,
+                            contract,
                             google_extras = 0,
                             status,
                             volume,
@@ -721,7 +764,12 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                             plan,
                             monthly_fee,
                             google_extras,
+                            billing_cycle,
+                            annual_discount,
+                            contract,
                             total_monthly: monthlyContract({
+                              billing_cycle,
+                              annual_discount,
                               plan,
                               monthly_fee,
                               google_extras,
@@ -742,7 +790,17 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                     <div>
                       <h3>{t.name}</h3>
                       <small>
-                        {t.plan} · {money(monthlyContract(t))} / month ·{" "}
+                        {t.contract || t.plan} · {money(monthlyContract(t))} /
+                        month ·{" "}
+                        {t.billing_cycle === "yearly" &&
+                          "Base " +
+                            money(
+                              annualPrice(
+                                t.monthly_fee,
+                                t.annual_discount || 0,
+                              ),
+                            ) +
+                            " / year · "}
                         {t.status}
                         {t.plan === "Growth" &&
                           t.google_extras > 0 &&
@@ -805,6 +863,10 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                     features: collect(f),
                     monthly: Math.round(Number(f.get("monthly")) * 100),
                     annual: Math.round(Number(f.get("annual")) * 100),
+                    discount:
+                      f.get("discount") === ""
+                        ? null
+                        : Number(f.get("discount")),
                     trialDays: Number(f.get("trialDays")),
                     limits: Object.fromEntries(
                       limits.map((k) => [
@@ -842,6 +904,42 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                     </label>
                   ))}
                 </div>
+                <label>
+                  Yearly discount (%)
+                  <input
+                    name="discount"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step=".01"
+                    defaultValue={selected?.discount ?? ""}
+                    placeholder="Leave blank to use the annual price"
+                    onInput={(e) => {
+                      const form = e.currentTarget.form!;
+                      const annual = form.elements.namedItem(
+                        "annual",
+                      ) as HTMLInputElement;
+                      annual.required = !e.currentTarget.value;
+                      if (e.currentTarget.value)
+                        annual.value = String(
+                          annualPrice(
+                            Math.round(
+                              +(
+                                form.elements.namedItem(
+                                  "monthly",
+                                ) as HTMLInputElement
+                              ).value * 100,
+                            ),
+                            +e.currentTarget.value,
+                          ) / 100,
+                        );
+                    }}
+                  />
+                </label>
+                <small>
+                  When set, the discount overrides the annual price and applies
+                  to 12 monthly payments.
+                </small>
                 {flags(selected)}
                 <button className="gold">Save plan</button>
               </form>

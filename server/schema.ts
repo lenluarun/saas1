@@ -1,5 +1,8 @@
 import type { Db } from "mongodb";
 export const keys: Record<string, string[]> = {
+  agreements: ["tenant_id id"],
+  homepage: ["id"],
+  promotions: ["id"],
   tenants: ["id", "slug"],
   staff: ["tenant_id id", "email"],
   invites: ["tenant_id id", "hash"],
@@ -36,6 +39,8 @@ export const keys: Record<string, string[]> = {
   branches: ["tenant_id id", "tenant_id name"],
 };
 const required: Record<string, string> = {
+  agreements: "title state version created_at",
+  promotions: "title placement position active mime",
   notifications: "email message created_at",
   tenants: "name features brand",
   staff: "name email role password",
@@ -126,6 +131,28 @@ export async function initialize(db: Db, preserveExistingValidators = false) {
           unique: true,
         });
   }
+  await db
+    .collection("event_listings")
+    .createIndex({ slug: 1 }, { unique: true, sparse: true });
+  for (const field of ["checkout_id", "verified_upi"])
+    await db
+      .collection("bookings")
+      .createIndex(
+        { [field]: 1 },
+        {
+          unique: true,
+          partialFilterExpression: { [field]: { $type: "string" } },
+        },
+      );
+  await db
+    .collection("bookings")
+    .createIndex({ state: 1, provider: 1, checked_at: 1 });
+  await db
+    .collection("promotions")
+    .createIndex({ active: 1, placement: 1, position: 1 });
+  await db
+    .collection("agreements")
+    .createIndex({ tenant_id: 1, updated_at: -1 });
   for (const table of ["sessions", "limits", "password_resets", "invites"])
     await db
       .collection(table)

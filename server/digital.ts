@@ -1,3 +1,4 @@
+import { bookingMaintenance } from "./bookings";
 import { renderPdf } from "./pdf";
 import { billAmount } from "../shared/model";
 import express from "express";
@@ -155,6 +156,7 @@ export async function expirePaidBills() {
 }
 export async function billMaintenance() {
   await expirePaidBills();
+  await bookingMaintenance();
   const pending = await query.find(
     "bills",
     { paid_at: null, gateway_id: { $ne: null } },
