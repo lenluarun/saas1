@@ -1,3 +1,4 @@
+import { bookingUpgrade, upgradeBookings } from "../deploy/booking-upgrade";
 import { DurableObject } from "cloudflare:workers";
 import { handleAsNodeRequest } from "cloudflare:node";
 import { createDatabaseScope, database } from "../server/db";
@@ -56,6 +57,12 @@ export class Application extends DurableObject<Env> {
     }
     app.locals.media = this.env.MEDIA;
     return handleAsNodeRequest(3001, request);
+  }
+  async upgradeBookings() {
+    return this.withDatabase(async () => {
+      await this.ensureReady();
+      await upgradeBookings(database());
+    });
   }
   async runJobs() {
     return this.withDatabase(async () => {
@@ -153,7 +160,27 @@ export default {
   async scheduled(_controller, env) {
     await env.JOBS.send({ type: "maintenance" });
   },
-  async queue(_batch, env) {
-    await api(env).runJobs();
+  async queue(batch, env) {
+    // Only an explicit private queue message for this deployed release can
+    // run the bounded migration. No HTTP, startup or scheduled trigger.
+    let maintenance = false;
+    for (const message of batch.messages) {
+      const job = message.body as { type?: string; release?: string } | null;
+      if (job?.type !== bookingUpgrade) {
+        maintenance = true;
+        continue;
+      }
+      if (job.release && job.release === process.env.RELEASE) {
+        try {
+          await api(env).upgradeBookings();
+        } catch (error) {
+          console.error("Booking upgrade failed", databaseFailure(error));
+          message.retry();
+          continue;
+        }
+      }
+      message.ack();
+    }
+    if (maintenance) await api(env).runJobs();
   },
 } satisfies ExportedHandler<Env>;

@@ -19,6 +19,7 @@ const mf = new Miniflare(
         bindings: {
           NODE_ENV: "production",
           EDGE_RUNTIME: "1",
+          RELEASE: "local-release",
           EDGE_LOCAL: "1",
           MONGODB_URI: uri,
           MONGODB_DB: name,
@@ -189,6 +190,29 @@ try {
   console.log(
     "Durable Object readiness, maintenance and programme isolation passed",
   );
+  const worker = await mf.getWorker("lenlu-bm");
+  const upgrade = (release) =>
+    worker.queue("lenlu-bm-jobs", [
+      {
+        id: randomUUID(),
+        timestamp: new Date(),
+        attempts: 1,
+        body: { type: "booking-indexes-v1", release },
+      },
+    ]);
+  await upgrade("different-release");
+  assert.equal(await db.collection("maintenance_history").countDocuments(), 0);
+  const result = await upgrade("local-release");
+  assert.equal(result.outcome, "ok");
+  const upgraded = await db.collection("maintenance_history").findOne({});
+  assert.equal(upgraded?.repaired.length, 6);
+  assert.equal(
+    (await db.collection("bookings").indexes()).filter(
+      (i) => i.unique && i.partialFilterExpression,
+    ).length,
+    2,
+  );
+  console.log("Private, release-bound index upgrade passed");
   await db.collection("products").insertMany([
     { tenant_id: id, id: "qa", name: "product", stock: 10 },
     { tenant_id: "other", name: "other" },
@@ -201,7 +225,6 @@ try {
     paid_at: new Date(Date.now() - 61 * 86400000),
   });
   await new Promise((resolve) => setTimeout(resolve, 35000));
-  const worker = await mf.getWorker("lenlu-bm");
   const scheduled = await worker.scheduled({ cron: "* * * * *" });
   assert.equal(scheduled.outcome, "ok");
   const archived = { tenant_id: id, id: "expired" };

@@ -62,13 +62,18 @@ const required: Record<string, string> = {
   limits: "expires",
   login_history: "created_at",
 };
-export async function initialize(db: Db, preserveExistingValidators = false) {
+async function ensureCollections(
+  db: Db,
+  tables: string[],
+  preserveExistingValidators: boolean,
+) {
   const existing = new Set(
     (await db.listCollections({}, { nameOnly: true }).toArray()).map(
       (x) => x.name,
     ),
   );
-  for (const [table, unique] of Object.entries(keys)) {
+  for (const table of tables) {
+    const unique = keys[table];
     const fields = [
       ...new Set(
         [...unique, required[table] || ""].join(" ").split(" ").filter(Boolean),
@@ -131,19 +136,20 @@ export async function initialize(db: Db, preserveExistingValidators = false) {
           unique: true,
         });
   }
+}
+
+async function eventIndexes(db: Db) {
   await db
     .collection("event_listings")
     .createIndex({ slug: 1 }, { unique: true, sparse: true });
   for (const field of ["checkout_id", "verified_upi"])
-    await db
-      .collection("bookings")
-      .createIndex(
-        { [field]: 1 },
-        {
-          unique: true,
-          partialFilterExpression: { [field]: { $type: "string" } },
-        },
-      );
+    await db.collection("bookings").createIndex(
+      { [field]: 1 },
+      {
+        unique: true,
+        partialFilterExpression: { [field]: { $type: "string" } },
+      },
+    );
   await db
     .collection("bookings")
     .createIndex({ state: 1, provider: 1, checked_at: 1 });
@@ -153,6 +159,22 @@ export async function initialize(db: Db, preserveExistingValidators = false) {
   await db
     .collection("agreements")
     .createIndex({ tenant_id: 1, updated_at: -1 });
+}
+
+// Only the booking upgrade uses this subset. Leave all existing validators,
+// other collections and independently managed indexes alone.
+export async function upgradeBookingSchema(db: Db) {
+  await ensureCollections(
+    db,
+    ["agreements", "homepage", "promotions", "invites"],
+    true,
+  );
+  await eventIndexes(db);
+}
+
+export async function initialize(db: Db, preserveExistingValidators = false) {
+  await ensureCollections(db, Object.keys(keys), preserveExistingValidators);
+  await eventIndexes(db);
   for (const table of ["sessions", "limits", "password_resets", "invites"])
     await db
       .collection(table)

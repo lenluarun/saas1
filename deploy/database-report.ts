@@ -78,18 +78,25 @@ export async function databaseReport(db: Db) {
       : [];
     for (const field of fields) {
       const found = indexes.some((index) => {
-        if (Object.keys(index.key).join(" ") !== field) return false;
+        if (
+          Object.keys(index.key).join(" ") !== field ||
+          Object.values(index.key).some((direction) => direction !== 1)
+        )
+          return false;
         if (field === "expires")
           return (
             index.expireAfterSeconds === 0 && !index.partialFilterExpression
           );
         if (!index.unique) return false;
         if (table === "bookings")
-          return index.partialFilterExpression?.[field]?.$type === "string";
+          return (
+            JSON.stringify(index.partialFilterExpression) ===
+            JSON.stringify({ [field]: { $type: "string" } })
+          );
         return (
           !index.partialFilterExpression &&
-          ((field !== "username" && table !== "event_listings") ||
-            !!index.sparse)
+          !!index.sparse ===
+            (field === "username" || table === "event_listings")
         );
       });
       if (!found) missingIndexes.push(table + "." + field.replaceAll(" ", "+"));

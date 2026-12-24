@@ -141,16 +141,14 @@ test("privately reissuing verified owners is atomic, rejects unsafe rosters and 
   await db
     .collection("installation")
     .insertOne({ kind: "fresh", state: "verified", owner });
-  await db
-    .collection("tenants")
-    .insertMany(
-      roster.map((r) => ({
-        id: r.tenant_id,
-        status: "active",
-        name: r.name,
-        slug: r.tenant_id,
-      })),
-    );
+  await db.collection("tenants").insertMany(
+    roster.map((r) => ({
+      id: r.tenant_id,
+      status: "active",
+      name: r.name,
+      slug: r.tenant_id,
+    })),
+  );
   const expires = new Date(Date.now() + 3600000);
   await db.collection("sessions").insertMany([
     { kind: "staff", expires },
@@ -211,4 +209,104 @@ test("privately reissuing verified owners is atomic, rejects unsafe rosters and 
     2,
   );
   await assert.rejects(installOwners(db, id, roster, hashes), /not empty/);
+});
+
+test("booking upgrade preserves invites, rejects duplicates and verifies all six indexes on repeat deliveries", async (t) => {
+  const { upgradeBookings } = await import("../deploy/booking-upgrade");
+  const client = new MongoClient(
+    process.env.MONGODB_TEST_URI || "mongodb://127.0.0.1:27017/?replicaSet=rs0",
+  );
+  const db = client.db("lenlu_test_" + randomUUID().replaceAll("-", ""));
+  t.after(async () => {
+    await db.dropDatabase();
+    await client.close();
+  });
+  await assert.rejects(upgradeBookings(db), /Verify/);
+  assert.deepEqual(await db.listCollections().toArray(), []);
+  const owner = new ObjectId();
+  await db
+    .collection("installation")
+    .insertOne({ kind: "fresh", state: "verified", owner });
+  await db
+    .collection("staff")
+    .insertOne({
+      _id: owner,
+      tenant_id: "platform",
+      id: "owner",
+      email: "owner@example.invalid",
+      ...platformOwner,
+    });
+  await db
+    .collection("tenants")
+    .insertOne({ id: "platform", status: "active", slug: "platform" });
+  const invites = db.collection("invites");
+  const original = ["a", "b"].map((id, i) => ({
+    _id: new ObjectId(),
+    tenant_id: "platform",
+    id,
+    hash: "hash-" + id,
+    used: !!i,
+    expires: new Date(i ? Date.now() + 86400000 : 0),
+  }));
+  await invites.insertMany(original);
+  const listings = db.collection("event_listings");
+  await listings.insertMany([{ event_id: "a" }, { event_id: "b" }]);
+  const bookings = db.collection("bookings");
+  await bookings.insertMany([
+    { id: "a", checkout_id: "cs_1" },
+    { id: "b", checkout_id: "cs_1" },
+  ]);
+  await assert.rejects(upgradeBookings(db), { code: 11000 });
+  assert.equal(await bookings.countDocuments(), 2);
+  assert.equal(await invites.countDocuments(), 2);
+  assert.equal(await db.collection("maintenance_history").countDocuments(), 0);
+  await bookings.updateOne({ id: "b" }, { $set: { checkout_id: null } });
+  await bookings.insertOne({ id: "c", checkout_id: null });
+  for (let i = 0; i < 2; i++) {
+    const report = await upgradeBookings(db);
+    assert.deepEqual(
+      report.missingIndexes.filter((k) =>
+        /^(invites|event_listings|bookings)\./.test(k),
+      ),
+      [],
+    );
+    assert.deepEqual(
+      await db.collection("invite_archive").find().sort({ id: 1 }).toArray(),
+      original,
+    );
+    assert.equal(
+      await db.collection("maintenance_history").countDocuments(),
+      1,
+    );
+    assert.equal(await db.collection("staff").countDocuments(), 1);
+    assert.equal(await listings.countDocuments(), 2);
+  }
+  assert.equal(
+    (await invites.indexes()).find((i) => i.key.expires)?.expireAfterSeconds,
+    0,
+  );
+  await assert.rejects(
+    invites.insertOne({ tenant_id: "platform", id: "b", hash: "new" }),
+    { code: 11000 },
+  );
+  await assert.rejects(
+    invites.insertOne({ tenant_id: "another", id: "other", hash: "hash-b" }),
+    { code: 11000 },
+  );
+  await listings.updateOne({ event_id: "a" }, { $set: { slug: "opening" } });
+  await assert.rejects(
+    listings.updateOne({ event_id: "b" }, { $set: { slug: "opening" } }),
+    { code: 11000 },
+  );
+  await bookings.updateOne(
+    { id: "a" },
+    { $set: { verified_upi: "123456789012" } },
+  );
+  for (const update of [
+    { verified_upi: "123456789012" },
+    { checkout_id: "cs_1" },
+  ])
+    await assert.rejects(bookings.updateOne({ id: "b" }, { $set: update }), {
+      code: 11000,
+    });
 });
