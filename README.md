@@ -74,11 +74,15 @@ Owners can use Receipt studio to set company details, place of supply, support, 
 
 ### Business Google Workspace connection
 
-In Settings → Google Workspace, the business owner selects Sheets only or Sheets and email, verifies their password, and generates a private Google Apps Script. Run installLenlu in a new, unshared Apps Script project under the intended account within 15 minutes. Review the Google permissions for spreadsheets, Drive folder creation, external calls, scheduled triggers and optionally sending email. Each branch needs its own project. Never send the setup script to customers or publish the project.
+Free allows no new Google accounts. Starter and Growth include one, Professional includes three, Enterprise includes ten and Custom has no plan cap. The original, already paired MCP connection can continue on Free through its current expiry or until disconnection. Each new private setup reserves one slot for 15 minutes. Downgrading pauses newer connections beyond the plan allowance.
 
-The generated client uses a per-business token to call the stateless MCP endpoint at /api/workspace/mcp. It stores the one-year credential in Script Properties. Google authorization stays with the script owner. A new private folder contains one workbook with managed tabs and a summary. The primary records remain in MongoDB. Snapshots refresh about every 30 minutes, subject to quota and script runtime limits. Keep edits in separate tabs. Prices are in paise, product tax rates in basis points and ISO times in UTC. The export includes personal details and excludes usable ticket codes, credentials and private receipt URLs. Protect access to the workbook.
+On Growth, each additional account costs ₹500 per month, including for annual plans. Collect the payment separately. In **Owner → Businesses → Edit**, select Growth, enter the total paid extra accounts and confirm payment. The add-on is included in monthly contracted totals without changing the base price. Reducing the count pauses excess connections. Moving away from Growth clears the paid count.
 
-When enabled, the script polls for confirmed PDF emails every five minutes. It handles up to 20 per invocation within the account's daily allowance. A lost acknowledgement requires manual review before re-sending. Disconnect in Lenlu to revoke access, then run stopLenlu in the script project to remove its trigger. Disconnecting leaves existing spreadsheet copies under the owner's control.
+In Settings → Google Workspace, the business owner labels each account, selects Sheets only or Sheets and email, verifies their password, and generates a private Google Apps Script. Run installLenlu in a new, unshared Apps Script project under the intended account within 15 minutes. Review the Google permissions for spreadsheets, Drive folder creation, external calls, scheduled triggers and optionally sending email. Each branch needs its own project. Never send the setup script to customers or publish the project.
+
+The generated client uses a separate per-account, business-scoped token to call the stateless MCP endpoint at /api/workspace/mcp. It stores the one-year credential in Script Properties. Google authorization stays with the script owner. A new private folder contains one workbook with managed tabs and a summary. The primary records remain in MongoDB. Snapshots refresh about every 30 minutes, subject to quota and script runtime limits. Keep edits in separate tabs. Prices are in paise, product tax rates in basis points and ISO times in UTC. The export includes personal details and excludes usable ticket codes, credentials and private receipt URLs. Protect access to the workbook.
+
+When enabled, the script polls for confirmed PDF emails every five minutes. It handles up to 20 per invocation within the account's daily allowance. The first eligible mail account gets priority. A backup can claim unsent work on its next poll after quota exhaustion, a definite rejection or seven minutes of waiting. Without a backup the current MCP account continues polling. No connection borrows another business’s credentials. An ambiguous send or lost acknowledgement requires manual review before re-sending. Older scripts stop polling at zero quota and can use the waiting-time fallback. Disconnect in Lenlu to revoke access, then run stopLenlu in the script project to remove its trigger. Disconnecting leaves existing spreadsheet copies under the owner's control.
 
 ## Local development
 
@@ -186,7 +190,7 @@ Live provider accounts and physical tills, printers, scales and scanners require
 
 ## Ticket forms and entry
 
-New events are private. To show an eligible event on the homepage, open **Events → Booking office → Edit listing**, check **Publish on the booking website**, then select **Save listing**. Ended events drop out of the programme automatically.
+New events start private unless you choose **Publish on the homepage and open public bookings** during creation. To show an existing eligible event on the homepage, open **Events → Booking office → Edit listing**, check **Publish on the booking website**, then select **Save listing**. Ended events drop out of the programme automatically.
 
 In Events, create a pass tier and add up to 15 questions. Each pass has one holder and one set of answers, including group passes. Use Duplicate to reuse a form and its tiers with fresh dates. Delete event stops new reservations and hides the listing. Existing passes, payments and history remain available. Restore it under Deleted events and publish it again in Booking office when ready.
 
@@ -194,7 +198,7 @@ The printed ticket number comes from the ticket ID inside the signed QR. The num
 
 ## Pricing and inventory downloads
 
-The public Pricing page shows saved monthly and annual INR rates, trial days, features and limits from the owner’s subscription settings. A saved zero is displayed as ₹0. A plan without saved terms offers a contact link. After a save, other tabs in the same browser refresh automatically. Visible pricing pages check every 15 seconds and refresh when the tab becomes visible again.
+The public Pricing page has separate `/pricing/monthly` and `/pricing/yearly` views with saved INR rates, trial days, features and limits from the owner’s subscription settings. A saved zero is displayed as ₹0. A plan without saved terms offers a contact link. After a save, other tabs in the same browser refresh automatically. Visible pricing pages check every 15 seconds and refresh when the tab becomes visible again.
 
 In Inventory, use Download QR codes for the whole catalog, current results or checked rows. For a single product, open its QR menu. Download everything creates a ZIP with individual PNG and SVG codes, PNG price labels, a printable A4 sheet PDF and CSV, XLSX and JSON inventory data. The item code stays the same when prices change. Reprint labels after a price change. Files are generated in the browser from the current workspace without updating stock.
 

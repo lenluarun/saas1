@@ -312,8 +312,10 @@ export class Query {
     return this.aggregate("events", id ? { id } : {}, [
       { $sort: { starts_at: -1 } },
       this.join("tickets", "id", "event_id", "entries", "admit used_at"),
+      this.join("event_listings", "id", "event_id", "visibility", "published"),
       {
         $set: {
+          published: { $ifNull: [{ $first: "$visibility.published" }, false] },
           issued: { $sum: "$entries.admit" },
           admitted: {
             $sum: {
@@ -325,7 +327,7 @@ export class Query {
           },
         },
       },
-      { $unset: ["entries", "_id"] },
+      { $unset: ["entries", "visibility", "_id"] },
     ]);
   }
   async orders() {
@@ -718,13 +720,34 @@ export class Query {
       ...map.get(t.id),
     }));
   }
-  async revokeGoogleJobs() {
+  async googleSubscription() {
+    if (!this.tenant || !this.session)
+      throw Error("Tenant transaction required");
+    return database()
+      .collection("tenants")
+      .findOne(
+        { id: this.tenant },
+        { session: this.session, projection: { plan: 1, google_extras: 1 } },
+      );
+  }
+  async revokeGoogleJobs(accountId: string, lastSender: boolean) {
     if (!this.tenant || !this.session)
       throw Error("Tenant transaction required");
     await database()
       .collection("outbox")
       .updateMany(
-        this.where("outbox", { state: { $in: ["google", "leased"] } }),
+        this.where("outbox", {
+          kind: "Email",
+          ...(lastSender
+            ? { state: { $in: ["google", "leased"] } }
+            : {
+                state: "leased",
+                googleSender:
+                  accountId === "original"
+                    ? { $in: [null, "original"] }
+                    : accountId,
+              }),
+        }),
         {
           $set: {
             state: "failed",

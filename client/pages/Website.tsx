@@ -134,6 +134,7 @@ export default function Website({ route }: { route: string }) {
   const [title, sections] = pages[route],
     plan = new URLSearchParams(location.search).get("plan"),
     [msg, M] = useState("");
+  if (route === "pricing") return <Pricing />;
   return (
     <main className="bm-security" style={{ width: "min(820px,92%)" }}>
       <a href="/">← Lenlu BM</a>
@@ -148,7 +149,6 @@ export default function Website({ route }: { route: string }) {
       >
         {title}
       </h1>
-      {route === "pricing" && <Pricing />}
       {sections.map(([name, body, path]) => (
         <section key={name}>
           <h3>{name}</h3>
@@ -185,11 +185,17 @@ export default function Website({ route }: { route: string }) {
               <textarea
                 name="message"
                 defaultValue={
-                  plan
-                    ? "Please send me the details for the " +
-                      plan.slice(0, 50) +
-                      " plan."
-                    : ""
+                  new URLSearchParams(location.search).get("addon") === "google"
+                    ? "I’d like to add a Google account to my Growth plan at ₹500 per month. Please send payment instructions."
+                    : plan
+                      ? "Please send me the details for the " +
+                        plan.slice(0, 50) +
+                        " plan" +
+                        (location.search.includes("period=yearly")
+                          ? " with yearly billing"
+                          : "") +
+                        "."
+                      : ""
                 }
                 maxLength={1200}
                 minLength={10}

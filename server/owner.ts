@@ -1,3 +1,4 @@
+import { monthlyContract } from "../shared/workspacePlans";
 import { protect, reveal, checkPassword } from "./crypto";
 import { limited } from "./security";
 import { Router } from "express";
@@ -143,7 +144,7 @@ owner.get("/overview", async (req, res) => {
   const active = tenants.filter(
     (t) => t.status === "active" && (!t.expires || t.expires > new Date()),
   );
-  const mrr = active.reduce((s, t) => s + (t.monthly_fee || 0), 0);
+  const mrr = active.reduce((s, t) => s + monthlyContract(t), 0);
   const counts: Record<string, number> = {};
   const collections = [
     "staff",
@@ -258,7 +259,7 @@ owner.post("/plan", async (req, res) => {
   res.json({ ok: true });
 });
 owner.post("/business", async (req, res) => {
-  const { id, ...update } = z
+  const { id, google_extras, paymentConfirmed, ...update } = z
     .object({
       id: name,
       name,
@@ -266,6 +267,13 @@ owner.post("/business", async (req, res) => {
       features,
       status: z.enum(["active", "suspended", "archived"]),
       monthly_fee: fee,
+      google_extras: z
+        .number()
+        .int()
+        .nonnegative()
+        .max(Math.floor(Number.MAX_SAFE_INTEGER / 50000) - 20001)
+        .optional(),
+      paymentConfirmed: z.boolean().optional(),
       expires: z.string().datetime().nullable(),
     })
     .parse(req.body);
@@ -273,17 +281,39 @@ owner.post("/business", async (req, res) => {
   if (id === actor.tenant_id && (update.status !== "active" || update.expires))
     throw Error("Keep the platform account active");
   await transaction(null, async (q) => {
+    const [previous] = await q.find(
+      "tenants",
+      { id },
+      {},
+      "plan google_extras",
+    );
+    if (!previous) throw Error("Business unavailable");
+    const prior = previous.plan === "Growth" ? previous.google_extras || 0 : 0;
+    if (google_extras && update.plan !== "Growth")
+      throw Error("Paid Google accounts are only available on Growth.");
+    const extra = update.plan === "Growth" ? (google_extras ?? prior) : 0;
+    if (extra > prior && !paymentConfirmed)
+      throw Error("Confirm payment before activating extra accounts.");
     const rows = await q.change(
       "tenants",
       { id },
       {
         $set: {
           ...update,
+          google_extras: extra,
           expires: update.expires ? new Date(update.expires) : null,
         },
       },
     );
     if (!rows.length) throw Error("Business unavailable");
+    if (extra !== prior)
+      await audit(
+        q,
+        id,
+        actor.tenant_id + "/" + actor.id,
+        "workspace.extras",
+        prior + " → " + extra,
+      );
     await audit(
       q,
       id,

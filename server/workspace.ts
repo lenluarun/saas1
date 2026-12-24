@@ -1,3 +1,9 @@
+import { googleAllowance } from "../shared/workspacePlans";
+import {
+  googleAccounts,
+  googleSenders,
+  type GoogleAccount,
+} from "./googleAccounts";
 import { ObjectId } from "mongodb";
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
@@ -99,6 +105,11 @@ const tools = [
     inputSchema: { type: "object", properties: {} },
   },
   {
+    name: "mail_unavailable",
+    description: "Pause this sender until its next quota check.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
     name: "finish_email",
     description: "Acknowledge one leased message.",
     inputSchema: {
@@ -107,6 +118,7 @@ const tools = [
         job: { type: "string" },
         lease: { type: "string" },
         ok: { type: "boolean" },
+        uncertain: { type: "boolean" },
       },
       required: ["job", "lease", "ok"],
     },
@@ -147,66 +159,128 @@ workspace.use((_req, res, next) => {
   next();
 });
 workspace.get("/", async (_req, res) => {
-  const [r] = await query.find(
+  const tenant = res.locals.tenant;
+  const [row] = await query.find(
     "integrations",
-    { tenant_id: res.locals.tenant.id },
+    { tenant_id: tenant.id },
     {},
-    "workspace",
+    "workspace googleAccounts",
   );
-  const w = r?.workspace;
+  const accounts = googleAccounts(row, tenant).map((w) => ({
+    id: w.id,
+    label: w.label,
+    active: w.active,
+    mail: w.mail,
+    book: w.book,
+    synced: w.synced,
+    folder: w.folder,
+    counts: w.counts,
+    lastFailure: w.lastFailure,
+    pending: w.pending,
+    pendingUntil: w.until,
+    expires: w.expires,
+    lastSeen: w.lastSeen,
+    allowed: w.allowed,
+    mailPausedUntil: w.mailPausedUntil,
+  }));
+  const limit = googleAllowance(tenant.plan, tenant.google_extras);
   res.json({
-    active: !!w?.active && w.expires > new Date(),
-    mail: w?.mail,
-    book: w?.book,
-    synced: w?.synced,
-    folder: w?.folder,
-    counts: w?.counts,
-    lastFailure: w?.lastFailure,
-    pendingUntil: w?.setup ? w.until : undefined,
-    expires: w?.expires,
-    lastSeen: w?.lastSeen,
-    pending: !!w?.setup && w.until > new Date(),
+    // Old browser clients read the first connection at the top level.
+    ...(accounts[0] ?? { active: false, pending: false }),
+    accounts,
+    limit,
+    plan: tenant.plan,
+    extras: tenant.plan === "Growth" ? tenant.google_extras || 0 : 0,
   });
 });
 workspace.post("/", async (req, res) => {
   const { user: u, tenant: t } = res.locals;
-  const { password, action, mail } = z
+  const { password, action, mail, label, accountId } = z
     .object({
       password: z.string().max(128),
       action: z.enum(["connect", "disconnect"]),
       mail: z.boolean().default(false),
+      label: z.string().trim().min(1).max(80).optional(),
+      accountId: z.union([z.literal("original"), z.string().uuid()]).optional(),
     })
     .parse(req.body);
-  if (await limited("workspace/" + t.id, 10))
+  if (await limited("workspace/" + t.id, 20))
     throw Error("Please wait 15 minutes");
   const [row] = await query.find("staff", { tenant_id: t.id, id: u.id });
   if (!row || !(await checkPassword(password, row.password)))
     throw Error("Check your password");
   const key = secret(),
-    connecting = action === "connect";
-  await transaction(t.id, async (q) => {
-    await q.change(
+    id = randomUUID();
+  await transaction(null, async (root) => {
+    const q = root.scoped(t.id);
+    // Serialize simultaneous reservations, including the first integration,
+    // with plan changes. A pending one-use code occupies a slot for 15 minutes.
+    const [tenant] = await root.change(
+      "tenants",
+      { id: t.id },
+      { $inc: { googleRevision: 1 } },
+    );
+    const [current] = await q.find(
       "integrations",
       {},
-      {
-        $set: {
-          workspace: connecting
-            ? {
-                setup: digest(key),
-                until: new Date(Date.now() + 15 * 60000),
-                mail,
-                owner: u.id,
-                active: false,
-              }
-            : { active: false },
-        },
-      },
-      true,
+      {},
+      "workspace googleAccounts",
     );
-    await q.revokeGoogleJobs();
-    await audit(q, t.id, u.id, "workspace." + action, t.id);
+    const accounts = googleAccounts(current, tenant);
+    const limit = googleAllowance(tenant.plan, tenant.google_extras);
+    const connections = (current?.googleAccounts || []).filter((a: any) =>
+      accounts.some((w) => w.id === a.id),
+    );
+    if (action === "connect") {
+      if (limit !== null && accounts.length >= limit)
+        throw Error("Your plan has no available Google account slots.");
+      const display = label || "Google account " + (accounts.length + 1);
+      if (accounts.some((w) => w.label.toLowerCase() === display.toLowerCase()))
+        throw Error("Choose a different account label.");
+      connections.push({
+        id,
+        label: display,
+        setup: digest(key),
+        until: new Date(Date.now() + 15 * 60000),
+        mail,
+        owner: u.id,
+        active: false,
+      });
+      await q.change(
+        "integrations",
+        {},
+        { $set: { googleAccounts: connections } },
+        true,
+      );
+      await audit(q, t.id, u.id, "workspace.connect", id);
+    } else {
+      const target = accountId
+        ? accounts.find((w) => w.id === accountId)
+        : accounts.length === 1
+          ? accounts[0]
+          : undefined;
+      if (!target) throw Error("Select the account to disconnect.");
+      const [remaining] = await q.change(
+        "integrations",
+        {},
+        {
+          $set: {
+            googleAccounts: connections.filter((a: any) => a.id !== target.id),
+            ...(target.path === "workspace"
+              ? { workspace: { active: false } }
+              : {}),
+          },
+        },
+      );
+      if (target.active && target.mail)
+        await q.revokeGoogleJobs(
+          target.id,
+          !googleSenders(remaining, tenant).length,
+        );
+      await audit(q, t.id, u.id, "workspace.disconnect", target.id);
+    }
   });
-  res.json(connecting ? { key } : { ok: true });
+  res.json(action === "connect" ? { key, id } : { ok: true });
 });
 function cell(value: any) {
   if (value == null) return "";
@@ -277,14 +351,15 @@ async function company(id: string) {
     t.features[k] = t.features[k] && plan?.features?.[k] !== false;
   return t;
 }
-async function runTool(name: string, args: any, t: any, w: any) {
-  const tenant_id = t.id;
+async function runTool(name: string, args: any, t: any, w: GoogleAccount) {
+  const tenant_id = t.id,
+    path = w.path;
   if (name === "read_sheet") return sheet(t, args);
   if (name === "sync_failed") {
     await query.change(
       "integrations",
-      { tenant_id, "workspace.hash": w.hash },
-      { $set: { "workspace.lastFailure": new Date() } },
+      { tenant_id, [path + ".hash"]: w.hash },
+      { $set: { [path + ".lastFailure"]: new Date() } },
     );
     return { ok: true };
   }
@@ -293,6 +368,7 @@ async function runTool(name: string, args: any, t: any, w: any) {
       .string()
       .regex(/^[a-zA-Z0-9_-]{10,120}$/)
       .parse(args.book);
+    if (w.book && w.book !== book) throw Error("Check your workbook");
     const folder = z
       .string()
       .regex(/^[a-zA-Z0-9_-]{10,120}$/)
@@ -314,23 +390,36 @@ async function runTool(name: string, args: any, t: any, w: any) {
       "integrations",
       {
         tenant_id,
-        "workspace.hash": w.hash,
-        $or: [{ "workspace.book": book }, { "workspace.book": null }],
+        [path + ".hash"]: w.hash,
+        $or: [
+          { [path + ".book"]: book },
+          { [path + ".book"]: { $exists: false } },
+        ],
       },
       {
         $set: {
-          "workspace.book": book,
-          "workspace.synced": new Date(),
-          ...(folder ? { "workspace.folder": folder } : {}),
-          ...(counts ? { "workspace.counts": counts } : {}),
+          [path + ".book"]: book,
+          [path + ".synced"]: new Date(),
+          ...(folder ? { [path + ".folder"]: folder } : {}),
+          ...(counts ? { [path + ".counts"]: counts } : {}),
         },
-        $unset: { "workspace.lastFailure": "" },
+        $unset: { [path + ".lastFailure"]: "" },
       },
     );
     if (!updated) throw Error("Check your workbook");
     return { ok: true };
   }
   if (!w.mail) throw Error("Mail is disabled");
+  if (name === "mail_unavailable") {
+    await query.change(
+      "integrations",
+      { tenant_id, [path + ".hash"]: w.hash },
+      {
+        $set: { [path + ".mailPausedUntil"]: new Date(Date.now() + 7 * 60000) },
+      },
+    );
+    return { ok: true };
+  }
   if (name === "claim_email") {
     const lease = randomUUID();
     // A lost acknowledgement is never auto-sent again. A human reviews failures.
@@ -338,31 +427,69 @@ async function runTool(name: string, args: any, t: any, w: any) {
       .collection("outbox")
       .updateMany(
         { tenant_id, state: "leased", leaseUntil: { $lt: new Date() } },
-        { $set: { state: "failed" } },
+        {
+          $set: {
+            state: "failed",
+            problem: "Delivery unconfirmed. Check the sender before retrying.",
+          },
+        },
       );
     const [row] = await transaction(tenant_id, async (q) => {
-      // Recheck the connection in the lease transaction. An old request
-      // cannot claim work submitted after its credential was rotated.
-      const [active] = await q.find(
+      const tenant = await q.googleSubscription();
+      if (!tenant) return [];
+      const [current] = await q.find(
         "integrations",
-        {
-          "workspace.hash": w.hash,
-          "workspace.active": true,
-          "workspace.mail": true,
-          "workspace.expires": { $gt: new Date() },
-        },
         {},
-        "tenant_id",
+        {},
+        "workspace googleAccounts",
+      );
+      const senders = googleSenders(current, tenant);
+      const position = senders.findIndex((v) => v.hash === w.hash);
+      if (position < 0) return [];
+      const sender = senders[position];
+      const now = new Date(),
+        stale = new Date(+now - 7 * 60000);
+      // A positive poll means MailApp has quota again. Older scripts simply
+      // stop polling at zero, so a waiting message also has a fallback deadline.
+      const [active] = await q.change(
+        "integrations",
+        { [sender.path + ".hash"]: w.hash },
+        {
+          $set: { [sender.path + ".lastMailPoll"]: now },
+          $unset: { [sender.path + ".mailPausedUntil"]: "" },
+        },
       );
       if (!active) return [];
+      const preferred = senders
+        .slice(0, position)
+        .filter(
+          (s) =>
+            !(s.mailPausedUntil && s.mailPausedUntil > now) &&
+            (!s.lastSeen || s.lastSeen >= stale),
+        )
+        .map((s) => s.id);
       return q.change(
         "outbox",
-        { kind: "Email", state: "google" },
+        {
+          kind: "Email",
+          state: "google",
+          googleTried: { $ne: sender.id },
+          ...(preferred.length
+            ? {
+                $or: [
+                  { googleTried: { $all: preferred } },
+                  { updated_at: { $lte: stale } },
+                  { updated_at: null, created_at: { $lte: stale } },
+                ],
+              }
+            : {}),
+        },
         {
           $set: {
             state: "leased",
             lease,
-            leaseUntil: new Date(Date.now() + 600000),
+            googleSender: sender.id,
+            leaseUntil: new Date(+now + 600000),
           },
         },
       );
@@ -392,22 +519,70 @@ async function runTool(name: string, args: any, t: any, w: any) {
     }
   }
   if (name === "finish_email") {
-    const { job, lease, ok } = z
+    const { job, lease, ok, uncertain } = z
       .object({
         job: z.string().uuid(),
         lease: z.string().uuid(),
         ok: z.boolean(),
+        uncertain: z.boolean().default(false),
       })
       .parse(args);
-    const changed = await query.change(
-      "outbox",
-      { tenant_id, id: job, state: "leased", lease },
-      {
-        $set: ok ? { state: "sent", sent_at: new Date() } : { state: "failed" },
-        $unset: { lease: "", leaseUntil: "" },
-      },
-    );
-    if (!changed.length) throw Error("Invalid delivery lease");
+    await transaction(tenant_id, async (q) => {
+      const filter = {
+        id: job,
+        kind: "Email",
+        state: "leased",
+        lease,
+        googleSender: w.id === "original" ? { $in: ["original", null] } : w.id,
+      };
+      const [row] = await q.find("outbox", filter, {}, "googleTried");
+      if (!row) throw Error("Invalid delivery lease");
+      let update: Record<string, unknown> = {
+        state: "sent",
+        sent_at: new Date(),
+      };
+      if (!ok) {
+        const tried = [...(row.googleTried || []), w.id];
+        const tenant = await q.googleSubscription();
+        const [current] = await q.find(
+          "integrations",
+          {},
+          {},
+          "workspace googleAccounts",
+        );
+        const senders = tenant ? googleSenders(current, tenant) : [];
+        const next = !uncertain && senders.some((a) => !tried.includes(a.id));
+        update = {
+          state: next ? "google" : "failed",
+          googleTried: tried,
+          updated_at: new Date(),
+          problem: uncertain
+            ? "Delivery unconfirmed. Check the sender before retrying."
+            : next
+              ? "Waiting for another Google sender."
+              : "Google send failed. Check your accounts before retrying.",
+        };
+        if (!uncertain)
+          await q.change(
+            "integrations",
+            { [path + ".hash"]: w.hash },
+            {
+              $set: {
+                [path + ".mailPausedUntil"]: new Date(Date.now() + 7 * 60000),
+              },
+            },
+          );
+      }
+      const [changed] = await q.change("outbox", filter, {
+        $set: update,
+        $unset: {
+          lease: "",
+          leaseUntil: "",
+          ...(ok ? { problem: "", googleTried: "" } : {}),
+        },
+      });
+      if (!changed) throw Error("Invalid delivery lease");
+    });
     return { ok: true };
   }
   throw Error("Unknown tool");
@@ -421,37 +596,30 @@ export async function mcp(req: Request, res: Response) {
   if (jsonrpc !== "2.0") return res.sendStatus(400);
   const result = (value: unknown) =>
     res.json({ jsonrpc: "2.0", id, result: value });
-  if (method === "lenlu/pair") {
-    if (await limited("mcp-pair/" + ip(req), 60)) return res.sendStatus(429);
-    const token = secret();
-    const [row] = await query.change(
-      "integrations",
-      { "workspace.setup": hash, "workspace.until": { $gt: new Date() } },
-      {
-        $set: {
-          "workspace.hash": digest(token),
-          "workspace.active": true,
-          "workspace.expires": new Date(Date.now() + 365 * 86400000),
-        },
-        $unset: { "workspace.setup": "", "workspace.until": "" },
-      },
-    );
-    if (!row) return res.sendStatus(401);
-    return result({ token });
-  }
+  const pairing = method === "lenlu/pair";
+  if (pairing && (await limited("mcp-pair/" + ip(req), 60)))
+    return res.sendStatus(429);
+  const field = pairing ? "setup" : "hash";
   const [r] = await query.find(
     "integrations",
     {
-      "workspace.hash": hash,
-      "workspace.active": true,
-      "workspace.expires": { $gt: new Date() },
+      $or: [
+        { ["workspace." + field]: hash },
+        { ["googleAccounts." + field]: hash },
+      ],
     },
     {},
-    "tenant_id workspace",
+    "tenant_id workspace googleAccounts",
   );
   if (!r) return res.sendStatus(401);
-  const t = await company(r.tenant_id),
-    w = r.workspace;
+  const t = await company(r.tenant_id);
+  const w = googleAccounts(r, t).find(
+    (a) => a[field] === hash && (pairing ? a.pending : a.active),
+  );
+  if (!w) return res.sendStatus(401);
+  // Return 403 so a plan downgrade pauses a script without erasing its token.
+  if (!w.allowed) return res.sendStatus(403);
+  const path = w.path;
   const [owner] = await query.find(
     "staff",
     { tenant_id: t.id, id: w.owner, role: "owner" },
@@ -460,11 +628,34 @@ export async function mcp(req: Request, res: Response) {
   );
   if (!owner || owner.event_id || (owner.department || "all") !== "all")
     return res.sendStatus(403);
+  if (pairing) {
+    const token = secret();
+    const [paired] = await query.change(
+      "integrations",
+      {
+        tenant_id: t.id,
+        [path + ".setup"]: hash,
+        [path + ".until"]: { $gt: new Date() },
+      },
+      {
+        $set: {
+          [path + ".hash"]: digest(token),
+          [path + ".active"]: true,
+          [path + ".connectedAt"]: new Date(),
+          [path + ".expires"]: new Date(Date.now() + 365 * 86400000),
+          ...(path === "workspace" ? { "workspace.id": randomUUID() } : {}),
+        },
+        $unset: { [path + ".setup"]: "", [path + ".until"]: "" },
+      },
+    );
+    if (!paired) return res.sendStatus(401);
+    return result({ token });
+  }
   if (method === "initialize") {
     await query.change(
       "integrations",
-      { tenant_id: t.id, "workspace.hash": hash },
-      { $set: { "workspace.lastSeen": new Date() } },
+      { tenant_id: t.id, [path + ".hash"]: hash },
+      { $set: { [path + ".lastSeen"]: new Date() } },
     );
     return result({
       protocolVersion: "2025-06-18",
@@ -476,7 +667,11 @@ export async function mcp(req: Request, res: Response) {
   if (method === "ping") return result({});
   if (method === "tools/list")
     return result({
-      tools: tools.filter((x) => w.mail || !x.name.includes("email")),
+      tools: tools.filter(
+        (x) =>
+          w.mail ||
+          (!x.name.includes("email") && x.name !== "mail_unavailable"),
+      ),
     });
   if (method !== "tools/call")
     return res.json({

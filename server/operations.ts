@@ -805,6 +805,7 @@ export async function perform(
             ends_at: z.string().datetime(),
             tiers,
             questions,
+            publish: z.boolean().default(false),
           })
           .parse(input);
         if (
@@ -822,6 +823,18 @@ export async function perform(
           tiers: a.tiers,
           questions: a.questions,
         });
+        if (a.publish) {
+          if (new Date(a.ends_at) <= new Date())
+            throw Error("Choose a future end time to publish your event.");
+          await q.publish({
+            id,
+            category: "Events",
+            description: "",
+            cover: "hall",
+            published: true,
+          });
+          await audit(q, t.id, user.id, "listing.updated", id);
+        }
         result = { id };
         break;
       }

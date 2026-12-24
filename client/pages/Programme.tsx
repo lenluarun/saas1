@@ -91,7 +91,7 @@ const cover = (e: Show) =>
   /^(https:\/\/|data:image\/|\/media\/)/.test(e.cover)
     ? e.cover
     : "/programme/" + e.cover + ".jpg";
-function Nav() {
+export function Nav() {
   const [open, O] = useState(false);
   return (
     <header className="pressnav">
@@ -1018,6 +1018,28 @@ export function Programme() {
     load();
   }, []);
   useEffect(() => {
+    if (!home || !loaded) return;
+    let version = 0;
+    const refresh = () => {
+      if (document.hidden || !navigator.onLine) return;
+      const current = ++version;
+      loadApi("/portal/programme")
+        .then((p) => {
+          if (current === version) V(p.events);
+        })
+        .catch(() => {
+          /* Keep the last successful programme during an outage. */
+        });
+    };
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("online", refresh);
+    return () => {
+      version++;
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("online", refresh);
+    };
+  }, [home, loaded]);
+  useEffect(() => {
     if (loaded && location.hash === "#programme")
       document.getElementById("programme")?.scrollIntoView();
   }, [loaded]);
@@ -1073,23 +1095,29 @@ export function Programme() {
         ) : (
           <Home events={events} loading={false} />
         )}
-        <footer className="pressfoot">
-          <a href="/" className="footlogo">
-            Lenlu BM.
-          </a>
-          <div>
-            <a href="/features">Features</a>
-            <a href="/pricing">Pricing</a>
-            <a href="/help">Help</a>
-            <a href="/business">Business desk</a>
-            <a href="/tickets">My tickets</a>
-            <a href="/staff">
-              Staff sign-in <ArrowUpRight size={13} />
-            </a>
-          </div>
-          <Publisher />
-        </footer>
+        <PublicFooter />
       </div>
     </main>
+  );
+}
+
+export function PublicFooter() {
+  return (
+    <footer className="pressfoot">
+      <a href="/" className="footlogo">
+        Lenlu BM.
+      </a>
+      <div>
+        <a href="/features">Features</a>
+        <a href="/pricing">Pricing</a>
+        <a href="/help">Help</a>
+        <a href="/business">Business desk</a>
+        <a href="/tickets">My tickets</a>
+        <a href="/staff">
+          Staff sign-in <ArrowUpRight size={13} />
+        </a>
+      </div>
+      <Publisher />
+    </footer>
   );
 }

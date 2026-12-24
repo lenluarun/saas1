@@ -899,6 +899,7 @@ app.post("/api/agency", async (req, res) => {
         {
           $set: {
             plan,
+            ...(plan !== "Growth" ? { google_extras: 0 } : {}),
             features,
             ...Object.fromEntries(
               Object.entries(branding).map(([k, v]) => ["brand." + k, v]),

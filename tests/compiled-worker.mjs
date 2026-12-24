@@ -56,7 +56,7 @@ try {
   await db.collection("tenants").insertOne({
     id,
     status: "active",
-    plan: "Free",
+    plan: "Starter",
     features: { events: true, retail: true, commerce: true },
   });
   await db

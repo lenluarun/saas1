@@ -1,3 +1,4 @@
+import { googleSenders } from "./googleAccounts";
 import { query } from "./db";
 import { reveal } from "./crypto";
 export function environmentFor(
@@ -17,12 +18,15 @@ export async function configFor(
   const base = environmentFor(tenant);
   const [row] = await query.find("integrations", { tenant_id: tenant });
   if (!row) return base;
-  if (
-    row.workspace?.mail &&
-    row.workspace.active &&
-    row.workspace.expires > new Date()
-  )
-    base.GOOGLE_MAIL = "1";
+  if (row.workspace?.mail || row.googleAccounts?.some((w: any) => w.mail)) {
+    const [business] = await query.find(
+      "tenants",
+      { id: tenant },
+      {},
+      "plan google_extras",
+    );
+    if (business && googleSenders(row, business).length) base.GOOGLE_MAIL = "1";
+  }
   if (!row.encrypted) return base;
   const values = JSON.parse(reveal(row.encrypted));
   if (values.tenant !== tenant)

@@ -1,12 +1,37 @@
 import { useState, useEffect, useRef } from "react";
 import { googleScript } from "../../shared/google";
+import { googleExtraPrice } from "../../shared/workspacePlans";
+import { money } from "../../shared/model";
 import { api } from "../offline";
 import { download, useWS } from "../ui";
+type Account = {
+  id: string;
+  label: string;
+  active: boolean;
+  pending: boolean;
+  allowed: boolean;
+  mail: boolean;
+  synced?: string;
+  lastSeen?: string;
+  pendingUntil?: string;
+  expires?: string;
+  book?: string;
+  folder?: string;
+  lastFailure?: string;
+  counts?: Record<string, number>;
+  mailPausedUntil?: string;
+};
+type Status = {
+  plan: string;
+  limit: number | null;
+  extras: number;
+  accounts: Account[];
+};
 export function Google() {
   const { refresh } = useWS(),
-    [info, I] = useState<any>({}),
-    [script, S] = useState(""),
-    [mail, M] = useState(false),
+    [info, I] = useState<Status>(),
+    [script, S] = useState<{ id: string; code: string }>(),
+    [target, select] = useState(""),
     [error, E] = useState(""),
     [busy, B] = useState(false),
     [copied, C] = useState(false);
@@ -14,220 +39,311 @@ export function Google() {
   const load = async () => {
     const current = ++sequence.current;
     try {
-      const status = await api("/workspace");
+      const status: Status = await api("/workspace");
       if (current !== sequence.current) return;
+      if (!status.accounts)
+        throw Error("Account settings are updating. Try again shortly.");
       I(status);
-      if (!status.pending) S("");
+      S((prev) =>
+        status.accounts.some((w) => w.pending && w.id === prev?.id)
+          ? prev
+          : undefined,
+      );
       E("");
-      if (status.active !== info.active || status.mail !== info.mail)
-        await refresh();
+      const active = (s?: Status) =>
+        s?.accounts.some((w) => w.active && w.allowed && w.mail) ?? false;
+      if (active(status) !== active(info)) await refresh();
     } catch (e: any) {
-      E(e.message);
+      if (current === sequence.current) E(e.message);
     }
   };
   useEffect(() => {
     void load();
+    return () => {
+      ++sequence.current;
+    };
   }, []);
   useEffect(() => {
-    if (!info.pending && !(info.active && !info.synced)) return;
-    const timer = setInterval(() => {
-      if (!document.hidden) void load();
-    }, 15000);
+    const timer = setInterval(
+      () => {
+        if (!document.hidden) void load();
+      },
+      info?.accounts.some((w) => w.pending) ? 15000 : 60000,
+    );
     return () => clearInterval(timer);
-  }, [info.pending, info.active, info.synced]);
-  const expired =
-    !info.active && !info.pending && (info.pendingUntil || info.expires);
-  const overdue =
-    info.active &&
-    Date.now() - Date.parse(info.synced || info.lastSeen) > 65 * 60000;
+  }, [info]);
+  const accounts = info?.accounts || [];
+  const canAdd = info && (info.limit === null || accounts.length < info.limit);
+  const selected = accounts.find((a) => a.id === target);
+  const primary = accounts.find((a) => a.mail && a.active && a.allowed);
   return (
     <section className="card compact pad">
       <h2>Google Workspace</h2>
-      <p>
-        Keep a private, read-only copy of business records in your Google Drive.
-        Lenlu remains the source of record. Each branch connects separately.
-      </p>
-      <div className="guest">
-        <b>
-          {info.active
-            ? info.synced
-              ? "Connected"
-              : "Paired · First sync pending"
-            : info.pending
-              ? "Awaiting Google setup"
-              : expired
-                ? "Connection expired"
-                : "Disconnected"}
-        </b>
-        {info.active && (
+      {info && (
+        <>
           <p>
-            {info.mail ? "Mail enabled" : "Sheets only"} ·{" "}
-            {info.synced
-              ? "Last sync " + new Date(info.synced).toLocaleString()
-              : "Waiting for the workbook"}{" "}
-            · Expires {new Date(info.expires).toLocaleDateString()}
+            <strong>
+              {info.plan} · {accounts.length} connected or pending
+            </strong>{" "}
+            ·{" "}
+            {info.limit === null
+              ? "Unlimited accounts"
+              : info.limit === 0
+                ? "No new connections"
+                : info.limit +
+                  " account" +
+                  (info.limit === 1 ? "" : "s") +
+                  " available on this plan"}
           </p>
-        )}
-        {info.pending && (
+          {info.plan === "Growth" && (
+            <p>
+              One account included · {info.extras} paid extras.{" "}
+              <a href="/contact?plan=Growth&addon=google">
+                Request another account for {money(googleExtraPrice, 0)}/month
+              </a>
+              . The platform owner activates it after payment.
+            </p>
+          )}
+          {info.limit === 0 && (
+            <p>
+              Free does not include Google Workspace.{" "}
+              {accounts.some((w) => w.allowed)
+                ? "Your original connection stays available until expiry or disconnection. "
+                : ""}
+              <a href="/pricing">Compare plans</a>
+            </p>
+          )}
+          {info.limit !== 0 && !canAdd && info.plan !== "Growth" && (
+            <p>
+              All slots are in use. Disconnect an account or{" "}
+              <a href="/pricing">compare plans</a>.
+            </p>
+          )}
           <p>
-            {info.mail ? "Sheets and email" : "Sheets only"} · Run installLenlu
-            by {new Date(info.pendingUntil).toLocaleTimeString()}. This page
-            checks automatically.
+            Each account gets its own private Drive folder and spreadsheet with
+            customer and sales data. Only connect trusted accounts. Sheets sync
+            every 30 minutes.
           </p>
-        )}
-        {!info.active && !info.pending && (
-          <p role="status">
-            {expired ? "The previous code or connection expired. " : ""}
-            Generate a private script below. In Google Apps Script, save it and
-            run <b>installLenlu</b> within 15 minutes.
+          <p>
+            Mail runs every five minutes. The first available sender handles
+            confirmed PDFs. If it runs out of quota or rejects a send, another
+            enabled account can take over. Check uncertain deliveries before
+            retrying.
           </p>
-        )}
-        {info.lastSeen && (
-          <p>Last contact {new Date(info.lastSeen).toLocaleString()}</p>
-        )}
-        {(overdue || info.lastFailure) && (
-          <p role="alert" className="error">
-            {info.lastFailure
-              ? "The last script run reported a problem."
-              : "No recent sync signal."}{" "}
-            Check Executions in Apps Script and run refreshLenlu to try again.
-          </p>
-        )}
-        {info.counts && (
-          <details>
-            <summary>
-              {Object.keys(info.counts).length} data tabs and Summary synced
-            </summary>
-            <div className="integrationgrid">
-              {Object.entries(info.counts).map(([name, n]) => (
-                <p key={name}>
-                  {name} · {Number(n).toLocaleString("en-IN")}
-                </p>
-              ))}
-            </div>
-          </details>
-        )}
-        {info.folder && (
-          <a
-            className="btn"
-            target="_blank"
-            rel="noreferrer"
-            href={"https://drive.google.com/drive/folders/" + info.folder}
-          >
-            Open Drive folder
-          </a>
-        )}
-        {info.book && (
-          <a
-            className="btn"
-            target="_blank"
-            rel="noreferrer"
-            href={"https://docs.google.com/spreadsheets/d/" + info.book}
-          >
-            Open spreadsheet
-          </a>
-        )}
-        <button className="btn" onClick={load}>
-          Check connection
-        </button>
-      </div>
-      <p>
-        Sync every 30 minutes to separate tabs for events, tickets, attendance,
-        stock, sales, invoices and activity. The workbook contains customer
-        contact details. Keep it private and use a dedicated Google account.
-      </p>
-      {info.active && (
-        <p>
-          Run refreshLenlu in the latest script for an immediate snapshot.
-          Replacing a connection stops pending Google deliveries.
-        </p>
+          {accounts.map((w) => {
+            const late =
+              w.active &&
+              Date.now() - Date.parse(w.synced || w.lastSeen || "") >
+                65 * 60000;
+            return (
+              <div className="guest" key={w.id}>
+                <h3>{w.label}</h3>
+                <b>
+                  {!w.allowed
+                    ? "Paused by plan"
+                    : w.pending
+                      ? "Awaiting setup"
+                      : !w.mail
+                        ? "Sheets only"
+                        : w.id === primary?.id
+                          ? "Primary sender"
+                          : "Backup sender"}
+                </b>
+                {w.pending && w.pendingUntil && (
+                  <p>
+                    Run installLenlu before{" "}
+                    {new Date(w.pendingUntil).toLocaleTimeString()}.
+                  </p>
+                )}
+                {w.active && (
+                  <p>
+                    {w.synced
+                      ? "Last sync " + new Date(w.synced).toLocaleString()
+                      : "First sync pending"}{" "}
+                    · Expires {new Date(w.expires!).toLocaleDateString()}
+                  </p>
+                )}
+                {w.lastSeen && (
+                  <p>Last contact {new Date(w.lastSeen).toLocaleString()}</p>
+                )}
+                {w.mailPausedUntil &&
+                  Date.parse(w.mailPausedUntil) > Date.now() && (
+                    <p>Sender unavailable. Waiting for the next quota check.</p>
+                  )}
+                {(late || w.lastFailure) && (
+                  <p className="error">
+                    Check Executions in Apps Script, then run refreshLenlu.
+                  </p>
+                )}
+                {w.counts && (
+                  <details>
+                    <summary>
+                      {Object.keys(w.counts).length} data tabs and Summary
+                      synced
+                    </summary>
+                    <div className="integrationgrid">
+                      {Object.entries(w.counts).map(([k, n]) => (
+                        <p key={k}>
+                          {k} · {n.toLocaleString("en-IN")}
+                        </p>
+                      ))}
+                    </div>
+                  </details>
+                )}
+                <div className="actions wrap">
+                  {w.folder && (
+                    <a
+                      className="btn"
+                      target="_blank"
+                      rel="noreferrer"
+                      href={
+                        "https://drive.google.com/drive/folders/" + w.folder
+                      }
+                    >
+                      Open Drive folder
+                    </a>
+                  )}
+                  {w.book && (
+                    <a
+                      className="btn"
+                      target="_blank"
+                      rel="noreferrer"
+                      href={"https://docs.google.com/spreadsheets/d/" + w.book}
+                    >
+                      Open spreadsheet
+                    </a>
+                  )}
+                  <button
+                    className="btn"
+                    disabled={busy}
+                    onClick={() => select(w.id)}
+                  >
+                    {w.pending ? "Cancel setup" : "Disconnect"} {w.label}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </>
       )}
+      <button className="btn" onClick={load} disabled={busy}>
+        Check connection
+      </button>
       <details>
         <summary>Fix “Google sync disconnected”</summary>
         <p>
-          Open the newest private project for this business. If setup is
-          pending, run <b>installLenlu</b> and approve access. If already
-          paired, run
-          <b> refreshLenlu</b> in the original project. A copy has no saved key.
-        </p>
-        <p>
-          If the key was lost or revoked, review pending mail in PDF delivery,
-          then generate a new script and use a new private project. Run
-          <b> stopLenlu</b> in the old project to remove its timer. Existing
-          Drive files stay in place.
+          Run installLenlu in the new project if setup is pending. Otherwise run
+          refreshLenlu in the original project. A copy has no saved key. For a
+          lost key, review pending mail first, then disconnect the account and
+          generate a new script.
         </p>
       </details>
-      <form
-        className="form mt"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const form = e.currentTarget;
-          const action =
-            (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") ||
-            "connect";
-          if (
-            !confirm(
-              action === "disconnect"
-                ? "Revoke access and stop pending Google deliveries? Your existing Sheets files will remain."
-                : "Generate a private connection for this store? This will replace the current connection and stop its pending deliveries.",
+      {(selected || canAdd) && (
+        <form
+          className="form mt"
+          key={selected?.id || "new"}
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (busy) return;
+            const form = e.currentTarget,
+              f = new FormData(form);
+            if (
+              selected &&
+              !confirm(
+                "Revoke " +
+                  selected.label +
+                  "? Its existing Drive files remain. Check any in-flight deliveries before retrying.",
+              )
             )
-          )
-            return;
-          sequence.current++;
-          B(true);
-          E("");
-          C(false);
-          try {
-            const r = await api("/workspace", {
-              action,
-              mail,
-              password: new FormData(form).get("password"),
-            });
-            form.reset();
-            S(r.key ? googleScript(location.origin, r.key, mail) : "");
-            await load();
-          } catch (e: any) {
-            E(e.message);
-          } finally {
-            B(false);
-          }
-        }}
-      >
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={mail}
-            onChange={(e) => M(e.target.checked)}
-          />
-          Use my Google account to send confirmed PDFs every five minutes
-          instead of SMTP
-        </label>
-        <label>
-          Owner password
-          <input
-            required
-            type="password"
-            name="password"
-            autoComplete="current-password"
-          />
-        </label>
-        <div className="actions wrap">
-          <button disabled={busy} className="btn primary" value="connect">
-            Generate private script
-          </button>
-          {(info.active || info.pending) && (
-            <button disabled={busy} className="btn" value="disconnect">
-              Disconnect
-            </button>
+              return;
+            if (
+              !selected &&
+              script &&
+              !confirm(
+                "Copy or download the current script first. Starting another setup will hide its one-use code. Continue?",
+              )
+            )
+              return;
+            sequence.current++;
+            B(true);
+            E("");
+            C(false);
+            try {
+              const mail = f.has("mail");
+              const r = await api("/workspace", {
+                action: selected ? "disconnect" : "connect",
+                accountId: selected?.id,
+                label: f.get("label") || undefined,
+                password: f.get("password"),
+                mail,
+              });
+              form.reset();
+              if (r.key)
+                S({
+                  id: r.id,
+                  code: googleScript(location.origin, r.key, mail),
+                });
+              select("");
+              await load();
+            } catch (e: any) {
+              E(e.message);
+            } finally {
+              B(false);
+            }
+          }}
+        >
+          <h3>
+            {selected ? "Disconnect " + selected.label : "Add a Google account"}
+          </h3>
+          {!selected && (
+            <>
+              <label>
+                Account label
+                <input
+                  name="label"
+                  required
+                  maxLength={80}
+                  placeholder="Sales team or account email"
+                />
+              </label>
+              <label className="check">
+                <input name="mail" type="checkbox" />
+                Use this Google account to send confirmed PDFs
+              </label>
+            </>
           )}
-        </div>
-      </form>
-      {error && <p className="error">{error}</p>}
+          <label>
+            Owner password
+            <input
+              required
+              type="password"
+              name="password"
+              autoComplete="current-password"
+            />
+          </label>
+          <div className="actions wrap">
+            <button disabled={busy} className="btn primary">
+              {selected ? "Confirm disconnection" : "Generate private script"}
+            </button>
+            {selected && (
+              <button type="button" className="btn" onClick={() => select("")}>
+                Cancel
+              </button>
+            )}
+          </div>
+        </form>
+      )}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
       {script && (
         <div className="guest">
           <h3>Finish within 15 minutes</h3>
           <p>
-            1. Copy this one-use script into a new private project at{" "}
+            1. Sign in to the intended Google account. Copy this one-use script
+            into a new private project at{" "}
             <a
               target="_blank"
               rel="noreferrer"
@@ -242,7 +358,7 @@ export function Google() {
               className="btn primary"
               onClick={async () => {
                 try {
-                  await navigator.clipboard.writeText(script);
+                  await navigator.clipboard.writeText(script.code);
                   C(true);
                 } catch {
                   E("Download the script and copy the text.");
@@ -254,7 +370,10 @@ export function Google() {
             <button
               className="btn"
               onClick={() =>
-                download("Lenlu.gs", new Blob([script], { type: "text/plain" }))
+                download(
+                  "Lenlu.gs",
+                  new Blob([script.code], { type: "text/plain" }),
+                )
               }
             >
               Download script
