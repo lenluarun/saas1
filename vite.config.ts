@@ -1,6 +1,6 @@
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
-import { buildServiceWorker } from "./server/build-sw";
+import { buildServiceWorker } from "./server/build-sw.ts";
 
 export default defineConfig(async () => {
   // The Cloudflare dashboard invokes cf build directly. The CLI supplies

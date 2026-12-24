@@ -44,14 +44,18 @@ export default defineConfig(({ mode, isPreview }) => ({
           EDGE_LOCAL: bindings.text(mode === "localtest" ? "1" : "0"),
           MONGODB_URI: bindings.secret(),
           QR_SECRET: bindings.secret(),
-          ...(process.env.SPLIT_ATLAS_SECRET === "1"
+          // The hosted database URI contains only a username. Both native
+          // builds and GitHub Actions can leave this build variable unset.
+          ...(mode !== "localtest" && process.env.SPLIT_ATLAS_SECRET !== "0"
             ? { ATLAS_PASSWORD: bindings.secret() }
             : {}),
           PUBLIC_BASE_URL: bindings.text(
             process.env.PUBLIC_BASE_URL || "https://bm.lenlu.me",
           ),
           MONGODB_DB: bindings.text("lenlu_bm"),
-          RELEASE: bindings.text(process.env.GITHUB_SHA || "local"),
+          RELEASE: bindings.text(
+            process.env.WORKERS_CI_COMMIT_SHA || process.env.GITHUB_SHA || "local",
+          ),
         },
         triggers: [
           triggers.scheduled({ schedule: "* * * * *" }),

@@ -31,12 +31,15 @@ jobs:
           PUBLIC_BASE_URL: https://bm.lenlu.me
           SPLIT_ATLAS_SECRET: ${{ vars.SPLIT_ATLAS_SECRET }}
           ENABLE_R2: ${{ vars.ENABLE_R2 }}
-      - name: Check Worker and offline assets
+      - name: Check Worker, offline assets and production secret declarations
+        env:
+          SPLIT_ATLAS_SECRET: ${{ vars.SPLIT_ATLAS_SECRET }}
         run: |
           root=.cloudflare/output/v1/workers/default
           test -s "$root/bundle/index.js"
           test -s "$root/assets/index.html"
           test -s "$root/assets/sw.js"
+          node deploy/check-worker.mjs
       - name: Test the compiled Worker against the isolated replica set
         run: npm run test:worker
       - run: npm run edge:check
