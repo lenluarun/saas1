@@ -9,6 +9,7 @@
     "build": "tsc --noEmit && tsc -p edge && vite build && node server/build-sw.mjs",
     "start": "tsx server/local.ts --production",
     "test": "tsx --test tests/*.test.ts",
+    "site:check": "node deploy/check-site.mjs",
     "db:init": "tsx deploy/migrate.ts --init",
     "migrate": "tsx deploy/migrate.ts",
     "edge:build": "EDGE_BUILD=1 cf build && EDGE_BUILD=1 node server/build-sw.mjs",

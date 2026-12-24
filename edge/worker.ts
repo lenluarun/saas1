@@ -1,7 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
 import { handleAsNodeRequest } from "cloudflare:node";
 import { createDatabaseScope, database } from "../server/db";
-import { prepareDatabase } from "../server/installation";
+import {
+  connectVerifiedDatabase,
+  databaseFailure,
+} from "../server/installation";
 import { app } from "../server/index";
 import { dispatchJobs } from "../server/integrations";
 import { billMaintenance } from "../server/digital";
@@ -9,10 +12,6 @@ import { billMaintenance } from "../server/digital";
 interface Env {
   API: DurableObjectNamespace<Application>;
   MEDIA?: R2Bucket;
-  INITIAL_OWNER_ID?: string;
-  ATLAS_PASSWORD?: string;
-  EDGE_LOCAL?: string;
-  MONGODB_URI: string;
   JOBS: Queue;
 }
 app.listen(3001);
@@ -21,40 +20,39 @@ export class Application extends DurableObject<Env> {
   private readonly withDatabase = createDatabaseScope();
   private ready?: Promise<void>;
   private retryAt = 0;
+  private delay = 1000;
   private ensureReady() {
-    if (this.env.EDGE_LOCAL === "1") return;
-    if (
-      this.env.INITIAL_OWNER_ID &&
-      !this.env.ATLAS_PASSWORD &&
-      !new URL(this.env.MONGODB_URI).password
-    )
-      throw Error("Atlas credentials missing");
+    // Share one connection attempt across HTTP and scheduled jobs. Start
+    // with a short recovery window and back off during sustained outages.
     if (Date.now() < this.retryAt) throw Error("Database unavailable");
-    return (this.ready ??= prepareDatabase(
-      database(),
-      this.env.INITIAL_OWNER_ID,
-    ).catch((e) => {
+    return (this.ready ??= connectVerifiedDatabase(database()).catch((e) => {
       this.ready = undefined;
-      this.retryAt = Date.now() + 15000;
-      console.error("Database startup failed", e.name, e.code);
-      throw e;
+      this.retryAt = Date.now() + this.delay;
+      this.delay = Math.min(this.delay * 2, 15000);
+      console.error("Database startup failed", databaseFailure(e));
+      throw Error("Database unavailable");
     }));
   }
   async fetch(request: Request) {
     return this.withDatabase(() => this.handle(request));
   }
   private async handle(request: Request) {
+    const path = new URL(request.url).pathname;
     if (
       request.method === "GET" &&
-      new URL(request.url).pathname === "/api/data" &&
-      !request.headers.get("cookie")?.includes("tm_session=")
+      (path === "/health/database" ||
+        (path === "/api/data" &&
+          !request.headers.get("cookie")?.includes("tm_session=")))
     ) {
       return handleAsNodeRequest(3001, request);
     }
     try {
       await this.ensureReady();
     } catch {
-      return unavailable(request);
+      return unavailable(
+        request,
+        Math.max(1, Math.ceil((this.retryAt - Date.now()) / 1000)),
+      );
     }
     app.locals.media = this.env.MEDIA;
     return handleAsNodeRequest(3001, request);
@@ -67,8 +65,11 @@ export class Application extends DurableObject<Env> {
     });
   }
 }
-function unavailable(request: Request) {
-  const headers = { "cache-control": "no-store", "retry-after": "15" };
+function unavailable(request: Request, retryAfter = 2) {
+  const headers = {
+    "cache-control": "no-store",
+    "retry-after": String(retryAfter),
+  };
   if (request.method === "GET" && new URL(request.url).pathname === "/api/mode")
     return Response.json(
       { demo: false, setup: false, brand: null, available: false },
@@ -87,11 +88,15 @@ const api = (env: Env) => env.API.getByName("lenlu", { locationHint: "apac" });
 // Only startup reads have deadlines here. Never race a sale or a live stream.
 const startupDeadlines = new Map([
   ["/health/ready", 10000],
-  ["/api/mode", 7000],
+  ["/health/database", 10000],
+  // Allow the driver its eight-second server selection window before the
+  // sign-in form declares an outage.
+  ["/api/mode", 11000],
   ["/api/data", 11000],
   ["/api/portal/programme", 10000],
   ["/api/portal/account", 10000],
   ["/api/owner/overview", 18000],
+  ["/api/owner/records/staff", 11000],
 ]);
 export default {
   async fetch(request, env) {

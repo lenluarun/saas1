@@ -10,7 +10,11 @@ import { receiptPdf, ticketPdf } from "./pdf";
 import { mobile } from "../shared/model";
 import { enrollment, team } from "./enrollment";
 import { phone, register } from "./pair";
-import { hasVerifiedDatabase } from "./installation";
+import {
+  databaseFailure,
+  hasActivePlatformOwner,
+  hasVerifiedDatabase,
+} from "./installation";
 import { owner, plans } from "./owner";
 import { sessions } from "./sessions";
 import { security, resets, verifyFactor, limited, ip } from "./security";
@@ -77,25 +81,27 @@ app.post(
   express.raw({ type: "application/json", limit: "256kb" }),
   whatsappWebhook,
 );
-app.get("/health/ready", async (_req, res) => {
+// Database connectivity and account readiness are separate signals. Keep
+// /ready as the release gate, even when the public catalogue is available.
+app.get(["/health/database", "/health/ready"], async (req, res) => {
   res.set("Cache-Control", "no-store");
   try {
+    await database().client.connect();
     await Promise.all([query.ping(), checkSessions()]);
-    if (
-      process.env.NODE_ENV === "production" &&
-      process.env.EDGE_LOCAL !== "1"
-    ) {
-      if (!(await hasVerifiedDatabase(database()))) return res.sendStatus(503);
-      if (
-        !(await database()
-          .collection("staff")
-          .findOne({ agency: true, role: "owner" }, { projection: { _id: 1 } }))
-      )
-        return res.sendStatus(503);
+    if (process.env.NODE_ENV === "production" && req.path === "/health/ready") {
+      if (!(await hasVerifiedDatabase(database()))) {
+        console.error("Readiness failed", "unverified_database");
+        return res.set("Retry-After", "15").sendStatus(503);
+      }
+      if (!(await hasActivePlatformOwner(database()))) {
+        console.error("Readiness failed", "platform_owner_unavailable");
+        return res.set("Retry-After", "15").sendStatus(503);
+      }
     }
     res.sendStatus(200);
-  } catch {
-    res.sendStatus(503);
+  } catch (error) {
+    console.error("Readiness failed", databaseFailure(error));
+    res.set("Retry-After", "2").sendStatus(503);
   }
 });
 app.post(
@@ -166,7 +172,19 @@ async function session(res: Response, row: any, ttl = sessionLifetime) {
   });
   res.json({ ok: true });
 }
+async function staffAvailable() {
+  return (
+    process.env.NODE_ENV !== "production" ||
+    !!(await database()
+      .collection("staff")
+      .findOne({}, { projection: { _id: 1 } }))
+  );
+}
 app.get("/api/mode", async (req, res) => {
+  if (!(await staffAvailable()))
+    return res
+      .set("Retry-After", "15")
+      .json({ demo: false, setup: false, brand: null, available: false });
   const host = req.hostname.toLowerCase();
   const [t] = await query.find(
     "tenants",
@@ -191,6 +209,7 @@ app.get("/api/mode", async (req, res) => {
   });
 });
 app.post("/api/setup", async (req, res) => {
+  if (process.env.NODE_ENV === "production") return res.sendStatus(404);
   const input = z
     .object({
       code: z.string().trim().max(256),
@@ -200,7 +219,6 @@ app.post("/api/setup", async (req, res) => {
       password: z.string().min(12).max(128),
     })
     .parse(req.body);
-  if (process.env.NODE_ENV === "production") return res.sendStatus(404);
   const secret = process.env.SETUP_TOKEN;
   if (
     !secret ||
@@ -264,6 +282,12 @@ app.post("/api/contact", async (req, res) => {
 app.use("/api/auth", resets);
 app.use("/api", enrollment(session), phone);
 app.post("/api/login", async (req, res) => {
+  // No credential can work in an empty directory. Don't record a bad
+  // password or consume login attempts while operators restore access.
+  if (!(await staffAvailable()))
+    return res.set("Retry-After", "15").status(503).json({
+      error: "Sign-in is temporarily unavailable. Please try again shortly.",
+    });
   const input = z
     .object({
       email: z.string().trim().max(250).toLowerCase(),
@@ -280,12 +304,22 @@ app.post("/api/login", async (req, res) => {
     return res
       .status(429)
       .json({ error: "Too many attempts. Try again in 15 minutes." });
-  const [u] = await query.find(
-    "staff",
-    input.email.includes("@")
-      ? { email: input.email }
-      : { username: input.email, agency: true },
-  );
+  const filter = input.email.includes("@")
+    ? { email: input.email }
+    : { username: input.email, agency: true };
+  // Keep the normal indexed lookup. Legacy imports and privately provisioned
+  // owner usernames can retain case. Never guess between ambiguous matches.
+  let [u] = await query.find("staff", filter, {}, "", 1);
+  if (!u) {
+    const matches = await database()
+      .collection("staff")
+      .find(filter, {
+        collation: { locale: "en", strength: 2 },
+        limit: 2,
+      })
+      .toArray();
+    if (matches.length === 1) u = matches[0];
+  }
   const valid = await checkPassword(
     input.password,
     u?.password || "unknown:" + "0".repeat(128),
@@ -316,6 +350,7 @@ app.post("/api/login", async (req, res) => {
   if (!ok) return res.status(401).json({ error: "Check your credentials" });
   const [tenant] = await query.find("tenants", { id: u.tenant_id });
   if (
+    !tenant ||
     tenant.status !== "active" ||
     (tenant.expires && tenant.expires <= new Date())
   )
@@ -942,10 +977,13 @@ app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
     return res
       .status(409)
       .json({ error: "This unique value is already in use" });
-  if (err instanceof MongoError)
-    return res.status(503).json({
-      error: "Sign-in service unavailable. Please try again shortly.",
+  if (err instanceof MongoError) {
+    console.error("Database request failed", databaseFailure(err));
+    return res.set("Retry-After", "2").status(503).json({
+      error:
+        "The workspace is temporarily unavailable. Please try again shortly.",
     });
+  }
   let msg =
     err instanceof ZodError
       ? err.issues
