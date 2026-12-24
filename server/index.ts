@@ -556,8 +556,17 @@ app.get("/api/presence", async (_req, res) => {
 });
 app.use("/api/studio", studioRoutes());
 app.get("/api/live", stream);
-app.get("/api/data", async (_req, res) => {
+app.get("/api/data", async (req, res) => {
   const { user, tenant } = ctx(res);
+  // The platform console loads its own reports. Keep the normal snapshot for
+  // store users (including support sessions) who land on an owner URL.
+  if (
+    req.query.view === "owner" &&
+    user.agency &&
+    user.role === "owner" &&
+    res.locals.user.platform_role === "SUPER_ADMIN"
+  )
+    return res.json({ ownerOnly: true, user, tenant });
   res.json(await snapshot(user, tenant));
 });
 app.post("/api/action/:kind", async (req, res) => {

@@ -40,6 +40,13 @@ async function waitForSync(check: () => Promise<boolean>) {
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
 }
+function holdRequest() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((release) => {
+    resolve = release;
+  });
+  return { promise, resolve };
+}
 const errors: string[] = [];
 page.on("pageerror", (e) => errors.push(e.message));
 page.on("response", (r) => {
@@ -47,10 +54,24 @@ page.on("response", (r) => {
     errors.push(new URL(r.url()).pathname + " " + r.status());
 });
 try {
-  await page.route("**/api/portal/programme", (route) =>
-    route.fulfill({ status: 503, json: { error: "Service unavailable" } }),
-  );
+  let accountLookups = 0;
+  page.on("request", (req) => {
+    if (new URL(req.url()).pathname === "/api/portal/account") accountLookups++;
+  });
+  const programme = holdRequest();
+  await page.route("**/api/portal/programme", async (route) => {
+    await programme.promise;
+    await route.fulfill({
+      status: 503,
+      json: { error: "Service unavailable" },
+    });
+  });
   await page.goto("/");
+  await page.locator(".posterhero h1").waitFor({ timeout: 3000 });
+  await page.getByText("Loading programme…").waitFor();
+  assert.equal(accountLookups, 0);
+  assert.equal(await page.getByText(/No events are scheduled/).count(), 0);
+  programme.resolve();
   await page.getByRole("link", { name: "Explore features" }).waitFor();
   await page
     .getByText("The event programme is temporarily unavailable.")
@@ -79,10 +100,37 @@ try {
   assert.equal(await page.locator(".pricing-grid section").count(), 6);
   assert.match(await page.locator(".plan-price").innerText(), /₹0 \/ month/);
   assert.match(await page.locator(".plan-price").innerText(), /₹0 \/ year/);
-  await page.route("**/api/mode", (route) =>
-    route.fulfill({ json: { demo: false, setup: false, available: false } }),
+  const session = holdRequest();
+  await page.route(
+    "**/api/data?view=owner",
+    async (route) => {
+      await session.promise;
+      await route.abort();
+    },
+    { times: 1 },
   );
   await page.goto("/owner");
+  await page.getByText("Checking your session…").waitFor({ timeout: 3000 });
+  session.resolve();
+  await page.getByRole("alert").waitFor();
+  const mode = holdRequest();
+  await page.route("**/api/mode", async (route) => {
+    await mode.promise;
+    await route.fulfill({
+      json: { demo: false, setup: false, available: false },
+    });
+  });
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page
+    .getByRole("heading", { name: "Owner sign-in" })
+    .waitFor({ timeout: 3000 });
+  assert.equal(
+    await page
+      .getByRole("button", { name: "Checking connection…" })
+      .isDisabled(),
+    true,
+  );
+  mode.resolve();
   await page.getByRole("button", { name: "Check connection" }).waitFor();
   assert.equal(await page.locator("input[name=password]").isDisabled(), true);
   await page.unroute("**/api/mode");
@@ -92,8 +140,20 @@ try {
   await page.fill("input[name=password]", password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.waitForSelector(".bm-metrics");
+  const requests: string[] = [];
+  page.on("request", (req) => requests.push(req.url()));
+  await page.route("**/api/owner/overview?*", (route) => route.abort(), {
+    times: 1,
+  });
   await page.reload();
+  await page.getByRole("button", { name: "Try again" }).click();
   await page.waitForSelector(".bm-metrics");
+  assert.ok(requests.some((url) => url.endsWith("/api/data?view=owner")));
+  assert.ok(
+    !requests.some(
+      (url) => url.endsWith("/api/mode") || url.endsWith("/api/data"),
+    ),
+  );
   await page.getByLabel("Switch theme").click();
   await page.waitForSelector("html[data-theme=dark]");
   await page.goto("/owner/businesses");

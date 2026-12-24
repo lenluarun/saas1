@@ -41,6 +41,16 @@ export const client = new MongoClient(uri, {
   maxPoolSize: 15,
   serverSelectionTimeoutMS: 8000,
   waitQueueTimeoutMS: 5000,
+  // A warm Durable Object can outlive its Atlas sockets. Server selection
+  // alone doesn't put a deadline on I/O after a socket has been checked out.
+  ...(process.env.EDGE_RUNTIME === "1"
+    ? {
+        connectTimeoutMS: 5000,
+        socketTimeoutMS: 15000,
+        maxIdleTimeMS: 30000,
+        serverMonitoringMode: "poll" as const,
+      }
+    : {}),
   ignoreUndefined: true,
   ...(production ? { tls: true } : {}),
 });
