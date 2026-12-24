@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { digest } from "./crypto";
-import { db, client } from "./db";
+import { database, connection } from "./db";
 type Identity =
   | { kind: "staff"; tenant: string; user: string }
   | { kind: "portal"; tenant: null; user: string };
@@ -18,16 +18,16 @@ type Session = Identity & {
   expires: Date;
 };
 export const sessionLifetime = 12 * 3600000;
-export const sessions = db.collection<Session>("sessions");
+export const sessions = () => database().collection<Session>("sessions");
 export async function checkSessions() {
-  await sessions.findOne({ _id: "readiness" }, { projection: { _id: 1 } });
+  await sessions().findOne({ _id: "readiness" }, { projection: { _id: 1 } });
 }
 export async function closeSessions() {
-  await client.close();
+  await connection().client.close();
 }
 export async function createSession(identity: Identity, ttl = sessionLifetime) {
   const token = randomBytes(32).toString("hex");
-  await sessions.insertOne({
+  await sessions().insertOne({
     ...identity,
     _id: digest(token),
     device: randomUUID(),
@@ -44,18 +44,18 @@ export async function readSession(
   if (!token) return null;
   const filter = { _id: digest(token), kind, expires: { $gt: new Date() } };
   return touch
-    ? sessions.findOneAndUpdate(filter, { $set: { seen: new Date() } })
-    : sessions.findOne(filter);
+    ? sessions().findOneAndUpdate(filter, { $set: { seen: new Date() } })
+    : sessions().findOne(filter);
 }
 export async function revokeSession(kind: Identity["kind"], token: string) {
-  if (token) await sessions.deleteOne({ _id: digest(token), kind });
+  if (token) await sessions().deleteOne({ _id: digest(token), kind });
 }
 export async function onlineUsers(tenant: string, ids: string[]) {
   const users = (kind: string) =>
     ids
       .filter((i) => i.startsWith(kind + "/"))
       .map((i) => i.slice(kind.length + 1));
-  const rows = await sessions
+  const rows = await sessions()
     .find({
       $or: [
         { kind: "staff", tenant, user: { $in: users("staff") } },

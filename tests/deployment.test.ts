@@ -22,7 +22,7 @@ test("first owner, staff and buyer sessions, presence, expiry and logout", async
   const { closeSessions, onlineUsers, readSession } =
     await import("../server/sessions");
   const { digest } = await import("../server/crypto");
-  const { db } = await import("../server/db");
+  const { db } = (await import("../server/db")).connection();
   const server = app.listen(0, "127.0.0.1");
 
   t.after(async () => {

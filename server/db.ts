@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { MongoClient, type ClientSession, type Document } from "mongodb";
 import { randomUUID } from "node:crypto";
 import { initialize, keys } from "./schema";
@@ -36,30 +37,49 @@ if (
     /tls=false|ssl=false|invalidcertificates=true|insecure=true/i.test(uri))
 )
   throw Error("HTTPS and secure Atlas connection required");
-export const client = new MongoClient(uri, {
-  appName: "lenlu-bm",
-  maxPoolSize: 15,
-  serverSelectionTimeoutMS: 8000,
-  waitQueueTimeoutMS: 5000,
-  // A warm Durable Object can outlive its Atlas sockets. Server selection
-  // alone doesn't put a deadline on I/O after a socket has been checked out.
-  ...(process.env.EDGE_RUNTIME === "1"
-    ? {
-        connectTimeoutMS: 5000,
-        socketTimeoutMS: 15000,
-        maxIdleTimeMS: 30000,
-        serverMonitoringMode: "poll" as const,
-      }
-    : {}),
-  ignoreUndefined: true,
-  ...(production ? { tls: true } : {}),
-});
-export const db = client.db(
-  test
-    ? "lenlu_test_" + randomUUID().replaceAll("-", "")
-    : process.env.MONGODB_DB || "lenlu_bm",
-);
-if (test) await initialize(db);
+function createConnection() {
+  const client = new MongoClient(uri, {
+    appName: "lenlu-bm",
+    maxPoolSize: 15,
+    serverSelectionTimeoutMS: 8000,
+    waitQueueTimeoutMS: 5000,
+    // A warm Durable Object can outlive its Atlas sockets. Server selection
+    // alone doesn't put a deadline on I/O after a socket has been checked out.
+    ...(process.env.EDGE_RUNTIME === "1"
+      ? {
+          connectTimeoutMS: 5000,
+          socketTimeoutMS: 15000,
+          maxIdleTimeMS: 30000,
+          serverMonitoringMode: "poll" as const,
+        }
+      : {}),
+    ignoreUndefined: true,
+    ...(production ? { tls: true } : {}),
+  });
+  const db = client.db(
+    test
+      ? "lenlu_test_" + randomUUID().replaceAll("-", "")
+      : process.env.MONGODB_DB || "lenlu_bm",
+  );
+  return { client, db };
+}
+
+// A Worker isolate can outlive a Durable Object and host several objects.
+// Mongo sockets and collection handles must stay with the object that opened them.
+type Connection = ReturnType<typeof createConnection>;
+const active = new AsyncLocalStorage<Connection>();
+const local = process.env.EDGE_RUNTIME === "1" ? undefined : createConnection();
+export function createDatabaseScope() {
+  const connection = createConnection();
+  return <T>(run: () => T) => active.run(connection, run);
+}
+export function connection() {
+  const current = active.getStore() ?? local;
+  if (!current) throw Error("Database accessed outside its Durable Object");
+  return current;
+}
+export const database = () => connection().db;
+if (test) await initialize(database());
 export const dayStart = (days = 0) =>
   new Date(
     (Math.floor((Date.now() + 19800000) / 86400000) - days) * 86400000 -
@@ -126,7 +146,7 @@ export class Query {
     return { ...filter, tenant_id: this.tenant };
   }
   async ping() {
-    await db.command({ ping: 1 });
+    await database().command({ ping: 1 });
   }
   async find<T = any>(
     table: string,
@@ -135,7 +155,7 @@ export class Query {
     fields = "",
     limit = 0,
   ): Promise<T[]> {
-    return (await db
+    return (await database()
       .collection(table)
       .find(this.where(table, filter), {
         session: this.session,
@@ -160,17 +180,17 @@ export class Query {
     )
       return;
     const session = this.session;
-    const t = await db
+    const t = await database()
       .collection("tenants")
       .findOne({ id: this.tenant }, { session });
     if (!t) throw Error("Business unavailable");
-    const plan = await db
+    const plan = await database()
       .collection("plans")
       .findOne({ name: t.plan }, { session });
     const limit = plan?.limits?.[bucket];
     if (limit == null) return;
     // Write conflict forces concurrent claims for the same allowance to retry.
-    await db
+    await database()
       .collection("tenants")
       .updateOne(
         { id: this.tenant },
@@ -181,13 +201,15 @@ export class Query {
     for (const k of bucket === "invoices"
       ? ["bills", "sales", "bill_archive"]
       : [table])
-      used += await db.collection(k).countDocuments(
-        {
-          tenant_id: this.tenant,
-          ...(k === "products" ? { catalog_kind: "retail" } : {}),
-        },
-        { session },
-      );
+      used += await database()
+        .collection(k)
+        .countDocuments(
+          {
+            tenant_id: this.tenant,
+            ...(k === "products" ? { catalog_kind: "retail" } : {}),
+          },
+          { session },
+        );
     if (used >= limit) throw Error("Plan limit reached for " + bucket);
   }
   async insert(table: string, data: Document): Promise<any[]> {
@@ -197,7 +219,9 @@ export class Query {
       doc.starts_at = new Date(doc.starts_at);
       doc.ends_at = new Date(doc.ends_at);
     }
-    await db.collection(table).insertOne({ ...doc }, { session: this.session });
+    await database()
+      .collection(table)
+      .insertOne({ ...doc }, { session: this.session });
     return [doc];
   }
   async insertOnce(table: string, key: Document, values: Document) {
@@ -207,7 +231,7 @@ export class Query {
     )
       throw Error("Tenant scope violation");
 
-    const r = await db
+    const r = await database()
       .collection(table)
       .updateOne(
         this.where(table, key),
@@ -233,7 +257,7 @@ export class Query {
         )
           throw Error("Tenant scope violation");
       }
-    const doc = await db
+    const doc = await database()
       .collection(table)
       .findOneAndUpdate(this.where(table, filter), update, {
         session: this.session,
@@ -248,7 +272,7 @@ export class Query {
     filter: Document,
     stages: Document[],
   ): Promise<any[]> {
-    return db
+    return database()
       .collection(table)
       .aggregate([{ $match: this.where(table, filter) }, ...stages], {
         session: this.session,
@@ -317,7 +341,7 @@ export class Query {
     ]);
   }
   async takeHold(id: string) {
-    const r = await db
+    const r = await database()
       .collection("holds")
       .findOneAndDelete(this.where("holds", { id }), {
         session: this.session,
@@ -362,11 +386,11 @@ export class Query {
       throw Error("Scoped transaction required");
     const tenant_id = this.tenant,
       session = this.session;
-    const tenant = await db
+    const tenant = await database()
       .collection("tenants")
       .findOne({ id: tenant_id }, { session });
     if (!tenant || !tenant.features.retail) throw Error("Retail unavailable");
-    const plan = await db
+    const plan = await database()
       .collection("plans")
       .findOne({ name: tenant.plan }, { session });
     if (
@@ -389,7 +413,7 @@ export class Query {
       ).length
     )
       throw Error("Finish held carts and open packing orders first.");
-    await db
+    await database()
       .collection("tenants")
       .updateOne(
         { id: tenant_id },
@@ -397,39 +421,45 @@ export class Query {
         { session },
       );
     // Keep product IDs, lots and movement history for historical refunds.
-    await db.collection("products").updateMany(
-      { tenant_id, catalog_kind: "retail" },
-      [
-        {
-          $set: {
-            catalog_kind: "archived",
-            archived_at: "$$NOW",
-            original_sku: "$sku",
-            original_barcode: "$barcode",
-            sku: { $concat: ["archived/", "$id"] },
-            barcode: { $concat: ["archived/", "$id"] },
+    await database()
+      .collection("products")
+      .updateMany(
+        { tenant_id, catalog_kind: "retail" },
+        [
+          {
+            $set: {
+              catalog_kind: "archived",
+              archived_at: "$$NOW",
+              original_sku: "$sku",
+              original_barcode: "$barcode",
+              sku: { $concat: ["archived/", "$id"] },
+              barcode: { $concat: ["archived/", "$id"] },
+            },
           },
-        },
-      ],
-      { session },
-    );
-    await db.collection("products").insertMany(
-      products.map((p) =>
-        this.where("products", { ...defaults("products"), ...p }),
-      ),
-      { session },
-    );
-    await db.collection("lots").insertMany(
-      products.map((p) => ({
-        tenant_id,
-        id: randomUUID(),
-        product_id: p.id,
-        batch: p.batch,
-        quantity: p.stock,
-        expiry: null,
-      })),
-      { session },
-    );
+        ],
+        { session },
+      );
+    await database()
+      .collection("products")
+      .insertMany(
+        products.map((p) =>
+          this.where("products", { ...defaults("products"), ...p }),
+        ),
+        { session },
+      );
+    await database()
+      .collection("lots")
+      .insertMany(
+        products.map((p) => ({
+          tenant_id,
+          id: randomUUID(),
+          product_id: p.id,
+          batch: p.batch,
+          quantity: p.stock,
+          expiry: null,
+        })),
+        { session },
+      );
   }
   async saveProduct(table: string, data: Document) {
     const { tenant_id, id, ...fields } = data;
@@ -540,7 +570,7 @@ export class Query {
     ]);
   }
   async programme() {
-    const disabled = await db
+    const disabled = await database()
       .collection("plans")
       .distinct("name", { "features.events": false });
     return this.aggregate(
@@ -691,18 +721,20 @@ export class Query {
   async revokeGoogleJobs() {
     if (!this.tenant || !this.session)
       throw Error("Tenant transaction required");
-    await db.collection("outbox").updateMany(
-      this.where("outbox", { state: { $in: ["google", "leased"] } }),
-      {
-        $set: {
-          state: "failed",
-          problem:
-            "Google connection replaced or disconnected. Check delivery before retrying.",
+    await database()
+      .collection("outbox")
+      .updateMany(
+        this.where("outbox", { state: { $in: ["google", "leased"] } }),
+        {
+          $set: {
+            state: "failed",
+            problem:
+              "Google connection replaced or disconnected. Check delivery before retrying.",
+          },
+          $unset: { lease: "", leaseUntil: "" },
         },
-        $unset: { lease: "", leaseUntil: "" },
-      },
-      { session: this.session },
-    );
+        { session: this.session },
+      );
   }
   async claimJobs() {
     const rows = await this.find(
@@ -769,7 +801,7 @@ export class Query {
       );
       for (const bill of due) {
         await q.insert("bill_archive", bill);
-        await db
+        await database()
           .collection("bills")
           .deleteOne(
             { tenant_id: bill.tenant_id, id: bill.id },
@@ -792,15 +824,17 @@ export class Query {
   }
   async seedMany(table: string, rows: Document[]) {
     if (!test) throw Error("Test only");
-    await db.collection(table).insertMany(
-      rows.map((r) => ({
-        ...defaults(table),
-        ...r,
-        tenant_id: "maple",
-        ...(r.created_at ? { created_at: new Date(r.created_at) } : {}),
-      })),
-      { session: this.session },
-    );
+    await database()
+      .collection(table)
+      .insertMany(
+        rows.map((r) => ({
+          ...defaults(table),
+          ...r,
+          tenant_id: "maple",
+          ...(r.created_at ? { created_at: new Date(r.created_at) } : {}),
+        })),
+        { session: this.session },
+      );
   }
   async productBalance(sku: string) {
     return this.aggregate("products", { sku }, [
@@ -815,7 +849,7 @@ export async function transaction<T>(
   fn: (q: Query) => Promise<T>,
 ): Promise<T> {
   if (tenant !== null && !tenant) throw Error("Tenant scope required");
-  return client.withSession((session) =>
+  return connection().client.withSession((session) =>
     session.withTransaction(() => fn(new Query(tenant, session)), {
       readConcern: { level: "snapshot" },
       writeConcern: { w: "majority" },

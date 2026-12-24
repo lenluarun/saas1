@@ -14,7 +14,7 @@ test("owner console, enforced quotas, support, revocation, suspension and recove
   });
   delete process.env.SETUP_TOKEN;
   const { app } = await import("../server/index");
-  const { db, client } = await import("../server/db");
+  const { db, client } = (await import("../server/db")).connection();
   const { otp } = await import("../server/security");
   const server = app.listen(0, "127.0.0.1");
   await once(server, "listening");

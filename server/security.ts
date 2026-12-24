@@ -3,7 +3,7 @@ import { z } from "zod";
 import { randomBytes } from "node:crypto";
 import { TOTP, Secret } from "otpauth";
 import nodemailer from "nodemailer";
-import { db, client, query } from "./db";
+import { database, connection, query } from "./db";
 import { sessions } from "./sessions";
 import { checkPassword, hashPassword, digest, protect, reveal } from "./crypto";
 export function ip(req: Request) {
@@ -15,7 +15,7 @@ export async function limited(key: string, max: number) {
   const now = Date.now(),
     span = 900000;
   const id = digest(key + "/" + Math.floor(now / span));
-  const row = await db
+  const row = await database()
     .collection<{ _id: string; count: number; expires: Date }>("limits")
     .findOneAndUpdate(
       { _id: id },
@@ -39,7 +39,7 @@ export async function verifyFactor(user: any, code: string) {
   const totp = otp(reveal(user.factor));
   const time = Date.now(),
     delta = totp.validate({ token: code, window: 1, timestamp: time });
-  const staff = db.collection("staff");
+  const staff = database().collection("staff");
   const filter = {
     id: user.id,
     tenant_id: user.tenant_id,
@@ -64,9 +64,9 @@ export async function verifyFactor(user: any, code: string) {
 }
 async function change(u: any, password: string) {
   const hash = await hashPassword(password);
-  await client.withSession((s) =>
+  await connection().client.withSession((s) =>
     s.withTransaction(async () => {
-      const result = await db
+      const result = await database()
         .collection("staff")
         .updateOne(
           { tenant_id: u.tenant_id, id: u.id, password: u.password },
@@ -74,11 +74,11 @@ async function change(u: any, password: string) {
           { session: s },
         );
       if (!result.matchedCount) throw Error("Session has changed");
-      await sessions.deleteMany(
+      await sessions().deleteMany(
         { kind: "staff", user: u.id, tenant: u.tenant_id },
         { session: s },
       );
-      await db
+      await database()
         .collection("password_resets")
         .deleteMany({ email: u.email }, { session: s });
     }),
@@ -105,7 +105,7 @@ resets.post("/forgot", async (req, res) => {
   const [u] = await query.find("staff", { email });
   if (u) {
     const token = secret();
-    await db
+    await database()
       .collection("password_resets")
       .insertOne({
         hash: digest(token),
@@ -134,7 +134,7 @@ resets.post("/reset", async (req, res) => {
   const { token, password } = z
     .object({ token: z.string().length(43), password: pass })
     .parse(req.body);
-  const reset = await db
+  const reset = await database()
     .collection("password_resets")
     .findOneAndDelete({ hash: digest(token), expires: { $gt: new Date() } });
   const u = reset && (await query.find("staff", { email: reset.email }))[0];
@@ -163,7 +163,7 @@ security.use(async (req, res, next) => {
 });
 security.get("/", async (_req, res) => {
   const u = res.locals.account;
-  const devices = await sessions
+  const devices = await sessions()
     .find(
       {
         kind: "staff",
@@ -192,7 +192,7 @@ security.post("/revoke", async (req, res) => {
     device = z
       .union([z.literal("all"), z.string().uuid()])
       .parse(req.body.device);
-  await sessions.deleteMany({
+  await sessions().deleteMany({
     kind: "staff",
     tenant: u.tenant_id,
     user: u.id,
@@ -245,6 +245,10 @@ security.post("/verify", async (req, res) => {
     },
   );
   if (!changed.length) throw Error("Start enrollment again");
-  await sessions.deleteMany({ kind: "staff", tenant: u.tenant_id, user: u.id });
+  await sessions().deleteMany({
+    kind: "staff",
+    tenant: u.tenant_id,
+    user: u.id,
+  });
   res.json({ codes });
 });

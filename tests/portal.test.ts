@@ -74,7 +74,7 @@ before(async () => {
   base = "http://127.0.0.1:" + (server.address() as any).port;
 });
 after(async () => {
-  const { db, client } = await import("../server/db");
+  const { db, client } = (await import("../server/db")).connection();
   await db.dropDatabase();
   await client.close();
   globalThis.fetch = nativeFetch;

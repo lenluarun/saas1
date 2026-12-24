@@ -2,12 +2,12 @@ import { EventEmitter } from "node:events";
 import type { Request, Response } from "express";
 
 import { readSession } from "./sessions";
-import { db } from "./db";
+import { database } from "./db";
 const changes = new EventEmitter();
 changes.setMaxListeners(0);
 export async function notify(tenant: string) {
   changes.emit(tenant);
-  await db
+  await database()
     .collection("changes")
     .updateOne({ tenant }, { $inc: { version: 1 } }, { upsert: true })
     .catch(() => {});
@@ -18,7 +18,7 @@ export function listenDatabase() {
     const active = changes.eventNames().map(String);
     if (!active.length) return;
     try {
-      for (const row of await db
+      for (const row of await database()
         .collection("changes")
         .find({ tenant: { $in: active } })
         .toArray()) {
