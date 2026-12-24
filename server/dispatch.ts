@@ -1,3 +1,4 @@
+import { googleSenders } from "./googleAccounts";
 import { Router, type Request, type Response } from "express";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -32,14 +33,11 @@ export async function deliveryState(q: Query, t: string, kind: string) {
     // slip between revocation and pairing a different Google account.
     const [active] = await q.change(
       "integrations",
-      {
-        "workspace.active": true,
-        "workspace.mail": true,
-        "workspace.expires": { $gt: new Date() },
-      },
-      { $inc: { "workspace.queueRevision": 1 } },
+      {},
+      { $inc: { googleQueueRevision: 1 } },
     );
-    if (!active)
+    const tenant = await q.googleSubscription();
+    if (!tenant || !googleSenders(active, tenant).length)
       throw Error("Google mail disconnected. Review the sender in Settings.");
     return "google";
   }

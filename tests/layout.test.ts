@@ -314,3 +314,61 @@ test("long direct invoice drafts preserve totals and offer full item text withou
   assert.match(compact, /Total ₹105.00/);
   assert.ok(encodeURIComponent(compact).length < 1800);
 });
+
+test("Workspace account limits count active and reserved slots and pause overages", async () => {
+  const { googleAllowance } = await import("../shared/workspacePlans");
+  const { googleAccounts, googleSenders } =
+    await import("../server/googleAccounts");
+  const tiers = [
+    "Free",
+    "Starter",
+    "Growth",
+    "Professional",
+    "Enterprise",
+    "Custom",
+  ];
+  assert.deepEqual(
+    tiers.map((p) => googleAllowance(p)),
+    [0, 1, 1, 3, 10, null],
+  );
+  assert.deepEqual(
+    tiers.map((p) => googleAllowance(p, 4)),
+    [0, 1, 5, 3, 10, null],
+  );
+  const active = {
+    active: true,
+    mail: true,
+    expires: new Date(Date.now() + 3600000),
+  };
+  const row = {
+    googleAccounts: Array.from({ length: 15 }, (_, i) => ({
+      ...active,
+      id: String(i),
+    })),
+  };
+  assert.deepEqual(
+    tiers.map((plan) => googleSenders(row, { plan }).length),
+    [0, 1, 1, 3, 10, 15],
+  );
+  const list = googleAccounts(
+    {
+      googleAccounts: [
+        { ...active, id: "expired", expires: new Date(0) },
+        {
+          id: "reserved",
+          setup: "pending",
+          until: new Date(Date.now() + 60000),
+        },
+        { ...active, id: "paused" },
+      ],
+    },
+    { plan: "Starter" },
+  );
+  assert.deepEqual(
+    list.map((w) => [w.id, w.allowed]),
+    [
+      ["reserved", true],
+      ["paused", false],
+    ],
+  );
+});

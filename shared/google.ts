@@ -22,7 +22,7 @@ function request_(method, params, key) {
  stopLenlu();
  throw Error('Google sync disconnected. This project’s access expired or was revoked. Check the latest project in Settings → Google Workspace. If disconnected, generate a new private script and run installLenlu.');
  }
- if(response.getResponseCode()===403)throw Error('Lenlu denied access. Check that the connecting owner still has full business access.');
+ if(response.getResponseCode()===403)throw Error('Lenlu denied access. Check account limits and the connecting owner’s permissions.');
  if(response.getResponseCode()===202)return;
  if(response.getResponseCode()!==200)throw Error('Check your Lenlu connection: HTTP '+response.getResponseCode());
  const result=JSON.parse(response.getContentText()).result;
@@ -93,15 +93,21 @@ function runLenlu_(install,force,scheduled){
  }
  ${
    mail
-     ? `for(let i=0;i<20&&MailApp.getRemainingDailyQuota()>0;i++){
+     ? `for(let i=0;i<20;i++){
+ if(MailApp.getRemainingDailyQuota()<=0){callTool_('mail_unavailable');break;}
  const msg=callTool_('claim_email');
  if(!msg)break;
- let ok=false;
+ let ok=false,attempted=false,uncertain=false;
  try{
  const file=Utilities.newBlob(Utilities.base64Decode(msg.bytes),'application/pdf',msg.filename);
+ attempted=true;
  MailApp.sendEmail({to:msg.to,subject:msg.subject,body:msg.text,htmlBody:msg.html,attachments:[file]});
  ok=true;
- }finally{callTool_('finish_email',{job:msg.job,lease:msg.lease,ok:ok});}
+ }catch(err){
+ // Only retry known rejections. A timeout may mean Google accepted the message.
+ uncertain=attempted&&!/quota|limit exceeded|invoked too many times|not authorized|permission|authorization required|invalid (email|recipient)/i.test(String(err));
+ }finally{callTool_('finish_email',{job:msg.job,lease:msg.lease,ok:ok,uncertain:uncertain});}
+ if(!ok)break;
  }`
      : ""
  }

@@ -1,0 +1,293 @@
+.plans-wrap {
+  max-width: 1310px;
+  margin: auto;
+  padding: clamp(22px, 4vw, 68px);
+}
+.plans-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  margin: 4px 0 36px;
+}
+.plans-kicker {
+  font-size: 12px;
+  font-weight: 850;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.plans-kicker::before {
+  content: "";
+  display: block;
+  width: 25px;
+  height: 4px;
+  background: var(--red);
+}
+.plans-heading h1 {
+  font-size: clamp(46px, 5.15vw, 78px);
+  line-height: 1;
+  margin: 8px 0 15px;
+  font-weight: 900;
+}
+.plans-heading h1 span {
+  color: #bd301a;
+}
+.plans-heading p:last-child {
+  font-size: 15px;
+  color: #51534d;
+}
+.plans-period {
+  display: flex;
+  align-items: stretch;
+  border: 2px solid var(--ink);
+  padding: 4px;
+  border-radius: 40px;
+  font-size: 14px;
+  font-weight: 750;
+  background: #fff;
+  max-width: 100%;
+}
+.plans-period a {
+  padding: 11px 16px;
+  border-radius: 40px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  white-space: nowrap;
+}
+.plans-period a[aria-current] {
+  background: var(--ink);
+  color: white;
+}
+.plans-period span,
+.plan-title span,
+.plan-benefit b,
+.plan-benefit span {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: var(--yellow);
+  color: var(--ink);
+}
+.plans-period span {
+  border-radius: 24px;
+}
+.pricing-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 22px;
+}
+.pricing-grid section {
+  display: flex;
+  flex-direction: column;
+  border: 2px solid var(--ink);
+  padding: clamp(18px, 2vw, 30px);
+  background: #fffefa;
+  border-radius: 15px;
+  min-width: 0;
+}
+.pricing-grid section.growth-plan {
+  box-shadow: 5px 5px 0 var(--ink);
+  background: #fff6c9;
+}
+.plan-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.plan-title h2 {
+  font-size: 34px;
+  line-height: 1.1;
+}
+.plan-title span {
+  margin-left: auto;
+  text-align: center;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.plan-title + p {
+  color: #53554a;
+  margin: 9px 0 22px;
+  min-height: 1.6em;
+}
+.plan-price {
+  font-weight: 650;
+  min-height: 95px;
+}
+.plan-price strong {
+  font-size: clamp(30px, 3.2vw, 46px);
+  font-weight: 800;
+  letter-spacing: -0.055em;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+.plan-benefit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 18px;
+}
+.plan-benefit span {
+  background: #efefe9;
+}
+.growth-plan .plan-benefit span {
+  background: #fff;
+}
+.plan-benefit small {
+  flex-basis: 100%;
+  font-size: 12px;
+}
+.press .plan-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--ink);
+  color: white;
+  padding: 13px 16px;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  font-weight: 750;
+  transition: transform 0.15s;
+}
+.press .growth-plan .plan-action,
+.press .plan-help .plan-action {
+  background: var(--yellow);
+  color: var(--ink);
+}
+.press .plan-action:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 3px 0 var(--red);
+}
+.plan-includes {
+  margin: 20px 0;
+  font-weight: 600;
+}
+.plan-includes p {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 6px 0;
+}
+.plan-includes svg {
+  flex: none;
+}
+.plan-includes small {
+  display: block;
+  padding-left: 25px;
+  font-size: 12px;
+}
+.pricing-grid dl {
+  margin-top: auto;
+  border-top: 1px dashed #aaa99d;
+  padding-top: 12px;
+}
+.pricing-grid dl div {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 0;
+  font-size: 13px;
+}
+.pricing-grid dt:first-letter {
+  text-transform: uppercase;
+}
+.pricing-grid dd {
+  font-weight: 800;
+}
+.plan-help {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  background: var(--ink);
+  color: white;
+  border-radius: 14px;
+  margin: 30px 0 16px;
+  padding: 28px;
+}
+.plan-help h2 {
+  font-size: 30px;
+  line-height: 1.1;
+  margin-bottom: 8px;
+}
+.plan-help p {
+  max-width: 70ch;
+  color: #eeeee8;
+}
+.plan-help a {
+  flex: none;
+}
+.plans-note {
+  font-size: 12px;
+  color: #54554d;
+}
+@media (max-width: 1050px) {
+  .pricing-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .plans-heading {
+    gap: 16px;
+  }
+  .plan-price {
+    min-height: 107px;
+  }
+}
+@media (max-width: 700px) {
+  .pricing-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .plan-help {
+    align-items: stretch;
+    flex-direction: column;
+    padding: 20px;
+  }
+  .plan-title + p,
+  .plan-price {
+    min-height: 0;
+  }
+  .plans-wrap {
+    padding: 24px 16px;
+  }
+  .plans-heading {
+    margin-bottom: 22px;
+  }
+  .plans-period a {
+    padding: 11px;
+  }
+  .plans-period span {
+    font-size: 10px;
+  }
+  .plan-price strong {
+    font-size: 38px;
+  }
+  .plans-period {
+    font-size: 13px;
+  }
+  .plans-heading h1 span {
+    display: block;
+  }
+}
+@media (max-width: 365px) {
+  .plans-period a {
+    gap: 4px;
+    padding: 10px 6px;
+  }
+  .plans-period span {
+    padding: 3px 5px;
+  }
+  .plan-title h2 {
+    font-size: 29px;
+  }
+}
+
+@media (min-width: 701px) {
+  .pricing-grid.yearly .plan-price {
+    min-height: 123px;
+  }
+}

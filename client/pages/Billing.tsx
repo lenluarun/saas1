@@ -676,7 +676,7 @@ function ListingEditor({ r, done }: { r: Listing; done: () => Promise<void> }) {
   );
 }
 export function BookingOffice() {
-  const { d, go, modal } = useWS(),
+  const { d, go, modal, refresh } = useWS(),
     [list, L] = useState<Listing[]>([]),
     [orders, O] = useState<any[]>([]),
     [err, E] = useState("");
@@ -721,7 +721,17 @@ export function BookingOffice() {
             </div>
             <button
               className="btn"
-              onClick={() => modal(<ListingEditor r={r} done={load} />)}
+              onClick={() =>
+                modal(
+                  <ListingEditor
+                    r={r}
+                    done={async () => {
+                      await load();
+                      void refresh().catch(() => {});
+                    }}
+                  />,
+                )
+              }
             >
               Edit listing
             </button>

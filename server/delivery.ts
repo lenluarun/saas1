@@ -278,6 +278,8 @@ delivery.post("/retry", async (req, res) => {
           providerId: "",
           lease: "",
           leaseUntil: "",
+          googleSender: "",
+          googleTried: "",
           sent_at: "",
         },
       },

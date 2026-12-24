@@ -1,3 +1,8 @@
+import {
+  googleAllowance,
+  googleExtraPrice,
+  monthlyContract,
+} from "../../shared/workspacePlans";
 import { useEffect, useState } from "react";
 import {
   Activity,
@@ -543,6 +548,8 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                       id: edit.id,
                       features: collect(f),
                       monthly_fee: Math.round(+fields.monthly_fee * 100),
+                      google_extras: Number(fields.google_extras || 0),
+                      paymentConfirmed: f.has("paymentConfirmed"),
                       expires: fields.expires
                         ? new Date(
                             fields.expires + "T23:59:59+05:30",
@@ -595,6 +602,11 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                           name="plan"
                           defaultValue={edit.plan}
                           onChange={(e) => {
+                            B({
+                              ...edit,
+                              chosenPlan: e.target.value,
+                              chosenExtras: edit.google_extras || 0,
+                            });
                             const fee = data.configured.find(
                               (p: any) => p.name === e.target.value,
                             )?.monthly;
@@ -612,7 +624,7 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                         </select>
                       </label>
                       <label>
-                        Monthly fee (₹)
+                        Base monthly fee (₹)
                         <input
                           type="number"
                           min="0"
@@ -622,6 +634,55 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                           required
                         />
                       </label>
+                      {(edit.chosenPlan ?? edit.plan) === "Growth" && (
+                        <fieldset className="form">
+                          <legend>Google Workspace add-ons</legend>
+                          <label>
+                            Paid extra accounts
+                            <input
+                              type="number"
+                              min="0"
+                              step="1"
+                              required
+                              name="google_extras"
+                              value={
+                                edit.chosenExtras ?? edit.google_extras ?? 0
+                              }
+                              onChange={(e) =>
+                                B({ ...edit, chosenExtras: e.target.value })
+                              }
+                            />
+                          </label>
+                          <p>
+                            One account included. Extras cost{" "}
+                            {money(googleExtraPrice)} each per month. Monthly
+                            add-ons total{" "}
+                            {money(
+                              googleExtraPrice *
+                                Number(
+                                  edit.chosenExtras ?? edit.google_extras ?? 0,
+                                ),
+                            )}
+                            .
+                          </p>
+                          {Number(edit.chosenExtras ?? 0) >
+                            (edit.google_extras || 0) && (
+                            <label className="check">
+                              <input
+                                type="checkbox"
+                                key={edit.chosenExtras}
+                                name="paymentConfirmed"
+                                required
+                              />
+                              I verified payment for these additional accounts.
+                            </label>
+                          )}
+                          <small>
+                            Saving changes access and contracted totals. Collect
+                            payment separately.
+                          </small>
+                        </fieldset>
+                      )}
                       <label>
                         Last day of access (IST)
                         <input
@@ -652,12 +713,19 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                             name,
                             plan,
                             monthly_fee,
+                            google_extras = 0,
                             status,
                             volume,
                           }: any) => ({
                             name,
                             plan,
                             monthly_fee,
+                            google_extras,
+                            total_monthly: monthlyContract({
+                              plan,
+                              monthly_fee,
+                              google_extras,
+                            }),
                             status,
                             volume,
                           }),
@@ -674,7 +742,11 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                     <div>
                       <h3>{t.name}</h3>
                       <small>
-                        {t.plan} · {money(t.monthly_fee)} / month · {t.status}
+                        {t.plan} · {money(monthlyContract(t))} / month ·{" "}
+                        {t.status}
+                        {t.plan === "Growth" &&
+                          t.google_extras > 0 &&
+                          " · " + t.google_extras + " paid Google add-ons"}
                       </small>
                     </div>
                     <div>

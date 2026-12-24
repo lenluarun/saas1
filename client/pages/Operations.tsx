@@ -1044,6 +1044,7 @@ function NewEvent({ copy }: { copy?: EventRow }) {
             Busy(true);
             await act("event", {
               ...f,
+              publish: f.publish === "on",
               questions: questions.map((q) => ({
                 ...q,
                 options: q.options?.map((s) => s.trim()).filter(Boolean),
@@ -1056,7 +1057,11 @@ function NewEvent({ copy }: { copy?: EventRow }) {
               })),
             });
             close();
-            notice("Event created");
+            notice(
+              f.publish
+                ? "Event published on the homepage"
+                : "Private event created",
+            );
           } catch (e) {
             E((e as Error).message);
           } finally {
@@ -1145,6 +1150,14 @@ function NewEvent({ copy }: { copy?: EventRow }) {
           Add pass tier
         </button>
         <QuestionEditor fields={questions} onChange={Questions} />
+        <label className="check">
+          <input type="checkbox" name="publish" />
+          Publish on the homepage and open public bookings
+        </label>
+        <small>
+          Leave unchecked to keep the event private. You can change the poster
+          and description in Booking office.
+        </small>
         {err && <p className="error">{err}</p>}
         <button className="btn primary" disabled={busy}>
           Create event
@@ -1451,7 +1464,7 @@ export function Events() {
     <>
       <Head
         title="Events"
-        sub="New events are private. Publish them in the booking office to show them on the homepage."
+        sub="Choose whether to publish when creating an event. Manage public listings in the booking office."
       >
         <button className="btn" onClick={() => go("Booking office")}>
           <Ticket size={15} />
@@ -1506,6 +1519,15 @@ export function Events() {
             <p className="muted">
               {ev.venue} · {dateLabel(ev.starts_at)} – {dateLabel(ev.ends_at)}
             </p>
+            {!deleted && (
+              <p className="muted mt">
+                {Date.parse(ev.ends_at) <= Date.now()
+                  ? "Ended · Hidden from homepage"
+                  : ev.published
+                    ? "Published on homepage"
+                    : "Private · Hidden from homepage"}
+              </p>
+            )}
             <div className="eventstats">
               <div>
                 <strong>{ev.issued}</strong>

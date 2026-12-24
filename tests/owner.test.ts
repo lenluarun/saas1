@@ -144,6 +144,39 @@ test("owner console, enforced quotas, support, revocation, suspension and recove
     publicPlans.find((p: any) => p.name === "Free"),
     { name: "Free" },
   );
+  const addon = {
+    ...tenant,
+    plan: "Growth",
+    expires: null,
+    google_extras: 2,
+    monthly_fee: 120000,
+  };
+  assert.equal(
+    (await call("owner/business", { ...addon, paymentConfirmed: true }, staff))
+      .status,
+    403,
+  );
+  assert.equal((await agency("owner/business", addon)).status, 400);
+  assert.equal(
+    (
+      await agency("owner/business", {
+        ...addon,
+        plan: "Professional",
+        paymentConfirmed: true,
+      })
+    ).status,
+    400,
+  );
+  const previous = (await (await agency("owner/overview")).json()).mrr;
+  assert.equal(
+    (await agency("owner/business", { ...addon, paymentConfirmed: true }))
+      .status,
+    200,
+  );
+  assert.equal(
+    (await (await agency("owner/overview")).json()).mrr,
+    previous + 220000,
+  );
   const update = { ...tenant, plan: "Custom", expires: null };
   assert.equal((await agency("owner/business", update)).status, 200);
   const branch = { tenant_id: tenant.id, name: "Branch", address: "India" };

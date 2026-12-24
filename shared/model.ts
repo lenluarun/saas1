@@ -160,6 +160,7 @@ export type Sale = {
   cashier: string;
 };
 export type EventRow = {
+  published?: boolean;
   questions?: import("./tickets").Question[];
   deleted_at?: string | null;
   id: string;

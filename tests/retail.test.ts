@@ -608,6 +608,15 @@ test("store signup, tenant boundaries, device queue, GST, loyalty, PDFs, branche
     { action: "connect", mail: true, password: "incorrect" },
     400,
   );
+  await call(
+    "/workspace",
+    owner,
+    { action: "connect", mail: true, password: credentials.password },
+    400,
+  );
+  await db
+    .collection("tenants")
+    .updateOne({ id: tenant.id }, { $set: { plan: "Starter" } });
   const { key } = await (
     await call("/workspace", owner, {
       action: "connect",
@@ -744,6 +753,110 @@ test("store signup, tenant boundaries, device queue, GST, loyalty, PDFs, branche
     Buffer.from(attachment.bytes, "base64").subarray(0, 4).toString(),
     "%PDF",
   );
+  // A second active sender must never replace the primary's keys or workbook.
+  const add = (label: string, status = 200, mail = true) =>
+    call(
+      "/workspace",
+      owner,
+      {
+        action: "connect",
+        label,
+        mail,
+        password: credentials.password,
+      },
+      status,
+    );
+  await add("Blocked on Starter", 400);
+  await db
+    .collection("tenants")
+    .updateOne(
+      { id: tenant.id },
+      { $set: { plan: "Growth", google_extras: 1 } },
+    );
+  const pending = await (await add("Backup")).json();
+  await add("Pending already uses a slot", 400);
+  const backup = (await rpc(pending.key, "lenlu/pair")).token;
+  const other = (name: string, args: any = {}) =>
+    rpc(backup, "tools/call", { name, arguments: args });
+  assert.deepEqual(
+    await other("sync_complete", { ...report, book: "secondWorkbook123" }),
+    { ok: true },
+  );
+  const connected = await (await call("/workspace", owner)).json();
+  assert.equal(connected.limit, 2);
+  assert.deepEqual(
+    connected.accounts.map((a: any) => a.book),
+    [report.book, "secondWorkbook123"],
+  );
+  assert.equal(JSON.stringify(connected).includes(backup), false);
+  assert.equal(
+    connected.accounts.some((a: any) => a.hash || a.setup),
+    false,
+  );
+  const queueMail = async (to: string) =>
+    call("/studio/deliver", owner, {
+      id: bill.id,
+      version: bill.version,
+      kind: "Email",
+      to: to + "@example.invalid",
+    });
+  const finish = (msg: any, ok: boolean, uncertain = false) => ({
+    job: msg.job,
+    lease: msg.lease,
+    ok,
+    uncertain,
+  });
+  await queueMail("quota");
+  assert.equal(await other("claim_email"), null);
+  await tool("mail_unavailable");
+  const viaBackup = await other("claim_email");
+  assert.equal(viaBackup.to, "quota@example.invalid");
+  assert.equal(await tool("finish_email", finish(viaBackup, true)), false);
+  assert.deepEqual(await other("finish_email", finish(viaBackup, true)), {
+    ok: true,
+  });
+  await queueMail("rejection");
+  const first = await tool("claim_email");
+  assert.equal(first.to, "rejection@example.invalid");
+  assert.deepEqual(await tool("finish_email", finish(first, false)), {
+    ok: true,
+  });
+  assert.equal(await tool("claim_email"), null);
+  const alternate = await other("claim_email");
+  assert.equal(alternate.job, first.job);
+  assert.notEqual(alternate.lease, first.lease);
+  assert.equal(await tool("finish_email", finish(first, true)), false);
+  await other("finish_email", finish(alternate, true));
+  await queueMail("uncertain");
+  const lost = await tool("claim_email");
+  await tool("finish_email", finish(lost, false, true));
+  assert.equal(await other("claim_email"), null);
+  assert.equal(
+    (await db.collection("outbox").findOne({ id: lost.job }))?.state,
+    "failed",
+  );
+  await queueMail("silent");
+  await db
+    .collection("outbox")
+    .updateOne(
+      { tenant_id: tenant.id, "payload.to": "silent@example.invalid" },
+      { $set: { created_at: new Date(Date.now() - 480000) } },
+    );
+  const late = await other("claim_email");
+  assert.equal(late.to, "silent@example.invalid");
+  await other("finish_email", finish(late, true));
+  await db
+    .collection("tenants")
+    .updateOne({ id: tenant.id }, { $set: { google_extras: 0 } });
+  await rpc(backup, "tools/list", {}, 403);
+  await rpc(conn, "tools/list");
+  await call("/workspace", owner, {
+    action: "disconnect",
+    accountId: pending.id,
+    password: credentials.password,
+  });
+  await rpc(backup, "initialize", {}, 401);
+  await rpc(conn, "initialize");
   const issueDirect = {
     event_id: a.id,
     tier: "Pass",
@@ -818,6 +931,38 @@ test("store signup, tenant boundaries, device queue, GST, loyalty, PDFs, branche
     .findOne({ tenant_id: tenant.id, id: googleLetter.job });
   assert.equal(stopped?.state, "failed");
   assert.equal(stopped?.lease, undefined);
+  // Preserve the one deployed MCP credential through a Free-plan rollout.
+  const { digest } = await import("../server/crypto");
+  await db
+    .collection("tenants")
+    .updateOne({ id: tenant.id }, { $set: { plan: "Free" } });
+  await db.collection("integrations").updateOne(
+    { tenant_id: tenant.id },
+    {
+      $set: {
+        workspace: {
+          owner: user.id,
+          mail: true,
+          active: true,
+          expires: new Date(Date.now() + 60000),
+          hash: digest(conn),
+        },
+      },
+    },
+  );
+  await rpc(conn, "initialize");
+  await add("No more on Free", 400);
+  await queueMail("legacy");
+  const original = await tool("claim_email");
+  assert.equal(original.to, "legacy@example.invalid");
+  await tool("finish_email", finish(original, true));
+  await call("/workspace", owner, {
+    action: "disconnect",
+    accountId: "original",
+    password: credentials.password,
+  });
+  await rpc(conn, "initialize", {}, 401);
+  await add("No replacement on Free", 400);
   await action(owner, user.id, "starter", { confirm: tenant.id });
   await action(owner, user.id, "refund", { id: sold.id });
   const refreshed = await data(owner);

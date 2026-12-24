@@ -338,8 +338,12 @@ test("custom fields, gate preview, deletion, restoration and retail isolation", 
       questions: [event.questions[0], event.questions[0]],
     }),
   );
-  const { id } = await run("event", event);
-  await transaction(tenant.id, (q) => q.publish({ id, published: true }));
+  const { id } = await run("event", { ...event, publish: true });
+  assert.ok(
+    (await query.programme()).some(
+      (e) => e.id === id && e.category === "Events" && e.cover === "hall",
+    ),
+  );
   const issue = { event_id: id, tier: "Entry", holder: "Pat", payment: "Cash" };
   for (const answers of [[], ["C"], ["B", "bad"], ["A", "", "extra"]])
     await assert.rejects(run("issue", { ...issue, answers }));

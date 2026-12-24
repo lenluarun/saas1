@@ -99,8 +99,13 @@ try {
     .click();
   await page.getByText("10-day trial").waitFor();
   assert.equal(await page.locator(".pricing-grid section").count(), 6);
-  assert.match(await page.locator(".plan-price").innerText(), /₹0 \/ month/);
-  assert.match(await page.locator(".plan-price").innerText(), /₹0 \/ year/);
+  const quoted = page.locator(".growth-plan .plan-price");
+  assert.match(await quoted.innerText(), /₹0 \/ month/);
+  assert.doesNotMatch(await quoted.innerText(), /\/ year/);
+  await page.getByRole("link", { name: /Yearly/ }).click();
+  await page.getByText("10-day trial").waitFor();
+  assert.match(await quoted.innerText(), /₹0 \/ year/);
+  assert.equal(new URL(page.url()).pathname, "/pricing/yearly");
   const session = holdRequest();
   await page.route(
     "**/api/data?view=owner",
@@ -174,6 +179,9 @@ try {
     .locator(".plan-price")
     .getByText(/₹125\.50/, { exact: false })
     .waitFor({ timeout: 5000 });
+  assert.doesNotMatch(await growth.innerText(), /₹1,250 \/ year/);
+  await pricing.getByRole("link", { name: /Yearly/ }).click();
+  await growth.getByText(/Save ₹256 a year/).waitFor();
   assert.match(await growth.innerText(), /₹1,250 \/ year/);
   assert.doesNotMatch(await growth.innerText(), /Event tickets/);
   const saved = await db.collection("plans").findOne({ name: "Growth" });
@@ -194,6 +202,39 @@ try {
   await page.getByText("Save business").click();
   await page.getByText("Test shop", { exact: true }).waitFor();
   console.log("Owner login, refresh, theme and business creation passed");
+  const testShop = page.locator(".bm-entry").filter({ hasText: "Test shop" });
+  await testShop.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.locator("select[name=plan]").selectOption("Growth");
+  await page.getByLabel("Paid extra accounts").fill("2");
+  await page.getByLabel(/I verified payment/).check();
+  await page.getByText("Save business").click();
+  await testShop.getByText(/2 paid Google add-ons/).waitFor();
+  console.log("Paid Growth add-ons activated by platform owner");
+  const paid = await browser.newPage({
+    baseURL: new URL(page.url()).origin,
+    viewport: { width: 390, height: 844 },
+  });
+  paid.setDefaultTimeout(10000);
+  const login = await paid.request.post("/api/login", {
+    data: { email: "shop@example.invalid", password },
+  });
+  assert.equal(login.status(), 200);
+  await paid.goto("/settings");
+  await paid.getByText("Google Workspace", { exact: true }).click();
+  for (const label of ["Main", "Backup"]) {
+    await paid.getByLabel("Account label").fill(label);
+    await paid.getByLabel("Use this Google account").check();
+    await paid.getByLabel("Owner password").fill(password);
+    if (label === "Backup") paid.once("dialog", (d) => d.accept());
+    await paid.getByText("Generate private script").click();
+    await paid.getByText("Cancel setup " + label).waitFor();
+  }
+  assert.ok(
+    await paid.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth + 1,
+    ),
+  );
+  await paid.close();
   const r = await page.request.post("/api/action/importProducts", {
     data: {
       tenant: "maple",
@@ -260,7 +301,8 @@ try {
     "events",
     "features",
     "solutions",
-    "pricing",
+    "pricing/monthly",
+    "pricing/yearly",
     "tickets",
     "business",
     "contact",
@@ -664,7 +706,8 @@ try {
   await shop.getByText("Invoice layout saved for new sales").waitFor();
   await shop.goto("/settings");
   await shop.getByText("Google Workspace", { exact: true }).click();
-  await shop.getByText("Generate private script").waitFor();
+  await shop.getByText(/Free does not include Google Workspace/).waitFor();
+  assert.equal(await shop.getByText("Generate private script").count(), 0);
   await shop.getByText("Fix “Google sync disconnected”").click();
   await shop.getByText(/A copy has no saved key/).waitFor();
   await shop.getByRole("button", { name: "PDF delivery", exact: true }).click();
@@ -768,7 +811,7 @@ try {
   await dialog.getByLabel("Required").check();
   await dialog.getByRole("button", { name: "Create event" }).click();
   const card = shop.locator("section.card").filter({ hasText: "Winter Open" });
-  await card.waitFor();
+  await card.getByText(/Private · Hidden from homepage/).waitFor();
   const isListed = async () => {
     const response = await shop.request.get("/api/portal/programme");
     assert.equal(response.status(), 200);
@@ -792,6 +835,7 @@ try {
   await phone.goto("/");
   await phone.locator(".eventrow").getByText("Winter Open").waitFor();
   await shop.goto("/events/manage");
+  await card.getByText("Published on homepage").waitFor();
   await card.getByText("Issue ticket").click();
   await dialog.getByLabel("Ticket holder").fill("Pat Lee");
   await dialog.getByLabel("Meal").selectOption("Vegetarian");

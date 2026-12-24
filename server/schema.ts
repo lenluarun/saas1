@@ -147,7 +147,12 @@ export async function initialize(db: Db, preserveExistingValidators = false) {
     await db
       .collection(table)
       .createIndex(Object.fromEntries(index.split(" ").map((k) => [k, 1])));
-  for (const key of ["workspace.hash", "workspace.setup"])
+  for (const key of [
+    "workspace.hash",
+    "workspace.setup",
+    "googleAccounts.hash",
+    "googleAccounts.setup",
+  ])
     await db
       .collection("integrations")
       .createIndex({ [key]: 1 }, { sparse: true });
