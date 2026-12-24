@@ -1,3 +1,5 @@
+import { mobile } from "../shared/model";
+import { notify } from "./live";
 import { agreements } from "./agreements";
 import { editor } from "./homepage";
 import { annualPrice, monthlyContract } from "../shared/workspacePlans";
@@ -75,7 +77,8 @@ const resources: Record<string, string> = {
   staff:
     "tenant_id id name role platform_role email department last_login last_seen agency",
   portal_accounts: "id name email role company last_login last_seen",
-  customers: "tenant_id id name email points wallet",
+  customers:
+    "tenant_id id name email points wallet archived_at profile_version",
   sales: "tenant_id id reference channel customer total status created_at",
   payments: "tenant_id sale_id method amount",
   gateway_sessions: "tenant_id order_id provider state",
@@ -419,6 +422,115 @@ owner.post("/business-owner-invite", async (req, res) => {
   });
   res.json({ token, expires });
 });
+const customerKey = { tenant_id: name, id: name };
+const customerRevision = {
+  ...customerKey,
+  profile_version: z.number().int().nonnegative(),
+};
+const contact = {
+  name,
+  email: z.union([z.string().trim().email().max(250), z.literal("")]),
+};
+// Keep phone numbers out of the platform-wide directory and CSV export.
+owner.get("/customer", async (req, res) => {
+  const key = z.object(customerKey).strict().parse(req.query);
+  const [row] = await query.find(
+    "customers",
+    key,
+    {},
+    "tenant_id id name email phone profile_version archived_at",
+  );
+  if (!row) return res.status(404).json({ error: "Customer unavailable" });
+  res.json(row);
+});
+owner.post("/customer", async (req, res) => {
+  const input = z
+    .discriminatedUnion("action", [
+      z
+        .object({
+          action: z.literal("create"),
+          tenant_id: name,
+          ...contact,
+          phone: z
+            .string()
+            .trim()
+            .regex(/^\+?[0-9 ()-]{7,22}$/),
+        })
+        .strict(),
+      z
+        .object({ action: z.literal("edit"), ...customerRevision, ...contact })
+        .strict(),
+      z.object({ action: z.literal("archive"), ...customerRevision }).strict(),
+      z.object({ action: z.literal("restore"), ...customerRevision }).strict(),
+    ])
+    .parse(req.body);
+  const actor = res.locals.user,
+    tenant = input.tenant_id;
+  const id = input.action === "create" ? randomUUID() : input.id;
+  await transaction(null, async (all) => {
+    const [business] = await all.find("tenants", {
+      id: tenant,
+      status: "active",
+    });
+    if (!business || (business.expires && business.expires <= new Date()))
+      throw Error("Choose an active business");
+    const q = all.scoped(tenant);
+    if (input.action === "create") {
+      const number = mobile(input.phone);
+      if (!/^[1-9]\d{6,14}$/.test(number))
+        throw Error("Check the phone number and country code");
+      if (
+        (
+          await q.find(
+            "customers",
+            { phone: { $in: ["+" + number, number, input.phone] } },
+            {},
+            "id",
+            1,
+          )
+        ).length
+      )
+        throw Error(
+          "This number is already registered. Check archived customers too.",
+        );
+      await q.insert("customers", {
+        id,
+        name: input.name,
+        email: input.email,
+        phone: "+" + number,
+        profile_version: 1,
+      });
+    } else {
+      // Phone identifies the loyalty account. Never move credit, points or sales
+      // between people. Restoring keeps the same ID and transaction history.
+      const profile =
+        input.action === "edit"
+          ? { name: input.name, email: input.email }
+          : { archived_at: input.action === "archive" ? new Date() : null };
+      const [row] = await q.change(
+        "customers",
+        {
+          id,
+          profile_version: input.profile_version || { $in: [0, null] },
+          archived_at: input.action === "restore" ? { $ne: null } : null,
+        },
+        { $set: profile, $inc: { profile_version: 1 } },
+      );
+      if (!row)
+        throw Error("Customer changed or unavailable. Refresh and try again.");
+    }
+    await audit(
+      q,
+      tenant,
+      actor.tenant_id + "/" + actor.id,
+      "customer." + input.action,
+      id,
+    );
+  });
+  await notify(tenant);
+  res.json({ id });
+});
+
 owner.post("/branch", async (req, res) => {
   const data = z
     .object({

@@ -461,6 +461,7 @@ app.post("/api/public/receipt/:token", async (req, res) => {
     } else if (req.body.action === "claim") {
       if (s.loyalty_claimed) throw Error("Points have already been claimed");
       const [c] = await q.find("customers", {
+        archived_at: null,
         phone: {
           $in: [
             z.string().max(22).parse(req.body.phone),
@@ -1013,13 +1014,11 @@ app.use("/api", (_req, res) =>
 );
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
   if (err.code === 11000)
-    return res
-      .status(409)
-      .json({
-        error: err.keyPattern?.slug
-          ? "That event address is already taken. Choose another one."
-          : "This unique value is already in use",
-      });
+    return res.status(409).json({
+      error: err.keyPattern?.slug
+        ? "That event address is already taken. Choose another one."
+        : "This unique value is already in use",
+    });
   if (err instanceof MongoError) {
     console.error("Database request failed", databaseFailure(err));
     return res.set("Retry-After", "2").status(503).json({

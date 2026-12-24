@@ -17,3 +17,7 @@ In **Owner → All businesses**, edit the existing secondary business, then open
 Run the private index verification described in BOOKING-UPGRADE.md before accepting custom event addresses. Existing listings can omit theme. Older clients may omit the page object during creation. Agreement history records state changes going forward and hides draft entries from the counterparty. Existing PDFs remain private. Do not replay an unresolved Stripe order creation older than 24 hours or missing a creation timestamp. Verify its reference with the provider first. No new runtime credentials are required for this release.
 
 Run the build, application tests and browser suite against a local replica only, followed by the compiled Worker suite. Check the Cloudflare production deployment allocation, RELEASE binding, health checks, custom domain and public site after deployment. For rollback, select the previous production Worker with its matching assets. Preserve database records and indexes.
+
+## Managing customers
+
+Open **Owner → Customers** and choose the business when adding a customer. Edit the name and email from that row. The phone identifies the loyalty account and stays fixed. Archive removes the customer from active checkout and loyalty claims while keeping the account, receipts, points and wallet balance. Restore returns the same customer to the directory. Each change records an audit entry. Customer profile revisions protect against conflicting edits in older tabs. Existing customer records need no migration.

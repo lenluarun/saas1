@@ -318,6 +318,7 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
     [page, P] = useState(1),
     [sort, T] = useState(""),
     [order, A] = useState("-1"),
+    [customerBusy, setCustomerBusy] = useState(false),
     [edit, B] = useState<any>(),
     [plan, L] = useState("Free"),
     [tick, U] = useState(0);
@@ -376,6 +377,7 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
     }
   }, [page, search, sort, order, tick, tab]);
   async function save(path: string, body: any) {
+    if (path === "/owner/customer") setCustomerBusy(true);
     E("");
     M("");
     try {
@@ -398,6 +400,8 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
     } catch (e: any) {
       E(e.message);
       window.scrollTo(0, 0);
+    } finally {
+      if (path === "/owner/customer") setCustomerBusy(false);
     }
   }
   const selected = data?.configured.find((p: any) => p.name === plan);
@@ -1041,6 +1045,113 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
             </section>
           ) : reports[tab] ? (
             <>
+              {tab === "customers" &&
+                (edit ? (
+                  <form
+                    key={edit.id || "new"}
+                    className="bm-box form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const f = new FormData(e.currentTarget);
+                      void save("/owner/customer", {
+                        ...(edit.id
+                          ? {
+                              action: "edit",
+                              id: edit.id,
+                              profile_version: edit.profile_version ?? 0,
+                              tenant_id: edit.tenant_id,
+                            }
+                          : {
+                              action: "create",
+                              tenant_id: f.get("tenant"),
+                              phone: f.get("phone"),
+                            }),
+                        name: f.get("name"),
+                        email: f.get("email"),
+                      });
+                    }}
+                  >
+                    <h3>{edit.id ? "Edit customer" : "Add customer"}</h3>
+                    <label>
+                      Business
+                      <select
+                        name="tenant"
+                        required
+                        disabled={!!edit.id}
+                        defaultValue={edit.tenant_id || ""}
+                      >
+                        <option value="" disabled>
+                          Choose a business
+                        </option>
+                        {data.tenants.map((t: any) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <div className="bm-grid">
+                      <label>
+                        Customer name
+                        <input
+                          name="name"
+                          required
+                          maxLength={100}
+                          defaultValue={edit.name}
+                        />
+                      </label>
+                      <label>
+                        Phone number
+                        <input
+                          name="phone"
+                          type="tel"
+                          required
+                          disabled={!!edit.id}
+                          maxLength={22}
+                          defaultValue={edit.phone}
+                        />
+                      </label>
+                      <label>
+                        Customer email
+                        <input
+                          name="email"
+                          type="email"
+                          maxLength={250}
+                          defaultValue={edit.email}
+                        />
+                      </label>
+                    </div>
+                    {edit.id && (
+                      <small>
+                        The phone number identifies this loyalty account.
+                        Editing contact details preserves all balances and
+                        receipts.
+                      </small>
+                    )}
+                    <div className="bm-row">
+                      <button type="button" onClick={() => B(null)}>
+                        Cancel
+                      </button>
+                      <button className="gold" disabled={customerBusy}>
+                        Save customer
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="bm-box bm-row">
+                    <p>
+                      Archived customers retain their balances and history.
+                      Restore a customer to use their account at checkout.
+                    </p>
+                    <button
+                      className="gold"
+                      disabled={customerBusy}
+                      onClick={() => B({})}
+                    >
+                      Add customer
+                    </button>
+                  </div>
+                ))}
               {tab === "branches" && (
                 <form
                   className="bm-box form"
@@ -1093,6 +1204,7 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                       <table>
                         <thead>
                           <tr>
+                            {tab === "customers" && <th>Manage</th>}
                             {record.fields.map((k: string) => (
                               <th key={k}>
                                 <button
@@ -1116,6 +1228,72 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                         <tbody>
                           {record.rows.map((r: any, i: number) => (
                             <tr key={i}>
+                              {tab === "customers" && (
+                                <td>
+                                  {!r.archived_at && (
+                                    <button
+                                      disabled={customerBusy}
+                                      onClick={async () => {
+                                        setCustomerBusy(true);
+                                        E("");
+                                        M("");
+                                        try {
+                                          const row = await loadApi(
+                                            "/owner/customer?" +
+                                              new URLSearchParams({
+                                                tenant_id: r.tenant_id,
+                                                id: r.id,
+                                              }),
+                                          );
+                                          if (row.archived_at)
+                                            throw Error(
+                                              "Refresh the directory to see the latest changes.",
+                                            );
+                                          B(row);
+                                        } catch (e: any) {
+                                          E(e.message);
+                                        } finally {
+                                          setCustomerBusy(false);
+                                          window.scrollTo(0, 0);
+                                        }
+                                      }}
+                                    >
+                                      Edit
+                                    </button>
+                                  )}{" "}
+                                  <button
+                                    disabled={customerBusy}
+                                    onClick={() => {
+                                      const business =
+                                        data.tenants.find(
+                                          (t: any) => t.id === r.tenant_id,
+                                        )?.name || r.tenant_id;
+                                      if (
+                                        !confirm(
+                                          (r.archived_at
+                                            ? "Restore "
+                                            : "Archive ") +
+                                            r.name +
+                                            " at " +
+                                            business +
+                                            "? Sales, store credit and points will be retained.",
+                                        )
+                                      )
+                                        return;
+                                      void save("/owner/customer", {
+                                        action: r.archived_at
+                                          ? "restore"
+                                          : "archive",
+                                        tenant_id: r.tenant_id,
+                                        id: r.id,
+                                        profile_version: r.profile_version ?? 0,
+                                      });
+                                    }}
+                                  >
+                                    {r.archived_at ? "Restore" : "Archive"}
+                                  </button>
+                                </td>
+                              )}
                               {record.fields.map((k: string) => (
                                 <td key={k}>
                                   {k === "tenant_id" ? (

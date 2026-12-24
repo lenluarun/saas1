@@ -97,7 +97,7 @@ export async function snapshot(user: User, tenant: Tenant) {
       sales,
       customers:
         inventory && ["owner", "manager", "cashier", "floor"].includes(role)
-          ? await q.find("customers", {}, { name: 1 })
+          ? await q.find("customers", { archived_at: null }, { name: 1 })
           : [],
       events:
         ["owner", "manager", "gate"].includes(role) && tenant.features.events
@@ -320,6 +320,10 @@ export async function perform(
               });
           }
         }
+        if (customer?.archived_at)
+          throw Error(
+            "Customer archived. Restore the customer before checkout.",
+          );
         const credit =
           a.payments.find((p) => p.method === "Store credit")?.amount || 0;
         if (credit && (!customer || customer.wallet < credit))

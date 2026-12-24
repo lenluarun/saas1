@@ -118,6 +118,93 @@ test("owner console, enforced quotas, support, revocation, suspension and recove
     await agency("owner/records/staff?search=Counter")
   ).json();
   assert.ok(!roster.fields.includes("password"));
+  const customer = {
+    action: "create",
+    tenant_id: tenant.id,
+    name: "Gallery member",
+    phone: "9876543201",
+    email: "person@example.invalid",
+  };
+  const customerRoute = "owner/customer";
+  assert.equal((await call(customerRoute, customer, staff)).status, 403);
+  const created = await agency(customerRoute, customer);
+  assert.equal(created.status, 200);
+  const { id: customerId } = await created.json();
+  const key = { id: customerId, tenant_id: tenant.id };
+  const getCustomer = customerRoute + "?" + new URLSearchParams(key);
+  assert.equal((await call(getCustomer, undefined, staff)).status, 403);
+  assert.equal(
+    (await (await agency(getCustomer)).json()).phone,
+    "+919876543201",
+  );
+  assert.equal((await agency(customerRoute, customer)).status, 400);
+  const edit = {
+    ...key,
+    profile_version: 1,
+    action: "edit",
+    name: "Gallery visitor",
+    email: "",
+  };
+  assert.equal(
+    (await agency(customerRoute, { ...edit, wallet: 1 })).status,
+    400,
+  );
+  assert.equal(
+    (await agency(customerRoute, { ...edit, tenant_id: "maple" })).status,
+    400,
+  );
+  assert.equal((await agency(customerRoute, edit)).status, 200);
+  assert.equal((await agency(customerRoute, edit)).status, 400);
+  await db
+    .collection("customers")
+    .updateOne(key, { $set: { points: 12, wallet: 935 } });
+  const listing = async () =>
+    (await (await call("data", undefined, staff)).json()).customers.find(
+      (row: any) => row.id === customerId,
+    );
+  assert.equal((await listing()).name, edit.name);
+  assert.equal(
+    (
+      await agency(customerRoute, {
+        ...key,
+        action: "archive",
+        profile_version: 2,
+      })
+    ).status,
+    200,
+  );
+  assert.equal(await listing(), undefined);
+  const records = await (
+    await agency("owner/records/customers?search=Gallery")
+  ).json();
+  assert.ok(!records.fields.includes("phone"));
+  assert.ok(records.rows.find((row: any) => row.id === customerId).archived_at);
+  assert.equal(
+    (
+      await agency(customerRoute, {
+        ...key,
+        action: "restore",
+        profile_version: 3,
+      })
+    ).status,
+    200,
+  );
+  const restored = await listing();
+  assert.equal(restored.points, 12);
+  assert.equal(restored.wallet, 935);
+  assert.equal(
+    await db
+      .collection("audit")
+      .countDocuments({ tenant_id: tenant.id, subject: customerId }),
+    4,
+  );
+  await db
+    .collection("customers")
+    .updateOne(key, { $unset: { profile_version: 1 } });
+  assert.equal(
+    (await agency(customerRoute, { ...edit, profile_version: 0 })).status,
+    200,
+  );
   const plan = {
     name: "Custom",
     monthly: 100,
