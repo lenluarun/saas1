@@ -6,12 +6,16 @@ import {
 } from "../server/installation";
 
 // Only read metadata and counts. Never initialize or seed a database during diagnosis.
-export async function databaseReport(db: Db) {
+export async function databaseReport(db: Db, stage?: (name: string) => void) {
+  stage?.("ping");
   await db.command({ ping: 1 });
-  const hello = await db.command({ hello: 1 });
+  stage?.("topology");
+  // Use the driver's normal handshake database for topology discovery.
+  const hello = await db.client.db("admin").command({ hello: 1 });
   const replica = Boolean(
     hello.isWritablePrimary && (hello.setName || hello.msg === "isdbgrid"),
   );
+  stage?.("installation");
   const verified = await hasVerifiedDatabase(db);
   const installation = await db
     .collection("installation")
@@ -37,6 +41,7 @@ export async function databaseReport(db: Db) {
         ))
       )
     : null;
+  stage?.("owners");
   const [missing] = await db
     .collection("tenants")
     .aggregate([
@@ -60,6 +65,7 @@ export async function databaseReport(db: Db) {
     .toArray();
   const withoutOwner = Number(missing?.n || 0);
   const missingIndexes: string[] = [];
+  stage?.("collections");
   const collections = new Set(
     (await db.listCollections({}, { nameOnly: true }).toArray()).map(
       (c) => c.name,
@@ -73,6 +79,7 @@ export async function databaseReport(db: Db) {
     event_listings: ["slug"],
     bookings: ["checkout_id", "verified_upi"],
   })) {
+    stage?.("indexes-" + table);
     const indexes = collections.has(table)
       ? await db.collection(table).indexes()
       : [];

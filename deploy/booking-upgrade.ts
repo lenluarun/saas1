@@ -15,8 +15,20 @@ const checks = new Set([
 // This job accepts no collection names, keys, credentials or arbitrary commands.
 // It can be retried after a partially completed build. Never drop, replace or
 // weaken an index to work around a conflict or a duplicate.
-export async function upgradeBookings(db: Db) {
-  const before = await databaseReport(db);
+export async function upgradeBookings(db: Db, stage?: (name: string) => void) {
+  const before = await databaseReport(db, stage);
+  stage?.(
+    "preflight-" +
+      [
+        before.replica,
+        before.verified,
+        before.activeOwner,
+        before.linkedOwner !== false,
+        !before.withoutOwner,
+      ]
+        .map(Number)
+        .join(""),
+  );
   if (
     !before.replica ||
     !before.verified ||
@@ -29,6 +41,7 @@ export async function upgradeBookings(db: Db) {
   if (before.missingIndexes.includes("invites.expires")) {
     // TTL can remove expired documents immediately. Preserve a private copy
     // before creating that index. The application never reads the archive.
+    stage?.("archive");
     const archive = db.collection("invite_archive");
     for await (const invite of invites.find({})) {
       await archive.updateOne(
@@ -38,13 +51,17 @@ export async function upgradeBookings(db: Db) {
       );
     }
   }
+  stage?.("build");
   await upgradeBookingSchema(db);
+  stage?.("expiration");
   await invites.createIndex({ expires: 1 }, { expireAfterSeconds: 0 });
-  const after = await databaseReport(db);
+  const after = await databaseReport(db, stage);
+  stage?.("verification");
   if (after.missingIndexes.some((key) => checks.has(key)))
     throw Error("Booking index verification failed");
   // Only counts and fixed diagnostic labels. Preserve the first completion
   // record on redelivery, even if the first acknowledgement was lost.
+  stage?.("receipt");
   await db
     .collection<{ _id: string; [key: string]: unknown }>("maintenance_history")
     .updateOne(

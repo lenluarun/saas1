@@ -61,7 +61,23 @@ export class Application extends DurableObject<Env> {
   async upgradeBookings() {
     return this.withDatabase(async () => {
       await this.ensureReady();
-      await upgradeBookings(database());
+      let stage = "connect";
+      try {
+        await upgradeBookings(database(), (name) => {
+          stage = name;
+        });
+      } catch (error) {
+        // Driver properties are lost at the RPC boundary. Never forward
+        // messages, stack traces, connection strings or duplicate key values.
+        const code = (error as { code?: unknown })?.code;
+        console.error(
+          "Booking upgrade stage",
+          stage,
+          databaseFailure(error),
+          typeof code === "number" ? code : 0,
+        );
+        throw Error("Booking upgrade incomplete");
+      }
     });
   }
   async runJobs() {
