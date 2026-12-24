@@ -280,6 +280,13 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
     M("");
     try {
       await api(path, body);
+      if (path === "/owner/plan") {
+        try {
+          localStorage.setItem("lenlu.plans.updated", String(Date.now()));
+        } catch {
+          // Pricing also polls when browser storage is disabled.
+        }
+      }
       if (path === "/owner/support") {
         location.assign("/staff");
         return;
@@ -300,7 +307,7 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
         <label key={k}>
           <input
             type="checkbox"
-            name={k}
+            name={"feature." + k}
             defaultChecked={v?.features[k] ?? true}
           />{" "}
           {k}
@@ -309,7 +316,7 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
     </div>
   );
   const collect = (f: FormData) =>
-    Object.fromEntries(modules.map((k) => [k, f.has(k)]));
+    Object.fromEntries(modules.map((k) => [k, f.has("feature." + k)]));
   const tenants = data?.tenants.filter((v: any) =>
     [v.name, v.slug, v.status, v.plan]
       .join(" ")

@@ -186,13 +186,15 @@ Live provider accounts and physical tills, printers, scales and scanners require
 
 ## Ticket forms and entry
 
+New events are private. To show an eligible event on the homepage, open **Events → Booking office → Edit listing**, check **Publish on the booking website**, then select **Save listing**. Ended events drop out of the programme automatically.
+
 In Events, create a pass tier and add up to 15 questions. Each pass has one holder and one set of answers, including group passes. Use Duplicate to reuse a form and its tiers with fresh dates. Delete event stops new reservations and hides the listing. Existing passes, payments and history remain available. Restore it under Deleted events and publish it again in Booking office when ready.
 
 The printed ticket number comes from the ticket ID inside the signed QR. The number alone cannot grant entry. Staff can select Scan tickets on an event, review the holder and answers, then confirm admission or cancel without using the pass. Team invitees enter their own answers when claiming a pass. Public pass pages omit answers. Offline entry uses the last synced manifest, which excludes custom answers. Reconnect to verify current transfers and reconcile admissions across gates.
 
 ## Pricing and inventory downloads
 
-The public Pricing page shows saved monthly and annual INR rates, trial days, features and limits from the owner’s subscription settings. A saved zero is displayed as ₹0. A plan without saved terms offers a contact link.
+The public Pricing page shows saved monthly and annual INR rates, trial days, features and limits from the owner’s subscription settings. A saved zero is displayed as ₹0. A plan without saved terms offers a contact link. After a save, other tabs in the same browser refresh automatically. Visible pricing pages check every 15 seconds and refresh when the tab becomes visible again.
 
 In Inventory, use Download QR codes for the whole catalog, current results or checked rows. For a single product, open its QR menu. Download everything creates a ZIP with individual PNG and SVG codes, PNG price labels, a printable A4 sheet PDF and CSV, XLSX and JSON inventory data. The item code stays the same when prices change. Reprint labels after a price change. Files are generated in the browser from the current workspace without updating stock.
 
@@ -216,7 +218,7 @@ Select Email or WhatsApp Business when issuing a ticket, then choose Send direct
 
 Reports → HSN summary CSV groups completed sale lines by HSN/SAC and tax rate for the selected period. Missing classifications remain visible. GSTIN validation checks the structure and check digit of standard PAN-based registrations. Verify registration status separately.
 
-After `npm run edge:build`, run `node tests/compiled-worker.mjs` with the local replica running to exercise tenant isolation, 19 data tabs, updates and revocation against the bundled Worker. It creates a random local test database and does not use Google credentials. New installations include indexes for setup, sync and delivery history. Apply indexes for an existing installation separately under deployment change control.
+After `npm run edge:build`, run `npm run test:worker` with the local replica running to exercise tenant isolation, 19 data tabs, updates and revocation against the bundled Worker. This CI test also waits 35 seconds for idle connections to expire and checks that scheduled maintenance executes through the queue and that the public programme still loads. It creates a random local test database and does not use Google credentials. New installations include indexes for setup, sync and delivery history. Apply indexes for an existing installation separately under deployment change control.
 
 
 ### Returns and exchanges for all stores

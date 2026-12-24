@@ -25,6 +25,8 @@ const mf = new Miniflare(
           PUBLIC_BASE_URL: "https://example.invalid",
           QR_SECRET: randomBytes(48).toString("hex"),
         },
+        queueProducers: { JOBS: "lenlu-bm-jobs" },
+        queueConsumers: { "lenlu-bm-jobs": { maxBatchSize: 1 } },
         durableObjects: { API: { className: "Application", useSQLite: true } },
         modules: [
           {
@@ -51,25 +53,12 @@ try {
   );
   assert.equal(health.status, 200);
   assert.equal((await call("/api/data")).status, 401);
-  const key = randomBytes(32).toString("hex");
-  await db
-    .collection("integrations")
-    .insertOne({
-      tenant_id: id,
-      workspace: {
-        owner: "qa",
-        setup: createHash("sha256").update(key).digest("hex"),
-        until: new Date(Date.now() + 60000),
-      },
-    });
-  await db
-    .collection("tenants")
-    .insertOne({
-      id,
-      status: "active",
-      plan: "Free",
-      features: { events: true, retail: true, commerce: true },
-    });
+  await db.collection("tenants").insertOne({
+    id,
+    status: "active",
+    plan: "Free",
+    features: { events: true, retail: true, commerce: true },
+  });
   await db
     .collection("staff")
     .insertOne({ tenant_id: id, id: "qa", role: "owner", department: "all" });
@@ -110,6 +99,45 @@ try {
     { tenant_id: id, id: "qa", name: "product", stock: 10 },
     { tenant_id: "other", name: "other" },
   ]);
+  // Exceed the driver's 30 second idle limit, then exercise the complete
+  // cron -> queue -> Durable Object path. An archived bill proves consumption.
+  await db.collection("bills").insertOne({
+    tenant_id: id,
+    id: "expired",
+    paid_at: new Date(Date.now() - 61 * 86400000),
+  });
+  await new Promise((resolve) => setTimeout(resolve, 35000));
+  const worker = await mf.getWorker("lenlu-bm");
+  const scheduled = await worker.scheduled({ cron: "* * * * *" });
+  assert.equal(scheduled.outcome, "ok");
+  const archived = { tenant_id: id, id: "expired" };
+  const deadline = Date.now() + 12000;
+  while (!(await db.collection("bill_archive").findOne(archived))) {
+    assert.ok(
+      Date.now() < deadline,
+      "Scheduled maintenance did not archive the paid bill",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  assert.equal(await db.collection("bills").countDocuments(archived), 0);
+  const afterIdle = await other.fetch("https://example.invalid/health/ready");
+  assert.equal(afterIdle.status, 200, await afterIdle.text());
+  const afterJobs = await call(programme);
+  assert.equal(afterJobs.status, 200);
+  assert.deepEqual(
+    (await afterJobs.json()).events.map((e) => e.name),
+    ["Public event"],
+  );
+  console.log("Idle database recovery and scheduled queue maintenance passed");
+  const key = randomBytes(32).toString("hex");
+  await db.collection("integrations").insertOne({
+    tenant_id: id,
+    workspace: {
+      owner: "qa",
+      setup: createHash("sha256").update(key).digest("hex"),
+      until: new Date(Date.now() + 60000),
+    },
+  });
   const rpc = async (auth, method, params = {}, code = 200) => {
     const r = await call("/api/workspace/mcp", {
       method: "POST",

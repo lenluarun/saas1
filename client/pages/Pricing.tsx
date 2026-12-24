@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "../offline";
+import { loadApi } from "../offline";
 import { money } from "../../shared/model";
 
 type Plan = {
@@ -29,36 +29,55 @@ export function Pricing() {
     [failed, setFailed] = useState(false),
     [attempt, retry] = useState(0);
   useEffect(() => {
-    let active = true;
-    api("/public/plans")
-      .then((p) => {
-        if (active) setPlans(p);
-      })
-      .catch(() => {
-        if (active) setFailed(true);
-      });
+    let version = 0;
+    async function refresh() {
+      const request = ++version;
+      try {
+        const result = await loadApi("/public/plans", 10000);
+        if (request !== version) return;
+        setPlans(result);
+        setFailed(false);
+      } catch {
+        if (request === version) setFailed(true);
+      }
+    }
+    function refreshVisible() {
+      if (!document.hidden) void refresh();
+    }
+    function onStorage(e: StorageEvent) {
+      if (e.key === "lenlu.plans.updated") void refresh();
+    }
+    void refresh();
+    const timer = window.setInterval(refreshVisible, 15000);
+    document.addEventListener("visibilitychange", refreshVisible);
+    window.addEventListener("online", refreshVisible);
+    window.addEventListener("storage", onStorage);
     return () => {
-      active = false;
+      ++version;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshVisible);
+      window.removeEventListener("online", refreshVisible);
+      window.removeEventListener("storage", onStorage);
     };
   }, [attempt]);
-  if (failed)
-    return (
-      <section role="alert">
-        Prices could not load.{" "}
-        <button
-          className="btn"
-          onClick={() => {
-            setFailed(false);
-            retry(attempt + 1);
-          }}
-        >
-          Try again
-        </button>
-      </section>
-    );
-  if (!plans) return <p role="status">Loading plans…</p>;
+  const warning = failed && (
+    <section role="alert">
+      {plans ? "Prices may be out of date." : "Prices could not load."}{" "}
+      <button
+        className="btn"
+        onClick={() => {
+          setFailed(false);
+          retry(attempt + 1);
+        }}
+      >
+        Try again
+      </button>
+    </section>
+  );
+  if (!plans) return warning || <p role="status">Loading plans…</p>;
   return (
     <>
+      {warning}
       <p>
         Compare monthly and annual prices in Indian rupees. Contact Lenlu Groups
         to confirm taxes and renewal terms.
