@@ -1,3 +1,5 @@
+import { pageFields, storePoster } from "./listing";
+export { storePoster } from "./listing";
 import { deliveryState, invoiceMessage, reservePdf } from "./dispatch";
 import { billAmount, upiUri } from "../shared/model";
 import { billToken } from "./digital";
@@ -214,13 +216,14 @@ export function eventOffice() {
       return res.status(403).json({ error: "Ticketing is unavailable" });
     next();
   });
-  r.get("/listings", async (_req, res) =>
+  r.get("/listings", async (req, res) => {
+    const id = z.string().min(1).max(150).optional().parse(req.query.id);
     res.json(
       await transaction(res.locals.tenant.id, (q) =>
-        q.listings(Boolean(res.locals.platformActor)),
+        q.listings(Boolean(res.locals.platformActor), id),
       ),
-    ),
-  );
+    );
+  });
   r.post("/listings", async (req, res) => {
     const { user, tenant } = res.locals;
     if (!tenant.features.events) throw Error("Ticketing is unavailable");
@@ -228,26 +231,7 @@ export function eventOffice() {
       .object({
         id: z.string().max(150),
         published: z.boolean(),
-        category: small,
-        description: z.string().max(2400),
-        slug: z
-          .string()
-          .trim()
-          .toLowerCase()
-          .min(3)
-          .max(60)
-          .regex(
-            /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
-            "Use letters, digits and single hyphens",
-          )
-          .optional(),
-        banner: z
-          .string()
-          .max(950000)
-          .regex(
-            /^$|^\/media\/[0-9a-f-]{36}\.(png|webp|jpg)$|^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/,
-          )
-          .optional(),
+        ...pageFields.shape,
         details: z
           .object({
             name: small,
@@ -257,17 +241,6 @@ export function eventOffice() {
             ends_at: z.string().datetime(),
           })
           .optional(),
-        cover: z
-          .string()
-          .max(950000)
-          .refine(
-            (v) =>
-              ["hall", "market", "design", "music"].includes(v) ||
-              /^\/media\/[0-9a-f-]{36}\.(png|webp|jpg)$/.test(v) ||
-              /^https:\/\//.test(v) ||
-              /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v),
-            "Invalid event poster",
-          ),
       })
       .parse(req.body);
     a.cover = await storePoster(a.cover, req.app.locals.media);
@@ -373,6 +346,7 @@ export function eventOffice() {
         enabled ? "enabled" : "disabled",
       );
     });
+    notifyProgramme(true);
     res.json({ ok: true });
   });
   r.post("/review", async (req, res) => {
@@ -457,7 +431,14 @@ export function eventOffice() {
             delivery: "Download",
           }
         : input;
-    const result = await perform(user, tenant, kind, data, requestId);
+    const result = await perform(
+      user,
+      tenant,
+      kind,
+      data,
+      requestId,
+      req.app.locals.media,
+    );
     notifyProgramme(kind !== "issue");
     void notify(tenant.id);
     res.json(result);
@@ -534,37 +515,4 @@ export function eventOffice() {
     res.json(rows);
   });
   return r;
-}
-
-export async function storePoster(
-  cover: string,
-  bucket?: {
-    put: (key: string, data: Buffer, options: object) => Promise<unknown>;
-  },
-) {
-  if (!cover.startsWith("data:")) return cover;
-  const [header, body] = cover.split(",");
-  const bytes = Buffer.from(body, "base64");
-  const kind =
-    bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a"
-      ? "png"
-      : bytes.subarray(0, 3).toString("hex") === "ffd8ff"
-        ? "jpeg"
-        : bytes.subarray(0, 4).toString() === "RIFF" &&
-            bytes.subarray(8, 12).toString() === "WEBP"
-          ? "webp"
-          : null;
-  if (
-    !kind ||
-    header !== "data:image/" + kind + ";base64" ||
-    bytes.length > 665600 ||
-    bytes.length < 16
-  )
-    throw Error("Select a valid PNG, JPEG or WebP under 650 KB");
-  if (!bucket) return cover;
-  const key = randomUUID() + "." + (kind === "jpeg" ? "jpg" : kind);
-  await bucket.put(key, bytes, {
-    httpMetadata: { contentType: "image/" + kind },
-  });
-  return "/media/" + key;
 }

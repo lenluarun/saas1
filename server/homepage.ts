@@ -2,7 +2,7 @@ import express from "express";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { audit, query, transaction } from "./db";
-import { storePoster } from "./studio";
+import { storePoster } from "./listing";
 
 const projection = "id title href position placement active mime version";
 export async function homepage(publicOnly = true) {

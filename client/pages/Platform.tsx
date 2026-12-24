@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { api } from "../offline";
-import { TicketFields } from "../TicketForm";
+import type { Question } from "../../shared/tickets";
+import type { EventRow } from "../../shared/model";
+import { QuestionEditor, TicketFields } from "../TicketForm";
 import "./platform.css";
 
 const imageTypes = "image/jpeg,image/png,image/webp";
@@ -41,6 +43,7 @@ export type Listing = {
   cover: string;
   slug: string;
   banner: string;
+  theme?: string;
   published: boolean;
   tiers: Tier[];
   category: string;
@@ -52,80 +55,126 @@ export function ListingEditor({
   r,
   done,
   base = "/studio",
+  create,
+  copy,
+  currency = "INR",
 }: {
   r?: Listing;
   done: () => Promise<void>;
   base?: string;
+  create?: (input: Record<string, unknown>, requestId: string) => Promise<void>;
+  copy?: EventRow;
+  currency?: string;
 }) {
   const [err, E] = useState(""),
     [busy, B] = useState(false);
   const [requestId] = useState(() => crypto.randomUUID());
-  const [tiers, setTiers] = useState(
-    r?.tiers || [{ name: "", price: 0, capacity: 1, group: 1 }],
+  const [tiers, setTiers] = useState(() =>
+    (
+      r?.tiers ||
+      copy?.tiers || [
+        {
+          name: "General Admission",
+          price: create ? 1500 : 0,
+          capacity: create ? 100 : 1,
+          group: 1,
+        },
+      ]
+    ).map((t: Tier) => ({ ...t, key: crypto.randomUUID() })),
   );
+  const [questions, setQuestions] = useState<Question[]>(copy?.questions || []);
+  const [name, setName] = useState(
+    r?.name || (copy ? copy.name + " (copy)" : ""),
+  );
+  const [venue, setVenue] = useState(r?.venue || copy?.venue || "");
+  const [start, setStart] = useState(r ? local(r.starts_at) : "");
+  const [end, setEnd] = useState(r ? local(r.ends_at) : "");
+  const [slug, setSlug] = useState(
+    r?.slug?.includes("--") ? "" : r?.slug || "",
+  );
+  const [category, setCategory] = useState(r?.category || "Events");
+  const [description, setDescription] = useState(r?.description || "");
+  const [theme, setTheme] = useState(r?.theme || "classic");
   const [poster, P] = useState(r?.cover || "hall"),
     [banner, H] = useState(r?.banner || "");
+  const [publish, setPublish] = useState(!!r?.published);
+  const link = slug || r?.slug;
   return (
     <form
-      className="form control-panel"
+      className="form control-panel listing-form"
       onSubmit={async (e) => {
         e.preventDefault();
-        const f = new FormData(e.currentTarget);
+        if (busy) return;
         B(true);
         E("");
         try {
+          const f = new FormData(e.currentTarget);
           const details = {
-            name: f.get("name"),
-            venue: f.get("venue"),
+            name,
+            venue,
             starts_at:
-              r &&
-              local(r.starts_at).slice(0, 16) ===
-                String(f.get("start")).slice(0, 16)
+              r && start === local(r.starts_at)
                 ? r.starts_at
-                : new Date(String(f.get("start"))).toISOString(),
+                : new Date(start).toISOString(),
             ends_at:
-              r &&
-              local(r.ends_at).slice(0, 16) ===
-                String(f.get("end")).slice(0, 16)
+              r && end === local(r.ends_at)
                 ? r.ends_at
-                : new Date(String(f.get("end"))).toISOString(),
+                : new Date(end).toISOString(),
             tiers: tiers.map((t, i) => ({
-              name: f.get("tier" + i),
+              name: t.name,
               price: Math.round(Number(f.get("price" + i)) * 100),
               capacity: Number(f.get("capacity" + i)),
               group: Number(f.get("group" + i)),
             })),
           };
+          const page = {
+            category,
+            description,
+            theme,
+            cover: poster,
+            banner,
+            slug: slug || undefined,
+          };
           if (r)
             await api(base + "/listings", {
+              ...page,
               id: r.id,
-              category: f.get("category"),
-              description: f.get("description"),
-              cover: poster,
-              banner,
-              slug: f.get("slug") || undefined,
-              published: f.has("published"),
+              published: publish,
               details,
             });
-          else
-            await api(base + "/manage", {
-              kind: "event",
-              input: details,
-              requestId,
-            });
+          else {
+            const input = {
+              ...details,
+              page,
+              publish,
+              questions: questions.map((q) => ({
+                ...q,
+                options: q.options?.map((s) => s.trim()).filter(Boolean),
+              })),
+            };
+            if (create) await create(input, requestId);
+            else
+              await api(base + "/manage", { kind: "event", input, requestId });
+          }
           await done();
-        } catch (e: any) {
-          E(e.message);
+        } catch (error: any) {
+          E(error.message);
         } finally {
           B(false);
         }
       }}
     >
-      <h2>{r?.name || "New private event"}</h2>
+      <h2>{r ? "Edit event" : "Create event"}</h2>
       <div className="control-pair">
         <label>
           Event name
-          <input required maxLength={160} name="name" defaultValue={r?.name} />
+          <input
+            required
+            maxLength={160}
+            name="name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
         </label>
         <label>
           Venue
@@ -133,7 +182,8 @@ export function ListingEditor({
             required
             maxLength={160}
             name="venue"
-            defaultValue={r?.venue}
+            value={venue}
+            onChange={(e) => setVenue(e.target.value)}
           />
         </label>
         <label>
@@ -143,7 +193,8 @@ export function ListingEditor({
             step="1"
             name="start"
             required
-            defaultValue={r ? local(r.starts_at) : ""}
+            value={start}
+            onChange={(e) => setStart(e.target.value)}
           />
         </label>
         <label>
@@ -153,167 +204,300 @@ export function ListingEditor({
             step="1"
             name="end"
             required
-            defaultValue={r ? local(r.ends_at) : ""}
+            value={end}
+            onChange={(e) => setEnd(e.target.value)}
           />
         </label>
       </div>
-      {r && (
-        <>
-          <label>
-            Short address · /e/
-            <input
-              name="slug"
-              minLength={3}
-              maxLength={60}
-              placeholder={r.slug}
-              defaultValue={r.slug?.includes("--") ? "" : r.slug}
-            />
-          </label>
-          <small>
-            Leave blank to keep the current link. Use lowercase letters, digits
-            and single hyphens.
-          </small>
-          <label>
-            Category
-            <input
-              required
-              name="category"
-              defaultValue={r.category || "Events"}
-            />
-          </label>
-          <label>
-            Event description
-            <textarea
-              name="description"
-              maxLength={2400}
-              defaultValue={r.description || ""}
-            />
-          </label>
-          {(
-            [
-              ["Event poster", poster, P],
-              ["Wide banner", banner, H],
-            ] as const
-          ).map(([label, value, set]) => (
-            <label key={label}>
-              {label} · PNG, JPEG or WebP up to 650 KB
+      <h3>Customize event page</h3>
+      <div className="control-pair">
+        <label>
+          Short address · /e/
+          <input
+            name="slug"
+            minLength={3}
+            maxLength={60}
+            pattern="[a-z0-9]+(-[a-z0-9]+)*"
+            placeholder={r?.slug || "Automatic"}
+            value={slug}
+            onChange={(e) => setSlug(e.target.value.toLowerCase())}
+          />
+        </label>
+        <label>
+          Category
+          <input
+            required
+            name="category"
+            maxLength={160}
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+          />
+        </label>
+      </div>
+      <small>
+        {r
+          ? "Leave blank to keep the current link."
+          : "Leave blank for an automatic link."}{" "}
+        Use 3–60 letters, digits and single hyphens.
+      </small>
+      <label>
+        Event description
+        <textarea
+          name="description"
+          rows={3}
+          maxLength={2400}
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+        />
+      </label>
+      <label>
+        Page theme
+        <select
+          name="theme"
+          value={theme}
+          onChange={(e) => setTheme(e.target.value)}
+        >
+          <option value="classic">Classic · Gold</option>
+          <option value="ocean">Ocean · Blue</option>
+          <option value="orchid">Orchid · Lilac</option>
+          <option value="forest">Forest · Mint</option>
+        </select>
+      </label>
+      <div className="control-pair">
+        {(
+          [
+            ["Event poster", poster, P],
+            ["Wide banner", banner, H],
+          ] as const
+        ).map(([label, value, set]) => (
+          <div key={label} className="control-item">
+            <label>
+              {label}
               <input
                 type="file"
+                disabled={busy}
                 accept={imageTypes}
                 onChange={async (e) => {
-                  const f = e.currentTarget.files?.[0];
-                  if (!f) return;
+                  const file = e.currentTarget.files?.[0];
+                  if (!file) return;
+                  e.currentTarget.value = "";
                   B(true);
                   try {
-                    set(await upload(f, 650000));
+                    if (!imageTypes.split(",").includes(file.type))
+                      throw Error("Choose a PNG, JPEG or WebP image");
+                    const data = await upload(file, 650 * 1024);
+                    const img = new Image();
+                    img.src = data;
+                    await img.decode();
+                    set(data);
                     E("");
-                  } catch (err: any) {
-                    E(err.message);
+                  } catch (error: any) {
+                    E(error.message);
                   } finally {
                     B(false);
                   }
                 }}
               />
-              {value && /^(data:|https:|\/media)/.test(value) && (
-                <>
-                  <img src={value} width="170" alt={label + " preview"} />
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => set(label === "Event poster" ? "hall" : "")}
-                  >
-                    Remove image
-                  </button>
-                </>
-              )}
             </label>
-          ))}
-        </>
-      )}
-      <h3>Pass types</h3>
-      {tiers.map((t, i) => (
-        <fieldset className="control-item" key={i + "-" + t.name}>
-          <div className="control-pair">
-            <label>
-              Pass name
-              <input name={"tier" + i} required defaultValue={t.name} />
-            </label>
-            <label>
-              Price (₹)
-              <input
-                type="number"
-                min="0"
-                step=".01"
-                required
-                name={"price" + i}
-                defaultValue={t.price / 100}
-              />
-            </label>
-            <label>
-              Capacity in people
-              <input
-                type="number"
-                min={Math.max(1, (t.sold || 0) + (t.held || 0))}
-                required
-                name={"capacity" + i}
-                defaultValue={t.capacity}
-              />
-            </label>
-            <label>
-              People per pass
-              <input
-                type="number"
-                min="1"
-                max="1000"
-                required
-                name={"group" + i}
-                defaultValue={t.group}
-              />
-            </label>
+            <small>PNG, JPEG or WebP up to 650 KB</small>
+            {value && /^(data:|https:|\/media)/.test(value) && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => set(label === "Event poster" ? "hall" : "")}
+              >
+                Remove {label.toLowerCase()}
+              </button>
+            )}
           </div>
-          <small>
-            {t.sold || 0} issued · {t.held || 0} held ·{" "}
-            {t.available ?? Math.floor(t.capacity / t.group)} passes available
-          </small>
-          {tiers.length > 1 && !t.sold && !t.held && (
-            <button
-              type="button"
-              className="btn"
-              onClick={() => setTiers(tiers.filter((_, n) => i !== n))}
-            >
-              Remove type
-            </button>
-          )}
-        </fieldset>
-      ))}
+        ))}
+      </div>
+      <section
+        className="event-preview"
+        data-theme={theme}
+        aria-label="Live page preview"
+      >
+        <div className="preview-bar">
+          <b>Live page preview</b>
+          <span>{link ? "/e/" + link : "Automatic address"}</span>
+        </div>
+        {banner && (
+          <img
+            className="preview-banner"
+            src={banner}
+            alt="Wide banner preview"
+          />
+        )}
+        <div className="preview-body">
+          <img
+            src={
+              /^(data:|https:|\/media)/.test(poster)
+                ? poster
+                : "/programme/" + poster + ".jpg"
+            }
+            alt="Event poster preview"
+          />
+          <div>
+            <span>{category}</span>
+            <h3>{name || "Event name"}</h3>
+            <p>{description}</p>
+            <strong>{venue}</strong>
+            {start && (
+              <small>
+                {new Date(start).toLocaleString()}{" "}
+                {end && "– " + new Date(end).toLocaleString()}
+              </small>
+            )}
+          </div>
+        </div>
+        <div className="preview-passes">
+          {tiers.map((t) => (
+            <span key={t.key}>
+              {t.name} · {currency} {(t.price / 100).toFixed(2)}
+              {t.group > 1 ? " / " + t.group + " people" : ""}
+            </span>
+          ))}
+        </div>
+      </section>
+      <h3>Pass types</h3>
+      {tiers.map((t, i) => {
+        function update(
+          field: "name" | "price" | "capacity" | "group",
+          value: string,
+        ) {
+          setTiers((current) =>
+            current.map((row) =>
+              row.key !== t.key
+                ? row
+                : {
+                    ...row,
+                    [field]:
+                      field === "name"
+                        ? value
+                        : field === "price"
+                          ? Math.round(Number(value) * 100)
+                          : Number(value),
+                  },
+            ),
+          );
+        }
+        return (
+          <fieldset className="control-item" key={t.key}>
+            <legend>Pass tier {i + 1}</legend>
+            <div className="control-pair">
+              <label>
+                Pass name
+                <input
+                  required
+                  name={"tier" + i}
+                  value={t.name}
+                  onChange={(e) => update("name", e.target.value)}
+                />
+              </label>
+              <label>
+                Price ({currency})
+                <input
+                  required
+                  type="number"
+                  min="0"
+                  step=".01"
+                  name={"price" + i}
+                  defaultValue={t.price / 100}
+                  onChange={(e) => update("price", e.target.value)}
+                />
+              </label>
+              <label>
+                Capacity in people
+                <input
+                  required
+                  type="number"
+                  min={Math.max(1, (t.sold || 0) + (t.held || 0))}
+                  name={"capacity" + i}
+                  defaultValue={t.capacity}
+                  onChange={(e) => update("capacity", e.target.value)}
+                />
+              </label>
+              <label>
+                People per pass
+                <input
+                  required
+                  type="number"
+                  min="1"
+                  max={Math.min(1000, t.capacity)}
+                  name={"group" + i}
+                  defaultValue={t.group}
+                  onChange={(e) => update("group", e.target.value)}
+                />
+              </label>
+            </div>
+            <small>
+              {t.sold || 0} issued · {t.held || 0} held ·{" "}
+              {t.group > 0
+                ? Math.max(
+                    0,
+                    Math.floor(
+                      (t.capacity - (t.sold || 0) - (t.held || 0)) / t.group,
+                    ),
+                  )
+                : 0}{" "}
+              passes available
+            </small>
+            {tiers.length > 1 && !t.sold && !t.held && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setTiers(tiers.filter((v) => v.key !== t.key))}
+              >
+                Remove tier
+              </button>
+            )}
+          </fieldset>
+        );
+      })}
       {tiers.length < 30 && (
         <button
           type="button"
           className="btn"
           onClick={() =>
-            setTiers([...tiers, { name: "", price: 0, capacity: 1, group: 1 }])
+            setTiers([
+              ...tiers,
+              {
+                key: crypto.randomUUID(),
+                name: "",
+                price: 0,
+                capacity: 50,
+                group: 1,
+              },
+            ])
           }
         >
-          Add pass type
+          Add pass tier
         </button>
       )}
-      {r && (
-        <label className="check">
-          <input
-            name="published"
-            type="checkbox"
-            defaultChecked={r.published}
-          />
-          Publish on the booking website
-        </label>
-      )}
+      {!r && <QuestionEditor fields={questions} onChange={setQuestions} />}
+      <label className="check">
+        <input
+          type="checkbox"
+          name="published"
+          checked={publish}
+          onChange={(e) => setPublish(e.target.checked)}
+        />
+        {r
+          ? "Publish on the booking website"
+          : "Publish on the homepage and open public bookings"}
+      </label>
+      <small>
+        {publish
+          ? "Public listing. Customers can book while tickets are available."
+          : "Private event. The page and its address will be saved without opening bookings."}
+      </small>
       {err && (
         <p className="error" role="alert">
           {err}
         </p>
       )}
       <button className="gold btn primary" disabled={busy}>
-        {r ? "Save listing" : "Create private event"}
+        {r ? "Save listing" : "Create event"}
       </button>
     </form>
   );
@@ -396,6 +580,17 @@ export function Agreements({
               Close
             </button>
           </div>
+          {selected.history?.length > 0 && (
+            <details>
+              <summary>Version history</summary>
+              {selected.history.map((entry: any) => (
+                <p key={entry.version}>
+                  v{entry.version} · {entry.state} · {entry.party} ·{" "}
+                  {new Date(entry.at).toLocaleString()}
+                </p>
+              ))}
+            </details>
+          )}
           {selected.hasPdf && (
             <a href={"/api" + base + "/" + selected.id + "?pdf=1"} download>
               Download private PDF
@@ -886,6 +1081,17 @@ function ManageWorkspace({ tenant }: { tenant: string }) {
                         : "Private"}{" "}
                     · {r.venue}
                   </small>
+                  {r.published && !r.deleted_at && (
+                    <a href={"/e/" + r.slug} target="_blank" rel="noreferrer">
+                      /e/{r.slug} ↗
+                    </a>
+                  )}
+                  {r.tiers.map((t) => (
+                    <small key={t.name}>
+                      {t.name} · {t.capacity} places · {t.sold || 0} issued ·{" "}
+                      {t.held || 0} held · {t.available} passes left
+                    </small>
+                  ))}
                 </span>
                 {!r.deleted_at && (
                   <button onClick={() => S(r)}>Edit listing</button>
@@ -1004,6 +1210,13 @@ export function HomepageEditor() {
         <>
           <section className="bm-box">
             <h3>Landing page</h3>
+            {!data.events?.length && (
+              <p>
+                No upcoming public events.{" "}
+                <a href="/owner/organizers">Create or publish an event</a> to
+                display a featured event and ticket prices.
+              </p>
+            )}
             <form
               className="form"
               onSubmit={async (e) => {

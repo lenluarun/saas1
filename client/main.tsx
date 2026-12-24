@@ -753,9 +753,9 @@ function App() {
     M(null);
     window.scrollTo(0, 0);
   }
-  async function act(kind: string, input: any) {
+  async function act(kind: string, input: any, requestId?: string) {
     if (!current.current) throw Error("Sign in to continue");
-    const r = await action(current.current, kind, input);
+    const r = await action(current.current, kind, input, requestId);
     if (r.offline) {
       Count((await pending(current.current)).length);
     } else {

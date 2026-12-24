@@ -212,6 +212,96 @@ function Trend({ data }: any) {
     </section>
   );
 }
+function BusinessOwnerInvite({
+  tenant,
+}: {
+  tenant: { id: string; name: string };
+}) {
+  const [link, setLink] = useState(""),
+    [err, setError] = useState(""),
+    [busy, setBusy] = useState(false);
+  return (
+    <details className="bm-box control-panel">
+      <summary>Invite another owner for {tenant.name}</summary>
+      <p>
+        Business owners can manage this workspace and its payments. Existing
+        owners keep access. This invitation grants no platform privileges.
+      </p>
+      {link ? (
+        <div>
+          <label>
+            Private invitation link
+            <input readOnly value={link} onFocus={(e) => e.target.select()} />
+          </label>
+          <p>
+            Share privately with the approved owner. The link works once for the
+            specified email and expires in one hour.
+          </p>
+          <button type="button" onClick={() => setLink("")}>
+            Hide link
+          </button>
+        </div>
+      ) : (
+        <form
+          className="form"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (busy) return;
+            const form = e.currentTarget,
+              fields = Object.fromEntries(new FormData(form));
+            if (
+              !confirm(
+                "Give " +
+                  fields.email +
+                  " owner access to " +
+                  tenant.name +
+                  " when they accept?",
+              )
+            )
+              return;
+            setBusy(true);
+            setError("");
+            try {
+              const result = await api("/owner/business-owner-invite", {
+                id: tenant.id,
+                ...fields,
+              });
+              setLink(location.origin + "/join#" + result.token);
+            } catch (error: any) {
+              setError(error.message);
+            } finally {
+              form.reset();
+              setBusy(false);
+            }
+          }}
+        >
+          <label>
+            New owner email
+            <input type="email" name="email" autoComplete="off" required />
+          </label>
+          <label>
+            Confirm your platform password
+            <input
+              name="password"
+              type="password"
+              required
+              autoComplete="current-password"
+            />
+          </label>
+          <label>
+            Authenticator or recovery code if enabled
+            <input name="code" autoComplete="one-time-code" maxLength={32} />
+          </label>
+          {err && <p role="alert">{err}</p>}
+          <button className="gold" disabled={busy}>
+            Create private invitation
+          </button>
+        </form>
+      )}
+    </details>
+  );
+}
+
 export default function Owner({ user, logout, toggle, legacy }: any) {
   const tab = location.pathname.split("/")[2] || "dashboard";
   const title =
@@ -742,6 +832,11 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                   </div>
                 </form>
               )}
+              {edit?.id &&
+                edit.id !== user.tenant_id &&
+                edit.status === "active" && (
+                  <BusinessOwnerInvite key={edit.id} tenant={edit} />
+                )}
               <section className="bm-box">
                 <div className="bm-row">
                   {filter}

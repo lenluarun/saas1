@@ -58,6 +58,46 @@ test("owner and organizer controls, private agreements, seat contention, bank re
   const shop = await login(merchant);
   const tenant = (await db.collection("tenants").findOne({ slug: "hall" }))!.id;
   const base = "owner/organizers/" + tenant + "/";
+  const ownerInvite = {
+    id: tenant,
+    email: randomUUID() + "@example.invalid",
+    password,
+  };
+  const grant = "owner/business-owner-invite";
+  assert.equal((await call(shop, grant, ownerInvite)).status, 403);
+  assert.equal(
+    (await call(admin, grant, { ...ownerInvite, id: "maple" })).status,
+    403,
+  );
+  assert.equal(
+    (await call(admin, grant, { ...ownerInvite, password: "incorrect" }))
+      .status,
+    400,
+  );
+  const invitation = await ok(admin, grant, ownerInvite);
+  const accept = {
+    invite: invitation.token,
+    email: ownerInvite.email,
+    password,
+    owner: "Additional owner",
+  };
+  assert.equal(
+    (await call("", "signup", { ...accept, email: merchant })).status,
+    400,
+  );
+  await ok("", "signup", accept);
+  assert.equal((await call("", "signup", accept)).status, 400);
+  const added = await login(accept.email);
+  const account = await ok(added, "data");
+  assert.equal(account.tenant.id, tenant);
+  assert.equal(account.user.role, "owner");
+  assert.equal(account.user.agency, false);
+  assert.equal((await call(added, "owner/overview")).status, 403);
+  assert.equal((await ok(shop, "data")).user.id, "owner");
+  assert.equal((await ok(admin, "data?view=owner")).ownerOnly, true);
+  await ok(added, "logout", {});
+  assert.equal((await call(added, "data")).status, 401);
+
   assert.equal((await call(shop, base + "listings")).status, 403);
   await ok(shop, "studio/upi", {
     enabled: true,
@@ -72,11 +112,53 @@ test("owner and organizer controls, private agreements, seat contention, bank re
     ends_at: new Date(Date.now() + 86400000).toISOString(),
     tiers: [tier],
   };
+  const page = {
+    category: "Culture",
+    slug: "first-show",
+    description: "Opening programme",
+    theme: "ocean",
+    cover: "hall",
+    banner: "",
+  };
+  const action = {
+    tenant,
+    actor: "owner",
+    id: randomUUID(),
+    input: { ...details, page },
+  };
+  const created = await ok(shop, "action/event", action);
+  assert.equal((await ok(shop, "action/event", action)).id, created.id);
+  assert.equal((await ok("", "portal/programme")).events.length, 0);
+  const [saved] = await ok(shop, "studio/listings");
+  assert.equal(saved.theme, "ocean");
+  assert.equal(saved.slug, page.slug);
+  assert.equal(saved.published, false);
+  assert.equal(
+    (await call(shop, "action/event", { ...action, id: randomUUID() })).status,
+    409,
+  );
+  assert.equal((await ok(shop, "studio/listings")).length, 1);
+  for (const bad of [
+    { theme: "unknown" },
+    { slug: "broken url" },
+    { cover: "data:image/png;base64,ZmFrZQ==" },
+  ]) {
+    const input = { ...details, page: { ...page, ...bad } };
+    assert.equal(
+      (await call(shop, "action/event", { ...action, id: randomUUID(), input }))
+        .status,
+      400,
+    );
+  }
   const { id: event } = await ok(admin, base + "manage", {
     kind: "event",
-    input: details,
+    input: { ...details, page: { ...page, slug: "new-event" }, publish: true },
     requestId: randomUUID(),
   });
+  const [published] = (await ok("", "portal/programme")).events;
+  assert.equal(published.theme, page.theme);
+  assert.equal(published.description, page.description);
+  assert.equal(published.slug, "new-event");
   const listing = {
     id: event,
     published: true,
@@ -134,7 +216,17 @@ test("owner and organizer controls, private agreements, seat contention, bank re
       .status,
     400,
   );
-  assert.equal((await ok(admin, base + "agreements/" + id)).state, "accepted");
+  const signed = await ok(admin, base + "agreements/" + id);
+  assert.equal(signed.state, "accepted");
+  assert.deepEqual(
+    signed.history.map((e: any) => e.state),
+    ["draft", "shared", "accepted"],
+  );
+  const organizerCopy = await ok(shop, "agreements/" + id);
+  assert.deepEqual(
+    organizerCopy.history.map((e: any) => e.state),
+    ["shared", "accepted"],
+  );
   const buyer = async (name: string) => {
     const r = await call("", "portal/auth", {
       mode: "register",

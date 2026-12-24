@@ -675,6 +675,7 @@ export function BookingOffice() {
               onClick={() =>
                 modal(
                   <ListingEditor
+                    currency={d.tenant.brand.currency || "INR"}
                     r={r}
                     done={async () => {
                       await load();

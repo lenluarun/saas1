@@ -21,7 +21,7 @@ export const Workspace = createContext<{
   d: Data;
   go: (p: Page) => void;
   refresh: () => Promise<void>;
-  act: (kind: string, input: any) => Promise<any>;
+  act: (kind: string, input: any, requestId?: string) => Promise<any>;
   notice: (msg: string) => void;
   modal: (v: React.ReactNode) => void;
   close: () => void;

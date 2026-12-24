@@ -36,6 +36,7 @@ type Tier = {
 type Show = {
   slug?: string;
   banner?: string;
+  theme?: string;
   acceptsUpi?: boolean;
   id: string;
   tenant_id: string;
@@ -160,24 +161,11 @@ function EventList({ events }: { events: Show[] }) {
         .toLowerCase()
         .includes(term.trim().toLowerCase()),
   );
-  if (!events.length)
-    return (
-      <section id="programme" className="programme-section">
-        <div className="programheading">
-          <div className="programtitle">
-            <i /> <h2>Upcoming events</h2>
-          </div>
-        </div>
-        <p className="press-empty">
-          No events are scheduled yet. Check back soon for new dates.
-        </p>
-      </section>
-    );
   return (
     <section id="programme" className="programme-section">
       <div className="programheading">
         <div className="programtitle">
-          <i /> <h2>The programme</h2>
+          <i /> <h2>{events.length ? "The programme" : "Upcoming events"}</h2>
           <sup aria-live="polite">
             ({list.length.toString().padStart(2, "0")})
           </sup>
@@ -214,7 +202,12 @@ function EventList({ events }: { events: Show[] }) {
       </div>
       <div className="eventrows">
         {list.map((e) => (
-          <a className="eventrow" key={e.tenant_id + e.id} href={eventLink(e)}>
+          <a
+            className="eventrow"
+            data-theme={e.theme || "classic"}
+            key={e.tenant_id + e.id}
+            href={eventLink(e)}
+          >
             <div className="eventdate">
               <strong>{date(e.starts_at, { day: "2-digit" })}</strong>
               <span>{date(e.starts_at, { month: "short" })}</span>
@@ -253,7 +246,26 @@ function EventList({ events }: { events: Show[] }) {
             </span>
           </a>
         ))}
-        {!list.length && (
+        {!events.length && !term.trim() && !openOnly && (
+          <div className="programme-empty">
+            <div>
+              <h3>No events are scheduled yet.</h3>
+              <p>
+                Already booked? Your passes and payment updates are in My
+                tickets.
+              </p>
+            </div>
+            <div className="empty-actions">
+              <a className="pressbtn" href="/tickets">
+                View my tickets <Ticket size={16} />
+              </a>
+              <a className="pressbtn black" href="/signup">
+                Register a business <ArrowUpRight size={16} />
+              </a>
+            </div>
+          </div>
+        )}
+        {(!!events.length || !!term.trim() || openOnly) && !list.length && (
           <p className="press-empty">
             No events match this selection.{" "}
             <button
@@ -370,6 +382,7 @@ function Home({
       <Promotions items={promotions} placement="top" />
       <section
         className="posterhero"
+        data-theme={feature?.theme || "classic"}
         style={{ "--yellow": content.accent } as React.CSSProperties}
       >
         <div className="postertext">
@@ -388,7 +401,7 @@ function Home({
                 {events.length ? "INDEX" : "BILL MARK"}
               </>
             )}
-            <span>.</span>
+            {!content.title && <span>.</span>}
           </h1>
           {events.length ? (
             <>
@@ -406,13 +419,18 @@ function Home({
                 {content.intro ||
                   "Run your business, create invoices and publish events from one workspace."}
               </p>
-              <a
-                className="pressbtn black"
-                href={retry ? "/features" : "/staff"}
-              >
-                {retry ? "Explore features" : "Staff sign-in"}{" "}
-                <ArrowUpRight size={17} />
-              </a>
+              <div className="hero-links">
+                <a
+                  className="pressbtn black"
+                  href={retry ? "/features" : "/events/manage"}
+                >
+                  {retry ? "Explore features" : "Manage events"}{" "}
+                  <ArrowUpRight size={17} />
+                </a>
+                <a className="pressbtn" href="/staff">
+                  Staff sign-in <ArrowUpRight size={17} />
+                </a>
+              </div>
             </>
           )}
         </div>
@@ -754,7 +772,7 @@ function Detail({
         </a>
       </div>
       {e.banner && <img className="showbanner" src={e.banner} alt="" />}
-      <section className="detailgrid">
+      <section className="detailgrid" data-theme={e.theme || "classic"}>
         <div>
           <span className="presssectiontag">{e.category}</span>
           <h1>{e.name}</h1>
@@ -1488,7 +1506,13 @@ export function Programme() {
         .catch(() => {});
     };
     // Poll as a fallback for missed events, time-based expiry and multiple Node processes.
-    const timer = setInterval(syncAvailability, 15000);
+    let polls = 0;
+    const timer = setInterval(() => {
+      // Lightweight inventory updates cannot add a newly published page or
+      // refresh its images after the event stream reconnects.
+      if (++polls % 4 === 0) refresh();
+      else syncAvailability();
+    }, 15000);
     const source =
       typeof EventSource === "function"
         ? new EventSource("/api/portal/live")
@@ -1501,7 +1525,9 @@ export function Programme() {
         if (scheduled !== undefined) return;
         scheduled = window.setTimeout(() => {
           scheduled = undefined;
-          if (full) refresh();
+          const reload = full;
+          full = false;
+          if (reload) refresh();
           else syncAvailability();
           full = false;
         }, 350);

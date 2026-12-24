@@ -1,12 +1,13 @@
 import { agreements } from "./agreements";
 import { editor } from "./homepage";
 import { annualPrice, monthlyContract } from "../shared/workspacePlans";
-import { protect, reveal, checkPassword } from "./crypto";
-import { limited } from "./security";
+import { platformOwner } from "./installation";
+import { digest, protect, reveal, checkPassword } from "./crypto";
+import { limited, verifyFactor } from "./security";
 import { eventOffice } from "./studio";
 import { Router } from "express";
 import { z } from "zod";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { query, database, dayStart, audit, transaction } from "./db";
 import { sessions } from "./sessions";
 import { connections } from "./integrations";
@@ -71,7 +72,8 @@ owner.use("/organizers/:tenant/agreements", agreements());
 owner.use("/organizers/:tenant", eventOffice());
 const resources: Record<string, string> = {
   notifications: "email message created_at",
-  staff: "tenant_id id name role platform_role email department last_login last_seen agency",
+  staff:
+    "tenant_id id name role platform_role email department last_login last_seen agency",
   portal_accounts: "id name email role company last_login last_seen",
   customers: "tenant_id id name email points wallet",
   sales: "tenant_id id reference channel customer total status created_at",
@@ -351,6 +353,71 @@ owner.post("/business", async (req, res) => {
   if (update.status !== "active")
     await sessions().deleteMany({ kind: "staff", tenant: id });
   res.json({ ok: true });
+});
+// This grant is bound to a single secondary business. Only a hash is stored.
+// Keep the original owner, password, factors and sessions intact.
+owner.post("/business-owner-invite", async (req, res) => {
+  const actor = res.locals.user;
+  const { id, email, password, code } = z
+    .object({
+      id: name,
+      email: z.string().trim().email().max(250).toLowerCase(),
+      password: z.string().min(1).max(128),
+      code: z.string().trim().max(32).default(""),
+    })
+    .strict()
+    .parse(req.body);
+  if (id === actor.tenant_id || (actor.department || "all") !== "all")
+    throw Error("Permission denied");
+  if (await limited("owner-grant/" + actor.tenant_id + "/" + actor.id, 8))
+    throw Error("Try again later");
+  const [issuer] = await query.find("staff", {
+    tenant_id: actor.tenant_id,
+    id: actor.id,
+    ...platformOwner,
+  });
+  if (
+    !issuer ||
+    !(await checkPassword(password, issuer.password)) ||
+    !(await verifyFactor(issuer, code))
+  )
+    throw Error("Check your password and authentication code");
+  const token = randomBytes(24).toString("hex"),
+    inviteId = randomUUID();
+  const expires = new Date(Date.now() + 3600000);
+  await transaction(null, async (q) => {
+    const [tenant] = await q.find("tenants", { id, status: "active" });
+    if (
+      !tenant ||
+      (tenant.expires && tenant.expires <= new Date()) ||
+      (await q.find("staff", { tenant_id: id, ...platformOwner }, {}, "id", 1))
+        .length
+    )
+      throw Error("Choose an active secondary business");
+    if ((await q.find("staff", { email }, {}, "id", 1)).length)
+      throw Error("This email already has a staff account");
+    const shop = q.scoped(id);
+    await shop.insert("invites", {
+      tenant_id: id,
+      id: inviteId,
+      issuer: actor.id,
+      issuer_tenant: actor.tenant_id,
+      email,
+      role: "owner",
+      department: "all",
+      hash: digest(token),
+      used: false,
+      expires,
+    });
+    await audit(
+      shop,
+      id,
+      actor.tenant_id + "/" + actor.id,
+      "business.owner.invited",
+      inviteId,
+    );
+  });
+  res.json({ token, expires });
 });
 owner.post("/branch", async (req, res) => {
   const data = z

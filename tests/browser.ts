@@ -841,6 +841,24 @@ try {
       .slice(0, 16);
   await dialog.getByLabel("Start").fill(localTime(-3600000));
   await dialog.getByLabel("End").fill(localTime(3600000));
+  await dialog.getByLabel("Short address").fill("winter-open");
+  await dialog.getByLabel("Category").fill("Exhibition");
+  await dialog.getByLabel("Page theme").selectOption("forest");
+  await dialog.getByLabel("Event description").fill("Winter collection");
+  await dialog
+    .getByLabel("Event poster", { exact: true })
+    .setInputFiles("public/programme/hall.jpg");
+  await dialog.locator(".preview-body img[src^='data:']").waitFor();
+  await dialog
+    .getByLabel("Wide banner", { exact: true })
+    .setInputFiles("public/programme/design.jpg");
+  await dialog
+    .locator(".event-preview[data-theme=forest] .preview-banner")
+    .waitFor();
+  await dialog
+    .locator(".event-preview")
+    .getByText("Winter collection")
+    .waitFor();
   await dialog.getByText("Add question").click();
   await dialog.getByLabel("Question label").fill("Meal");
   await dialog.getByLabel("Answer type").selectOption("select");
@@ -849,6 +867,13 @@ try {
   await dialog.getByRole("button", { name: "Create event" }).click();
   const card = shop.locator("section.card").filter({ hasText: "Winter Open" });
   await card.getByText(/Private · Hidden from homepage/).waitFor();
+  await card.getByText("Customize page").click();
+  assert.equal(
+    await dialog.getByLabel("Short address").inputValue(),
+    "winter-open",
+  );
+  assert.equal(await dialog.getByLabel("Page theme").inputValue(), "forest");
+  await dialog.getByLabel("Close dialog").click();
   const isListed = async () => {
     const response = await shop.request.get("/api/portal/programme");
     assert.equal(response.status(), 200);
@@ -871,6 +896,14 @@ try {
   assert.equal(await isListed(), true);
   await phone.goto("/");
   await phone.locator(".eventrow").getByText("Winter Open").waitFor();
+  await phone.locator(".eventrow").getByText("Winter Open").click();
+  await phone.waitForURL("**/e/winter-open");
+  await phone
+    .locator(".detailgrid[data-theme=forest]")
+    .getByText("Winter collection")
+    .waitFor();
+  await phone.locator(".showbanner").waitFor();
+  await phone.goto("/");
   await shop.goto("/events/manage");
   await card.getByText("Published on homepage").waitFor();
   await card.getByText("Issue ticket").click();

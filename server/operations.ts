@@ -1,3 +1,4 @@
+import { pageFields, storePoster } from "./listing";
 import { debitAmount, remaining, quoteReturn } from "../shared/returns";
 import { validGstin } from "../shared/gst";
 import {
@@ -192,8 +193,21 @@ export async function perform(
   kind: string,
   input: any,
   requestId: string,
+  media?: Parameters<typeof storePoster>[1],
 ) {
   z.string().uuid().parse(requestId);
+  // Resolve uploaded images once, outside the retriable Mongo transaction.
+  let page: z.infer<typeof pageFields> | undefined;
+  if (kind === "event") {
+    allow(user, ["owner", "manager"]);
+    roleFeature(t, "events");
+    if (user.event_id) throw Error("Permission denied");
+    if (input?.page !== undefined) {
+      page = pageFields.parse(input.page);
+      page.cover = await storePoster(page.cover, media);
+      if (page.banner) page.banner = await storePoster(page.banner, media);
+    }
+  }
   return transaction(t.id, async (q) => {
     // Insert before mutating. Concurrent retries wait for the original transaction.
     const inserted = await q.insertOnce(
@@ -809,10 +823,12 @@ export async function perform(
           })
           .parse(input);
         if (
-          a.ends_at <= a.starts_at ||
-          new Set(a.tiers.map((k) => k.name)).size !== a.tiers.length
+          Date.parse(a.ends_at) <= Date.parse(a.starts_at) ||
+          a.tiers.some((k) => k.group > k.capacity) ||
+          new Set(a.tiers.map((k) => k.name.toLowerCase())).size !==
+            a.tiers.length
         )
-          throw Error("Check event dates and pass names");
+          throw Error("Check event dates, pass names and group sizes");
         await q.insert("events", {
           tenant_id: t.id,
           id: id,
@@ -823,15 +839,16 @@ export async function perform(
           tiers: a.tiers,
           questions: a.questions,
         });
-        if (a.publish) {
-          if (new Date(a.ends_at) <= new Date())
+        if (a.publish || page) {
+          if (a.publish && new Date(a.ends_at) <= new Date())
             throw Error("Choose a future end time to publish your event.");
           await q.publish({
             id,
             category: "Events",
             description: "",
             cover: "hall",
-            published: true,
+            ...page,
+            published: a.publish,
           });
           await audit(q, t.id, user.id, "listing.updated", id);
         }

@@ -57,8 +57,14 @@ export function agreements() {
         .type("application/pdf")
         .send(Buffer.from(row.pdf, "base64"));
     }
-    const { pdf, ...details } = row;
-    res.json(details);
+    const { pdf, history, ...details } = row;
+    const party = platformActor ? "platform" : "organizer";
+    res.json({
+      ...details,
+      history: (history || []).filter(
+        (entry: any) => entry.state !== "draft" || row.author === party,
+      ),
+    });
   });
   r.post("/", async (req, res) => {
     const { tenant, user, platformActor } = res.locals;
@@ -138,6 +144,12 @@ export function agreements() {
           else change.state = "shared";
         }
       }
+      // Preserve the state transitions separately from private text and PDFs.
+      // No past agreement content or credentials are exposed to the other party.
+      change.history = [
+        ...(prev?.history || []),
+        { version: v.version + 1, state: change.state, party: actor, at: now },
+      ];
       if (prev)
         await q.change(
           "agreements",

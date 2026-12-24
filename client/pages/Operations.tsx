@@ -2,8 +2,9 @@ import { confirmPdf, recipient, sendWaiting } from "./direct";
 import { GuestList } from "./GuestList";
 import { ItemCapture } from "../ItemCapture";
 import { QRDownloads } from "../QRDownloads";
-import { QuestionEditor, TicketFields } from "../TicketForm";
-import { passDate, type Question } from "../../shared/tickets";
+import { ListingEditor, type Listing } from "./Platform";
+import { TicketFields } from "../TicketForm";
+import { passDate } from "../../shared/tickets";
 import { ReplaceCatalog } from "./Enrollment";
 import { CameraItem, Codes, ImportItems, identifyItem } from "./RegisterTools";
 import { useEffect, useRef, useState } from "react";
@@ -1022,150 +1023,24 @@ export function Orders() {
   );
 }
 function NewEvent({ copy }: { copy?: EventRow }) {
-  const { act, close, notice, d } = useWS(),
-    [questions, Questions] = useState<Question[]>(copy?.questions || []),
-    [busy, Busy] = useState(false),
-    [tiers, T] = useState(
-      copy?.tiers.map((t) => ({ ...t, price: t.price / 100 })) || [
-        { name: "General Admission", price: 15, capacity: 100, group: 1 },
-      ],
-    ),
-    [err, E] = useState("");
+  const { act, close, notice, d } = useWS();
   return (
-    <>
-      <h2>Create event</h2>
-      <form
-        className="form"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const f = Object.fromEntries(new FormData(e.currentTarget));
-          try {
-            if (busy) return;
-            Busy(true);
-            await act("event", {
-              ...f,
-              publish: f.publish === "on",
-              questions: questions.map((q) => ({
-                ...q,
-                options: q.options?.map((s) => s.trim()).filter(Boolean),
-              })),
-              starts_at: new Date(String(f.starts_at)).toISOString(),
-              ends_at: new Date(String(f.ends_at)).toISOString(),
-              tiers: tiers.map((t) => ({
-                ...t,
-                price: Math.round(t.price * 100),
-              })),
-            });
-            close();
-            notice(
-              f.publish
-                ? "Event published on the homepage"
-                : "Private event created",
-            );
-          } catch (e) {
-            E((e as Error).message);
-          } finally {
-            Busy(false);
-          }
-        }}
-      >
-        {[
-          ["name", "Event name", "text"],
-          ["venue", "Venue", "text"],
-          ["starts_at", "Start", "datetime-local"],
-          ["ends_at", "End", "datetime-local"],
-        ].map(([k, l, t]) => (
-          <label key={k}>
-            {l}
-            <input
-              name={k}
-              type={t}
-              defaultValue={
-                copy &&
-                (k === "venue"
-                  ? copy.venue
-                  : k === "name"
-                    ? copy.name + " (copy)"
-                    : "")
-              }
-              required
-            />
-          </label>
-        ))}
-        {tiers.map((t, i) => (
-          <fieldset key={i}>
-            <legend>Pass tier {i + 1}</legend>
-            {(["name", "price", "capacity", "group"] as const).map((k, n) => (
-              <label key={k}>
-                {
-                  [
-                    "Pass name",
-                    "Price (" + (d.tenant.brand.currency || "INR") + ")",
-                    "Capacity (people)",
-                    "People per pass",
-                  ][n]
-                }
-                <input
-                  type={k === "name" ? "text" : "number"}
-                  step={k === "price" ? ".01" : "1"}
-                  min={k === "price" ? 0 : 1}
-                  required
-                  value={t[k]}
-                  onChange={(e) =>
-                    T(
-                      tiers.map((v, j) =>
-                        j === i
-                          ? {
-                              ...v,
-                              [k]:
-                                k === "name"
-                                  ? e.target.value
-                                  : Number(e.target.value),
-                            }
-                          : v,
-                      ),
-                    )
-                  }
-                />
-              </label>
-            ))}
-            {tiers.length > 1 && (
-              <button
-                className="btn"
-                type="button"
-                onClick={() => T(tiers.filter((_, j) => j !== i))}
-              >
-                Remove tier
-              </button>
-            )}
-          </fieldset>
-        ))}
-        <button
-          type="button"
-          className="btn"
-          onClick={() =>
-            T([...tiers, { name: "VIP", price: 35, capacity: 50, group: 1 }])
-          }
-        >
-          Add pass tier
-        </button>
-        <QuestionEditor fields={questions} onChange={Questions} />
-        <label className="check">
-          <input type="checkbox" name="publish" />
-          Publish on the homepage and open public bookings
-        </label>
-        <small>
-          Leave unchecked to keep the event private. You can change the poster
-          and description in Booking office.
-        </small>
-        {err && <p className="error">{err}</p>}
-        <button className="btn primary" disabled={busy}>
-          Create event
-        </button>
-      </form>
-    </>
+    <ListingEditor
+      copy={copy}
+      currency={d.tenant.brand.currency || "INR"}
+      create={async (input, id) => {
+        await act("event", input, id);
+        notice(
+          input.publish
+            ? "Event published on the homepage"
+            : "Private event created",
+        );
+      }}
+      done={async () => close()}
+    />
   );
 }
+
 function Issue({ ev }: { ev: EventRow }) {
   const { d, act } = useWS(),
     [holder, Holder] = useState(""),
@@ -1450,7 +1325,7 @@ function EventStatus({ ev }: { ev: EventRow }) {
   );
 }
 export function Events() {
-  const { d, go, modal } = useWS();
+  const { d, go, modal, notice, close, refresh } = useWS();
   const [deleted, Deleted] = useState(false),
     [search, Search] = useState("");
   const visible = d.events.filter(
@@ -1464,7 +1339,7 @@ export function Events() {
     <>
       <Head
         title="Events"
-        sub="Choose whether to publish when creating an event. Manage public listings in the booking office."
+        sub="Design an event page, set ticket limits and choose when to publish."
       >
         <button className="btn" onClick={() => go("Booking office")}>
           <Ticket size={15} />
@@ -1560,6 +1435,37 @@ export function Events() {
                   {Date.parse(ev.ends_at) <= Date.now()
                     ? "Event ended"
                     : "Issue ticket"}
+                </button>
+              )}
+              {!deleted && !d.user.event_id && (
+                <button
+                  className="btn"
+                  onClick={async () => {
+                    try {
+                      const rows: Listing[] = await api(
+                        "/studio/listings?id=" + encodeURIComponent(ev.id),
+                      );
+                      const listing = rows.find((row) => row.id === ev.id);
+                      if (!listing) throw Error("Event unavailable");
+                      modal(
+                        <ListingEditor
+                          r={listing}
+                          currency={d.tenant.brand.currency || "INR"}
+                          done={async () => {
+                            close();
+                            notice("Event page saved");
+                            void refresh().catch(() =>
+                              notice("Saved. Refresh to load the latest data."),
+                            );
+                          }}
+                        />,
+                      );
+                    } catch (error: any) {
+                      notice(error.message);
+                    }
+                  }}
+                >
+                  Customize page
                 </button>
               )}
               <button

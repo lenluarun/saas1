@@ -916,11 +916,10 @@ async function openStripe(b: any) {
   const result: any = await response.json();
   if (
     !/^cs_[\w-]+$/.test(result.id) ||
-    (result.client_reference_id != null &&
-      result.client_reference_id !== b.id) ||
-    (result.amount_total != null &&
-      result.amount_total !== b.quantity * b.unit_price) ||
-    (result.currency != null && result.currency !== b.currency.toLowerCase()) ||
+    result.client_reference_id !== b.id ||
+    result.amount_total !== b.quantity * b.unit_price ||
+    result.currency !== b.currency.toLowerCase() ||
+    (result.status != null && result.status !== "open") ||
     typeof result.url !== "string" ||
     !/^https:\/\//.test(result.url)
   )

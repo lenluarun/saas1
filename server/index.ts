@@ -636,6 +636,7 @@ app.post("/api/action/:kind", async (req, res) => {
     req.params.kind,
     req.body.input,
     req.body.id,
+    req.app.locals.media,
   );
   res.json(result);
   if (
@@ -1014,7 +1015,11 @@ app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
   if (err.code === 11000)
     return res
       .status(409)
-      .json({ error: "This unique value is already in use" });
+      .json({
+        error: err.keyPattern?.slug
+          ? "That event address is already taken. Choose another one."
+          : "This unique value is already in use",
+      });
   if (err instanceof MongoError) {
     console.error("Database request failed", databaseFailure(err));
     return res.set("Retry-After", "2").status(503).json({

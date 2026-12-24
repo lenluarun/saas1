@@ -650,7 +650,10 @@ export class Query {
     return withInventory(
       await this.aggregate(
         "events",
-        includeDeleted ? {} : { deleted_at: null, ...(id ? { id } : {}) },
+        {
+          ...(!includeDeleted ? { deleted_at: null } : {}),
+          ...(id ? { id } : {}),
+        },
         [
           { $sort: { starts_at: 1 } },
           this.join("event_listings", "id", "event_id", "listing"),
@@ -665,7 +668,7 @@ export class Query {
           },
           {
             $project: projection(
-              "id tenant_id name venue category description cover banner slug published starts_at ends_at tiers questions deleted_at",
+              "id tenant_id name venue category description cover banner slug theme published starts_at ends_at tiers questions deleted_at",
             ),
           },
           ...inventoryStages(),
@@ -741,6 +744,7 @@ export class Query {
               category: "$listing.category",
               description: "$listing.description",
               slug: "$listing.slug",
+              theme: "$listing.theme",
               ...(light
                 ? {}
                 : { cover: "$listing.cover", banner: "$listing.banner" }),

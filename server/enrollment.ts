@@ -1,3 +1,4 @@
+import { platformOwner } from "./installation";
 import { Router, type Response } from "express";
 import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -44,18 +45,45 @@ export function enrollment(login: (res: Response, row: any) => Promise<void>) {
       if (!invite) throw Error("Check the invitation, email and expiry.");
       const tenant_id = invite.tenant_id;
       const password = await hashPassword(a.password);
-      await transaction(tenant_id, async (q) => {
+      await transaction(null, async (all) => {
+        const q = all.scoped(tenant_id);
         const [used] = await q.change(
           "invites",
-          { id: invite.id, used: false, expires: { $gt: new Date() } },
+          {
+            id: invite.id,
+            hash: digest(a.invite),
+            email: a.email,
+            role: invite.role,
+            used: false,
+            expires: { $gt: new Date() },
+          },
           { $set: { used: true } },
         );
         if (!used) throw Error("Invitation expired or already used");
-        const [owner] = await q.find("staff", {
-          id: invite.issuer,
-          role: "owner",
+        const grant = used.role === "owner";
+        let issuerTenant = tenant_id;
+        if (grant) {
+          issuerTenant = used.issuer_tenant;
+          if (
+            !issuerTenant ||
+            issuerTenant === tenant_id ||
+            used.department !== "all" ||
+            used.event_id
+          )
+            throw Error("Invalid business owner invitation");
+          const [platform] = await all.find("tenants", {
+            id: issuerTenant,
+            status: "active",
+          });
+          if (!platform || (platform.expires && platform.expires <= new Date()))
+            throw Error("Invitation unavailable");
+        }
+        const [owner] = await all.find("staff", {
+          tenant_id: issuerTenant,
+          id: used.issuer,
+          ...(grant ? platformOwner : { role: "owner" }),
         });
-        const [tenant] = await query.find("tenants", {
+        const [tenant] = await all.find("tenants", {
           id: tenant_id,
           status: "active",
         });
@@ -71,9 +99,10 @@ export function enrollment(login: (res: Response, row: any) => Promise<void>) {
           email: a.email,
           name: a.owner,
           password,
-          role: invite.role,
-          department: invite.department,
-          event_id: invite.event_id,
+          role: used.role,
+          agency: false,
+          department: used.department,
+          event_id: used.event_id,
         });
         await audit(q, tenant_id, id, "invite.accepted", invite.id);
       });
@@ -173,15 +202,13 @@ team.post("/branches", async (req, res) => {
     .parse(req.body);
   const id = randomUUID();
   await transaction(null, async (q) => {
-    await q
-      .scoped(tenant.id)
-      .insert("branches", {
-        tenant_id: tenant.id,
-        id,
-        name: a.name,
-        address: a.address,
-        workspace: id,
-      });
+    await q.scoped(tenant.id).insert("branches", {
+      tenant_id: tenant.id,
+      id,
+      name: a.name,
+      address: a.address,
+      workspace: id,
+    });
     await createTenant(
       q,
       id,

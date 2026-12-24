@@ -91,6 +91,9 @@ test("verified Stripe payment turns a team reservation into two single-use passe
     checkoutRequest = new URLSearchParams(String(init?.body));
     return Response.json({
       id: "cs_example",
+      client_reference_id: id,
+      amount_total: 6400,
+      currency: "inr",
       url: "https://checkout.stripe.com/test",
     });
   };
@@ -540,6 +543,9 @@ test("a missing Stripe response reuses the same request and reconciles a missed 
       if (requests.length === 1) throw Error("lost checkout response");
       return Response.json({
         id: "cs_recovered",
+        client_reference_id: id,
+        amount_total: 2400,
+        currency: "inr",
         url: "https://checkout.stripe.com/recovered",
       });
     }
@@ -614,13 +620,18 @@ test("ambiguous checkout holds stay reserved, mismatches never redirect, stale a
         { error: { type: "idempotency_error" } },
         { status: 400 },
       );
+    if (attempts === 2)
+      return Response.json({
+        id: "cs_partial",
+        url: "https://checkout.stripe.com/partial",
+      });
     return Response.json({
       id: "cs_unrelated",
       client_reference_id: randomUUID(),
       url: "https://checkout.stripe.com/unrelated",
     });
   };
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < 3; i++) {
     assert.equal((await call("/p/bookings", body, customer)).status, 400);
     const [b] = await query.find("bookings", { id: body.id });
     assert.equal(b.state, "reserved");
@@ -634,6 +645,56 @@ test("ambiguous checkout holds stay reserved, mismatches never redirect, stale a
   const stale = await call("/p/reconcile", { id: body.id }, customer);
   assert.equal(stale.status, 400);
   assert.match((await stale.json()).error, /Do not pay again/);
-  assert.equal(attempts, 2);
+  assert.equal(attempts, 3);
   assert.equal((await query.find("sales", { id: body.id })).length, 0);
+});
+
+test("Stripe order retries bind the checkout to the original order and amount", async (t) => {
+  const { orderPayment } = await import("../server/gateways");
+  const [owner] = await query.find("staff", {
+    tenant_id: "maple",
+    agency: true,
+  });
+  const orders = await query.find("orders", { tenant_id: "maple" });
+  const used = await query.find("gateway_sessions", { tenant_id: "maple" });
+  const order = orders.find((o) => !used.some((g) => g.order_id === o.id));
+  const previousKey = process.env.STRIPE_KEY,
+    previousHook = process.env.STRIPE_WEBHOOK_SECRET;
+  process.env.STRIPE_KEY = randomUUID();
+  process.env.STRIPE_WEBHOOK_SECRET = randomUUID();
+  t.after(() => {
+    globalThis.fetch = nativeFetch;
+    if (previousKey) process.env.STRIPE_KEY = previousKey;
+    else delete process.env.STRIPE_KEY;
+    if (previousHook) process.env.STRIPE_WEBHOOK_SECRET = previousHook;
+    else delete process.env.STRIPE_WEBHOOK_SECRET;
+  });
+  const refs: string[] = [];
+  globalThis.fetch = async (url, init) => {
+    assert.equal(String(url), "https://api.stripe.com/v1/checkout/sessions");
+    const form = new URLSearchParams(String(init?.body));
+    const ref = form.get("client_reference_id")!;
+    refs.push(ref);
+    assert.equal(new Headers(init?.headers).get("Idempotency-Key"), ref);
+    return Response.json({
+      id: "cs_order",
+      client_reference_id: ref,
+      status: "open",
+      currency: "inr",
+      amount_total:
+        refs.length === 1
+          ? 0
+          : Number(form.get("line_items[0][price_data][unit_amount]")),
+      url: "https://checkout.stripe.com/order",
+    });
+  };
+  await assert.rejects(
+    orderPayment(owner, order.id, "Stripe"),
+    /could not be verified/,
+  );
+  const retry = await orderPayment(owner, order.id, "Stripe");
+  assert.equal(retry.url, "https://checkout.stripe.com/order");
+  assert.deepEqual(await orderPayment(owner, order.id, "Stripe"), retry);
+  assert.equal(refs.length, 2);
+  assert.equal(refs[0], refs[1]);
 });

@@ -41,6 +41,7 @@ export async function orderPayment(
       tenant_id: t,
       id: id,
       order_id: o.id,
+      created_at: new Date(),
       // Stripe compares the entire request on an idempotent retry, including the signed callback URL.
       track:
         base() +
@@ -64,6 +65,13 @@ export async function orderPayment(
       seal({ t, id: orderId, p: "order", exp: Date.now() + 86400000 * 90 });
   let url: string, external: string;
   if (provider === "Stripe") {
+    if (
+      !link.created_at ||
+      Date.now() - Number(new Date(link.created_at)) >= 86400000
+    )
+      throw Error(
+        "Verify the original Stripe checkout before requesting a new link.",
+      );
     const data = new URLSearchParams({
       mode: "payment",
       success_url: track,
@@ -88,6 +96,14 @@ export async function orderPayment(
     });
     if (!r.ok) throw Error("Stripe could not create the checkout");
     const json: any = await r.json();
+    if (
+      !/^cs_[\w-]+$/.test(json.id) ||
+      json.client_reference_id !== link.id ||
+      json.amount_total !== link.bill.total ||
+      json.currency !== (link.bill.currency || "INR").toLowerCase() ||
+      json.status !== "open"
+    )
+      throw Error("Stripe checkout details could not be verified");
     url = json.url;
     external = json.id;
   } else {
@@ -141,13 +157,19 @@ export async function orderPayment(
     .url()
     .regex(/^https:\/\//)
     .parse(url);
-  await transaction(t, (q) =>
+  const saved = await transaction(t, (q) =>
     q.change(
       "gateway_sessions",
-      { id: link.id },
+      {
+        id: link.id,
+        state: "pending",
+        $or: [{ external_id: null }, { external_id: external }],
+      },
       { $set: { url: url, external_id: external } },
     ),
   );
+  if (!saved.length)
+    throw Error("Payment status changed. Refresh the order before continuing.");
   return { url };
 }
 const equal = (value: string, expected: string) => {
@@ -248,6 +270,8 @@ export async function gatewayWebhook(req: Request, res: Response) {
     return res.sendStatus(409);
   await transaction(draft.tenant_id, async (q) => {
     const [row] = await q.find("gateway_sessions", { id: id });
+    if (row.external_id && row.external_id !== object.id)
+      throw Error("Checkout reference changed");
     if (row.state === "paid") return;
     const [o] = await q.find("orders", { id: row.order_id }),
       bill = row.bill;
