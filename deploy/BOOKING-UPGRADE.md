@@ -12,3 +12,12 @@ The public programme, booking office, organizer controls, agreements, pricing an
 6. Complete provider acceptance with a Stripe test account, webhook delivery and the organizer's bank statement before enabling real charges. Verify the organizer's receiving address independently. Never treat a submitted UPI reference as a bank confirmation.
 
 The job builds unique invitation hashes and tenant/ID pairs, an expiration index, sparse unique event addresses and string-only unique Stripe checkout and verified UPI references. It also prepares missing content collections and supporting query indexes. It retains existing validators. Duplicate values stop index construction without changing the source records. Reconcile conflicts before resending. Application rollback uses the earlier Worker and its assets. Leave archived documents, business records and compatible indexes intact.
+
+## Acceptance checklist
+
+- [ ] Verify all six critical indexes and the invitation archive against the preflight counts.
+- [ ] Compare tenant and financial record counts. Confirm directory access with the original platform owner and denial for a business owner.
+- [ ] Check published links, structured event data, the available-ticket filter, owner-selected featured events and the automatic fallback after withdrawal.
+- [ ] Verify agreement privacy, promotion ordering, negotiated pricing and annual discounts across role boundaries.
+- [ ] Exercise concurrent reservations and replay signed test payment notifications. Check that a lost response uses the original checkout. Reconcile unknown payments without a checkout ID manually once the 24-hour retry window has passed.
+- [ ] Run the local replica, browser and compiled Worker suites, then verify the deployed revision with the release checks above.

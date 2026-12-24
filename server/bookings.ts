@@ -370,7 +370,7 @@ export function bookingRoutes() {
         role,
         name: z.string().trim().max(100).optional(),
         company: z.string().trim().max(160).optional(),
-        email: z.string().email().max(250).optional(),
+        email: z.string().trim().email().max(250).toLowerCase().optional(),
         password: z.string().max(128).optional(),
       })
       .parse(req.body);
@@ -410,11 +410,17 @@ export function bookingRoutes() {
       });
       return signIn(res, id);
     }
+    if (await limited("portal-account/" + a.role + "/" + a.email, 15))
+      return res.status(429).json({ error: "Try again in 15 minutes" });
     const [row] = await query.find("portal_accounts", {
       role: a.role,
       email: a.email.toLowerCase(),
     });
-    if (!row || !(await checkPassword(a.password, row.password)))
+    const valid = await checkPassword(
+      a.password,
+      row?.password || "unknown:" + "0".repeat(128),
+    );
+    if (!row || !valid)
       return res.status(401).json({ error: "Email or password is incorrect" });
     return signIn(res, row.id);
   });
@@ -424,7 +430,14 @@ export function bookingRoutes() {
     res.locals.buyer = a;
     next();
   });
-  r.get("/bookings", async (_req, res) => {
+  r.get("/bookings", async (req, res) => {
+    if (
+      req.query.account !== undefined &&
+      req.query.account !== res.locals.buyer.id
+    )
+      return res
+        .status(401)
+        .json({ error: "Your account changed. Sign in again." });
     const buyer = res.locals.buyer,
       rows = await query.bookings(buyer.id, false);
     const received = await query.bookings(buyer.id, true);
@@ -588,12 +601,17 @@ export function bookingRoutes() {
           event: z.string().max(100),
           tier: z.string().max(250),
           quantity: z.number().int().min(1).max(20),
+          account: z.string().max(100).optional(),
           method: z.enum(["upi", "gateway"]).default("gateway"),
           quotedPrice: z.number().int().nonnegative().optional(),
           answers: z.array(z.array(z.string()).max(15)).max(20).optional(),
           names: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
         })
         .parse(req.body);
+    if (v.account !== undefined && v.account !== a.id)
+      return res
+        .status(401)
+        .json({ error: "Your account changed. Sign in again." });
     if (await limited("reserve/" + a.id, 60))
       throw Error("Please wait before reserving more passes");
     const names = v.names || (v.quantity === 1 ? [a.name] : []);
@@ -824,6 +842,17 @@ export function bookingRoutes() {
 
 async function openStripe(b: any) {
   if (b.provider !== "stripe") throw Error("Invalid payment method");
+  // A lost response is not a declined payment. Never recreate a session
+  // once Stripe could have discarded the original idempotency key.
+  if (!b.created_at || Date.now() - +new Date(b.created_at) >= day)
+    throw Error(
+      "The organizer must verify the original checkout. Do not pay again.",
+    );
+  const key = (await configFor(b.tenant_id)).STRIPE_KEY;
+  if (!key)
+    throw Error(
+      "Payment setup unavailable. Check your ticket wallet before retrying.",
+    );
   const a = b.buyer;
   const portal = a.role === "business" ? "/business" : "/tickets",
     returnUrl = site() + portal + "?booking=" + b.id;
@@ -844,31 +873,59 @@ async function openStripe(b: any) {
   const response = await fetch("https://api.stripe.com/v1/checkout/sessions", {
     method: "POST",
     headers: {
-      Authorization: "Bearer " + (await configFor(b.tenant_id)).STRIPE_KEY,
+      Authorization: "Bearer " + key,
       "Idempotency-Key": b.id,
     },
     body: form,
     signal: AbortSignal.timeout(12000),
   });
   if (!response.ok) {
-    if (response.status === 400)
-      await transaction(b.tenant_id, (q) =>
-        q.change(
+    const failure = (await response.json().catch(() => null)) as {
+      error?: { type?: string };
+    } | null;
+    // Only an explicit validation rejection rules out a new checkout.
+    // A timeout, idempotency conflict or unknown response keeps the hold.
+    if (
+      response.status === 400 &&
+      failure?.error?.type === "invalid_request_error"
+    ) {
+      await transaction(b.tenant_id, async (q) => {
+        const changed = await q.change(
           "bookings",
           { id: b.id, state: "reserved", checkout_id: null },
-          { $set: { state: "expired" } },
-        ),
+          { $set: { state: "expired", checked_at: new Date() } },
+        );
+        if (changed.length)
+          await audit(
+            q,
+            b.tenant_id,
+            "Stripe",
+            "booking.checkout_rejected",
+            b.id,
+          );
+      });
+      notifyProgramme();
+      throw Error(
+        "Checkout was rejected. Check the booking in your ticket wallet.",
       );
-    throw Error("Checkout could not start. Please try again.");
+    }
+    throw Error(
+      "Checkout could not be verified. Check your ticket wallet before retrying.",
+    );
   }
   const result: any = await response.json();
   if (
     !/^cs_[\w-]+$/.test(result.id) ||
+    (result.client_reference_id != null &&
+      result.client_reference_id !== b.id) ||
+    (result.amount_total != null &&
+      result.amount_total !== b.quantity * b.unit_price) ||
+    (result.currency != null && result.currency !== b.currency.toLowerCase()) ||
     typeof result.url !== "string" ||
     !/^https:\/\//.test(result.url)
   )
     throw Error("Unexpected Stripe checkout response");
-  await transaction(b.tenant_id, (q) =>
+  const saved = await transaction(b.tenant_id, (q) =>
     q.change(
       "bookings",
       {
@@ -880,6 +937,8 @@ async function openStripe(b: any) {
     ),
   );
 
+  if (!saved.length)
+    throw Error("Checkout changed. Check your ticket wallet before paying.");
   return result;
 }
 async function applyStripe(b: any, session: any, expired: boolean) {
@@ -961,6 +1020,14 @@ export async function bookingMaintenance() {
     {
       state: "reserved",
       provider: "stripe",
+      $and: [
+        {
+          $or: [
+            { checkout_id: { $type: "string" } },
+            { created_at: { $gt: new Date(Date.now() - day) } },
+          ],
+        },
+      ],
       $or: [
         { checked_at: null },
         { checked_at: { $lt: new Date(Date.now() - 60000) } },

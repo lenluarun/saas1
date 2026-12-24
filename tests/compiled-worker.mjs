@@ -201,6 +201,10 @@ try {
       },
     ]);
   await upgrade("different-release");
+  assert.equal(
+    (await other.upgradeBookings("different-release")).reason,
+    "release_mismatch",
+  );
   assert.equal(await db.collection("maintenance_history").countDocuments(), 0);
   const result = await upgrade("local-release");
   assert.equal(result.outcome, "ok");

@@ -575,3 +575,65 @@ test("a missing Stripe response reuses the same request and reconciles a missed 
   assert.equal((await query.find("sales", { id })).length, 1);
   assert.equal((await query.find("tickets", { bookingId: id })).length, 1);
 });
+
+test("ambiguous checkout holds stay reserved, mismatches never redirect, stale account tabs and old retries fail safely", async (t) => {
+  process.env.STRIPE_KEY = "test-fixture";
+  process.env.STRIPE_BOOKING_SECRET = "test-booking-signature";
+  t.after(() => {
+    globalThis.fetch = nativeFetch;
+    delete process.env.STRIPE_KEY;
+    delete process.env.STRIPE_BOOKING_SECRET;
+  });
+  const customer = await identity("attendee");
+  const body = {
+    id: randomUUID(),
+    tenant: "maple",
+    event: "after-hours",
+    tier: "General Admission",
+    quantity: 1,
+  };
+  assert.equal(
+    (await call("/p/bookings?account=" + randomUUID(), undefined, customer))
+      .status,
+    401,
+  );
+  assert.equal(
+    (await call("/p/bookings", { ...body, account: randomUUID() }, customer))
+      .status,
+    401,
+  );
+  assert.equal((await query.find("bookings", { id: body.id })).length, 0);
+  let attempts = 0;
+  globalThis.fetch = async (url, init) => {
+    if (String(url) !== "https://api.stripe.com/v1/checkout/sessions")
+      return nativeFetch(url, init);
+    ++attempts;
+    assert.equal(new Headers(init?.headers).get("Idempotency-Key"), body.id);
+    if (attempts === 1)
+      return Response.json(
+        { error: { type: "idempotency_error" } },
+        { status: 400 },
+      );
+    return Response.json({
+      id: "cs_unrelated",
+      client_reference_id: randomUUID(),
+      url: "https://checkout.stripe.com/unrelated",
+    });
+  };
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await call("/p/bookings", body, customer)).status, 400);
+    const [b] = await query.find("bookings", { id: body.id });
+    assert.equal(b.state, "reserved");
+    assert.equal(b.checkout_url, undefined);
+  }
+  await query.change(
+    "bookings",
+    { id: body.id },
+    { $set: { created_at: new Date(Date.now() - 25 * 3600000) } },
+  );
+  const stale = await call("/p/reconcile", { id: body.id }, customer);
+  assert.equal(stale.status, 400);
+  assert.match((await stale.json()).error, /Do not pay again/);
+  assert.equal(attempts, 2);
+  assert.equal((await query.find("sales", { id: body.id })).length, 0);
+});

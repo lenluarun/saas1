@@ -58,7 +58,10 @@ export class Application extends DurableObject<Env> {
     app.locals.media = this.env.MEDIA;
     return handleAsNodeRequest(3001, request);
   }
-  async upgradeBookings() {
+  async upgradeBookings(release: string) {
+    // An existing Durable Object can briefly lag behind its queue consumer.
+    if (!release || release !== process.env.RELEASE)
+      return { stage: "deployment", reason: "release_mismatch", code: 0 };
     return this.withDatabase(async () => {
       let stage = "connect";
       try {
@@ -186,7 +189,7 @@ export default {
       }
       if (job.release && job.release === process.env.RELEASE) {
         try {
-          const failure = await api(env).upgradeBookings();
+          const failure = await api(env).upgradeBookings(job.release);
           if (failure) {
             console.error(
               "Booking upgrade stopped",

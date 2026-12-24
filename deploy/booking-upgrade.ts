@@ -17,26 +17,21 @@ const checks = new Set([
 // weaken an index to work around a conflict or a duplicate.
 export async function upgradeBookings(db: Db, stage?: (name: string) => void) {
   const before = await databaseReport(db, stage);
-  stage?.(
-    "preflight-" +
-      [
-        before.replica,
-        before.verified,
-        before.activeOwner,
-        before.linkedOwner !== false,
-        !before.withoutOwner,
-      ]
-        .map(Number)
-        .join(""),
-  );
-  if (
-    !before.replica ||
-    !before.verified ||
-    !before.activeOwner ||
-    before.linkedOwner === false ||
-    before.withoutOwner
-  )
-    throw Error("Verify the installation and owner accounts before upgrading");
+  const blocked = [
+    [before.replica, "replica"],
+    [before.verified, "verification"],
+    [before.activeOwner, "active-owner"],
+    [before.linkedOwner !== false, "owner-link"],
+    [!before.withoutOwner, "tenant-ownership"],
+  ] as const;
+  for (const [ok, check] of blocked) {
+    if (!ok) {
+      stage?.(check);
+      throw Error(
+        "Verify the installation and owner accounts before upgrading",
+      );
+    }
+  }
   const invites = db.collection("invites");
   if (before.missingIndexes.includes("invites.expires")) {
     // TTL can remove expired documents immediately. Preserve a private copy

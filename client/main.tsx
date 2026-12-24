@@ -584,6 +584,11 @@ function App() {
           data = await loadApi(startupPath);
         } catch (err) {
           if ((err as any).status !== 401) throw err;
+          // An expired or revoked login must not unlock an old offline
+          // workspace after a subsequent reload. Retain pending sale records.
+          current.current = null;
+          Platform(null);
+          await forget().catch(() => {});
           // Only signed-out visitors need setup, demo and login branding.
           // Display the form while checking the service, preserving typed input.
           D(null);
@@ -709,9 +714,12 @@ function App() {
     if ((!d && !platform) || !online || (d?.user as any)?.support) return;
     const beat = () =>
       api("/presence", {}).catch((e) => {
-        if (platform && (e.status === 401 || e.status === 403)) {
+        if (e.status === 401 || e.status === 403) {
+          current.current = null;
+          D(null);
           Platform(null);
-          void forget();
+          M(null);
+          void forget().catch(() => {});
         }
       });
     void beat();

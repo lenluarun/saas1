@@ -591,6 +591,27 @@ function Auth({
     </div>
   );
 }
+// Some browsers permit the session cookie but block Web Storage. Reuse the
+// same request ID in memory as well, including after a lost payment response.
+const reservationIds = new Map<string, string>();
+function reservationId(key: string) {
+  let id = reservationIds.get(key);
+  try {
+    id ||= sessionStorage.getItem(key) || undefined;
+  } catch {}
+  id ||= crypto.randomUUID();
+  reservationIds.set(key, id);
+  try {
+    sessionStorage.setItem(key, id);
+  } catch {}
+  return id;
+}
+function clearReservation(key: string) {
+  reservationIds.delete(key);
+  try {
+    sessionStorage.removeItem(key);
+  } catch {}
+}
 function Detail({
   event: e,
   account,
@@ -689,11 +710,11 @@ function Detail({
     const key = ["reserve", account.id, e.tenant_id, e.id, tier.name, qty].join(
         "/",
       ),
-      id = sessionStorage.getItem(key) || crypto.randomUUID();
-    sessionStorage.setItem(key, id);
+      id = reservationId(key);
     try {
       const v = await api("/portal/bookings", {
         id,
+        account: account.id,
         tenant: e.tenant_id,
         event: e.id,
         tier: tier.name,
@@ -706,16 +727,21 @@ function Detail({
           (_, i) => names[i] ?? (i === 0 ? account.name : ""),
         ),
       });
-      sessionStorage.removeItem(key);
+      clearReservation(key);
       location.assign(
         v.state === "paid"
           ? buyerHome(account) + "?booking=" + v.id
           : v.url || buyerHome(account) + "?booking=" + v.id,
       );
     } catch (err) {
-      if ((err as { status?: number }).status === 410)
-        sessionStorage.removeItem(key);
-      E((err as Error).message);
+      const status = (err as { status?: number }).status;
+      if (status === 410) clearReservation(key);
+      if (status === 401) onAuth();
+      E(
+        status
+          ? (err as Error).message
+          : "Connection interrupted. Check your wallet before paying again.",
+      );
       B(false);
     }
   }
@@ -897,7 +923,10 @@ function Detail({
               </button>
               {error && (
                 <p className="presserror" role="alert">
-                  {error}
+                  {error}{" "}
+                  <a className="presslink" href={buyerHome(account)}>
+                    Check my bookings
+                  </a>
                 </p>
               )}
             </form>
@@ -1017,9 +1046,17 @@ function Wallet({
     [share, Share] = useState({ ticket: "", url: "" });
   const refresh = async () => {
     try {
-      V(await api("/portal/bookings"));
+      if (!account) return;
+      V(
+        await api("/portal/bookings?account=" + encodeURIComponent(account.id)),
+      );
       E("");
     } catch (e) {
+      if ((e as { status?: number }).status === 401) {
+        V([]);
+        Share({ ticket: "", url: "" });
+        reload();
+      }
       E((e as Error).message);
     } finally {
       L(false);
@@ -1281,8 +1318,9 @@ function Wallet({
                 ) : r.state === "reserved" ? (
                   <>
                     <p>
-                      Your passes appear here when the payment provider confirms
-                      payment.
+                      {+new Date(r.expires_at) <= Date.now()
+                        ? "Checkout time has passed. Check payment status and contact the organizer if debited. Do not pay again."
+                        : "Your passes appear here when the payment provider confirms payment."}
                     </p>
                     {r.provider === "stripe" && (
                       <button
@@ -1486,7 +1524,10 @@ export function Programme() {
   useEffect(() => {
     if (!account) return;
     const beat = () =>
-      navigator.onLine && api("/portal/presence", {}).catch(() => {});
+      navigator.onLine &&
+      api("/portal/presence", {}).catch((error) => {
+        if (error.status === 401) A(null);
+      });
     beat();
     const t = setInterval(beat, 20000);
     return () => clearInterval(t);
@@ -1519,6 +1560,7 @@ export function Programme() {
           route === "tickets" ||
           route === "register" ? (
           <Wallet
+            key={account?.id}
             role={route === "business" ? "business" : "attendee"}
             account={account}
             demo={demo}
