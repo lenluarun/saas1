@@ -254,7 +254,8 @@ function Login({
             const f = Object.fromEntries(new FormData(e.currentTarget));
             B(true);
             try {
-              await api(setup ? "/setup" : "/login", f);
+              if (setup) await api("/setup", f);
+              else await loadApi("/login", 20000, f);
               sessionStorage.removeItem("tm.logout");
               await onLogin();
             } catch (e) {
@@ -772,6 +773,31 @@ function App() {
       notice((e as Error).message);
     }
   };
+  if (ownerPath && !d && !platform && (loading || error))
+    return (
+      <main className="login">
+        <section className="card">
+          <div className="wordmark">
+            <Mark />
+            Lenlu BM
+          </div>
+          <h1>Owner workspace</h1>
+          {loading ? (
+            <p role="status">Checking your session…</p>
+          ) : (
+            <div className="login-outage" role="alert">
+              <p>{error}</p>
+              <button className="btn" onClick={() => boot(true)}>
+                Try again
+              </button>
+            </div>
+          )}
+          <a className="textbtn mt" href="/">
+            Back to the public website <ArrowUpRight size={14} />
+          </a>
+        </section>
+      </main>
+    );
   if (loading) return <Loading />;
   if (platform)
     return (

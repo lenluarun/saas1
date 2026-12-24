@@ -100,6 +100,19 @@ try {
   assert.equal(await page.locator(".pricing-grid section").count(), 6);
   assert.match(await page.locator(".plan-price").innerText(), /₹0 \/ month/);
   assert.match(await page.locator(".plan-price").innerText(), /₹0 \/ year/);
+  const session = holdRequest();
+  await page.route(
+    "**/api/data?view=owner",
+    async (route) => {
+      await session.promise;
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  await page.goto("/owner");
+  await page.getByText("Checking your session…").waitFor({ timeout: 3000 });
+  session.resolve();
+  await page.getByRole("alert").waitFor();
   const mode = holdRequest();
   await page.route("**/api/mode", async (route) => {
     await mode.promise;
@@ -107,7 +120,7 @@ try {
       json: { demo: false, setup: false, available: false },
     });
   });
-  await page.goto("/owner");
+  await page.getByRole("button", { name: "Try again" }).click();
   await page
     .getByRole("heading", { name: "Owner sign-in" })
     .waitFor({ timeout: 3000 });

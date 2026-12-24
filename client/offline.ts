@@ -21,16 +21,16 @@ export async function api(path: string, body?: unknown, signal?: AbortSignal) {
     });
   return data;
 }
-// Bound startup reads, including a stalled response body. Never retry a write.
-export async function loadApi(path: string, timeout = 12000) {
+// Bound startup requests, including a stalled response body. Never retry a write.
+export async function loadApi(path: string, timeout = 12000, body?: unknown) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
   try {
-    return await api(path, undefined, controller.signal);
+    return await api(path, body, controller.signal);
   } catch (error) {
     if (controller.signal.aborted)
       throw Error("The server took too long to respond. Please try again.");
-    if (error instanceof SyntaxError)
+    if (error instanceof SyntaxError || error instanceof TypeError)
       throw Error("The service is temporarily unavailable. Please try again.");
     throw error;
   } finally {
