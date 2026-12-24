@@ -673,7 +673,7 @@ export class Query {
       ),
     );
   }
-  async programme(light = false) {
+  async programme(light = false, choicesOnly = false) {
     const disabled = await database()
       .collection("plans")
       .distinct("name", { "features.events": false });
@@ -759,7 +759,20 @@ export class Query {
               currency: { $ifNull: ["$business.brand.currency", "INR"] },
             },
           },
-          ...inventoryStages(),
+          ...(choicesOnly
+            ? [
+                {
+                  $project: {
+                    _id: 0,
+                    id: 1,
+                    tenant_id: 1,
+                    slug: 1,
+                    name: 1,
+                    organizer: 1,
+                  },
+                },
+              ]
+            : inventoryStages()),
         ],
       ),
     );

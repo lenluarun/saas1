@@ -229,6 +229,7 @@ test("owner and organizer controls, private agreements, seat contention, bank re
     note: "Reference already settled",
   });
   const homepage = {
+    featured: "open-day",
     title: "This week",
     intro: "Choose a show.",
     accent: "#ffdd52",
@@ -236,7 +237,26 @@ test("owner and organizer controls, private agreements, seat contention, bank re
     hero: "",
   };
   assert.equal((await call(shop, "owner/homepage", homepage)).status, 403);
+  assert.equal(
+    (
+      await call(admin, "owner/homepage", {
+        ...homepage,
+        featured: "not-published",
+      })
+    ).status,
+    400,
+  );
   await ok(admin, "owner/homepage", homepage);
+  const editor = await ok(admin, "owner/homepage");
+  assert.deepEqual(editor.events, [
+    { slug: "open-day", name: "Open day", organizer: "Hall" },
+  ]);
+  const publicPage = await ok("", "public/homepage");
+  assert.equal(publicPage.content.featured, "open-day");
+  assert.equal(publicPage.events, undefined);
+  await ok(shop, "studio/listings", { ...listing, published: false });
+  assert.equal((await ok("", "public/homepage")).content.featured, undefined);
+  await ok(shop, "studio/listings", listing);
   const png =
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
   const banner = {

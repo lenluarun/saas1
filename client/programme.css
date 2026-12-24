@@ -1053,3 +1053,30 @@
     font-size: 0.67em;
   }
 }
+
+.available-filter {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  margin-inline-start: auto;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.available-filter input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--ink);
+}
+@media (max-width: 640px) {
+  .available-filter {
+    margin-inline-start: 0;
+    min-height: 36px;
+  }
+  .eventrow {
+    grid-template-columns: 48px minmax(0, 1fr) minmax(60px, 22%) 28px;
+  }
+  .eventprice b {
+    overflow-wrap: anywhere;
+  }
+}

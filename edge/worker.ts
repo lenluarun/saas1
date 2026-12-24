@@ -60,9 +60,9 @@ export class Application extends DurableObject<Env> {
   }
   async upgradeBookings() {
     return this.withDatabase(async () => {
-      await this.ensureReady();
       let stage = "connect";
       try {
+        await this.ensureReady();
         await upgradeBookings(database(), (name) => {
           stage = name;
         });
@@ -70,13 +70,11 @@ export class Application extends DurableObject<Env> {
         // Driver properties are lost at the RPC boundary. Never forward
         // messages, stack traces, connection strings or duplicate key values.
         const code = (error as { code?: unknown })?.code;
-        console.error(
-          "Booking upgrade stage",
+        return {
           stage,
-          databaseFailure(error),
-          typeof code === "number" ? code : 0,
-        );
-        throw Error("Booking upgrade incomplete");
+          reason: databaseFailure(error),
+          code: typeof code === "number" ? code : 0,
+        };
       }
     });
   }
@@ -188,10 +186,33 @@ export default {
       }
       if (job.release && job.release === process.env.RELEASE) {
         try {
-          await api(env).upgradeBookings();
+          const failure = await api(env).upgradeBookings();
+          if (failure) {
+            console.error(
+              "Booking upgrade stopped",
+              failure.stage,
+              failure.reason,
+              failure.code,
+            );
+            message.retry({ delaySeconds: 15 });
+            continue;
+          }
+          console.log("Booking upgrade completed");
         } catch (error) {
-          console.error("Booking upgrade failed", databaseFailure(error));
-          message.retry();
+          const detail = error instanceof Error ? error.message : "";
+          const reason = /CPU time/i.test(detail)
+            ? "cpu"
+            : /overload/i.test(detail)
+              ? "overload"
+              : /method|implement/i.test(detail)
+                ? "rpc"
+                : /disconnected|reset|restart/i.test(detail)
+                  ? "connection"
+                  : /subrequest/i.test(detail)
+                    ? "subrequests"
+                    : databaseFailure(error);
+          console.error("Booking upgrade failed", reason);
+          message.retry({ delaySeconds: 15 });
           continue;
         }
       }

@@ -15,7 +15,17 @@ export async function homepage(publicOnly = true) {
       projection,
     ),
   ]);
-  return { content: content || {}, promotions };
+  const page = content || {};
+  if (publicOnly && !page.featured) return { content: page, promotions };
+  const events = (await query.programme(true, true)).map(
+    ({ slug, name, organizer }) => ({ slug, name, organizer }),
+  );
+  if (publicOnly) {
+    // A withdrawn or expired organizer listing must disappear from the hero too.
+    if (!events.some((e) => e.slug === page.featured)) delete page.featured;
+    return { content: page, promotions };
+  }
+  return { content: page, promotions, events };
 }
 export const media = express.Router();
 media.get("/:id", async (req, res) => {
@@ -48,6 +58,11 @@ editor.post("/homepage", async (req, res) => {
   const input = z
     .object({
       title: z.string().trim().max(54),
+      featured: z
+        .string()
+        .max(60)
+        .regex(/^[a-z0-9-]*$/)
+        .optional(),
       intro: z.string().trim().max(240),
       label: z.string().trim().max(60),
       accent: z.string().regex(/^#[0-9a-f]{6}$/i),
@@ -59,6 +74,11 @@ editor.post("/homepage", async (req, res) => {
         ),
     })
     .parse(req.body);
+  if (
+    input.featured &&
+    !(await query.programme(true, true)).some((e) => e.slug === input.featured)
+  )
+    throw Error("Choose a published event or use automatic selection");
   if (input.hero)
     input.hero = await storePoster(input.hero, req.app.locals.media);
   await transaction(null, async (q) => {

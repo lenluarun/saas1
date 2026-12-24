@@ -1013,6 +1013,7 @@ export function HomepageEditor() {
                 try {
                   await save("homepage", {
                     title: f.get("title"),
+                    featured: f.get("featured"),
                     intro: f.get("intro"),
                     label: f.get("label"),
                     accent: f.get("accent"),
@@ -1046,6 +1047,27 @@ export function HomepageEditor() {
                   type="color"
                   defaultValue={c.accent || "#ffdb2e"}
                 />
+              </label>
+              <label>
+                Featured event
+                <select
+                  key={c.featured || "auto"}
+                  name="featured"
+                  defaultValue={c.featured || ""}
+                >
+                  <option value="">Automatic · next available event</option>
+                  {data.events?.map(
+                    (event: {
+                      slug: string;
+                      name: string;
+                      organizer: string;
+                    }) => (
+                      <option key={event.slug} value={event.slug}>
+                        {event.name} · {event.organizer}
+                      </option>
+                    ),
+                  )}
+                </select>
               </label>
               <label>
                 Hero image (up to 650 KB)

@@ -140,13 +140,25 @@ export function Nav() {
     </header>
   );
 }
+const bookable = (e: Show) => e.tiers.some((t) => t.available !== 0);
+function startingPrice(e: Show) {
+  const available = e.tiers.filter((t) => t.available !== 0);
+  return Math.min(
+    ...(available.length ? available : e.tiers).map((t) => t.price),
+  );
+}
 function EventList({ events }: { events: Show[] }) {
   const [filter, F] = useState("All"),
-    [term, T] = useState("");
+    [term, T] = useState(""),
+    [openOnly, availableOnly] = useState(false);
   const list = events.filter(
     (e) =>
       (filter === "All" || e.category === filter) &&
-      (e.name + " " + e.venue).toLowerCase().includes(term.toLowerCase()),
+      (!openOnly || bookable(e)) &&
+      [e.name, e.venue, e.organizer, e.category]
+        .join(" ")
+        .toLowerCase()
+        .includes(term.trim().toLowerCase()),
   );
   if (!events.length)
     return (
@@ -166,7 +178,9 @@ function EventList({ events }: { events: Show[] }) {
       <div className="programheading">
         <div className="programtitle">
           <i /> <h2>The programme</h2>
-          <sup>({events.length.toString().padStart(2, "0")})</sup>
+          <sup aria-live="polite">
+            ({list.length.toString().padStart(2, "0")})
+          </sup>
         </div>
         <label className="presssearch">
           <Search size={16} />
@@ -189,6 +203,14 @@ function EventList({ events }: { events: Show[] }) {
             {c === "All" ? "All events" : c}
           </button>
         ))}
+        <label className="available-filter">
+          <input
+            type="checkbox"
+            checked={openOnly}
+            onChange={(e) => availableOnly(e.target.checked)}
+          />
+          Tickets available
+        </label>
       </div>
       <div className="eventrows">
         {list.map((e) => (
@@ -222,9 +244,7 @@ function EventList({ events }: { events: Show[] }) {
                       : "From"}
               </small>
               {e.tiers.length > 0 && (
-                <b>
-                  {cash(Math.min(...e.tiers.map((t) => t.price)), e.currency)}
-                </b>
+                <b>{cash(startingPrice(e), e.currency)}</b>
               )}
             </div>
             <img src={cover(e)} loading="lazy" alt="" />
@@ -234,7 +254,20 @@ function EventList({ events }: { events: Show[] }) {
           </a>
         ))}
         {!list.length && (
-          <p className="press-empty">No events match this selection.</p>
+          <p className="press-empty">
+            No events match this selection.{" "}
+            <button
+              type="button"
+              className="presslink"
+              onClick={() => {
+                F("All");
+                T("");
+                availableOnly(false);
+              }}
+            >
+              Clear filters
+            </button>
+          </p>
         )}
       </div>
     </section>
@@ -247,6 +280,7 @@ type Homepage = {
     label?: string;
     hero?: string;
     accent?: string;
+    featured?: string;
   };
   promotions: {
     id: string;
@@ -327,7 +361,10 @@ function Home({
     };
   }, []);
   const { content, promotions } = page;
-  const feature = events.find((e) => e.cover === "design") || events[0];
+  const feature =
+    events.find((e) => content.featured && e.slug === content.featured) ||
+    events.find(bookable) ||
+    events[0];
   return (
     <>
       <Promotions items={promotions} placement="top" />
@@ -587,20 +624,64 @@ function Detail({
       )
         .then((x) => Gateway(x.gateway))
         .catch(() => {});
+  }, [e.tenant_id, e.id, e.acceptsUpi, e.tiers.some((t) => t.price > 0)]);
+  useEffect(() => {
+    const previousTitle = document.title;
     document.title = e.name + " · " + e.organizer + " | Lenlu BM";
     const link = document.createElement("link");
     link.rel = "canonical";
     link.href = location.origin + eventLink(e);
     document.head.append(link);
-    const meta = document.createElement("meta");
+    const original = document.querySelector<HTMLMetaElement>(
+      'meta[name="description"]',
+    );
+    const meta = original || document.createElement("meta");
+    const previousDescription = meta.content;
     meta.name = "description";
     meta.content = (e.description || e.name + " at " + e.venue).slice(0, 160);
-    document.head.append(meta);
+    if (!original) document.head.append(meta);
+    const eventData = document.createElement("script");
+    eventData.type = "application/ld+json";
+    const image = e.banner || cover(e);
+    let publicImage: string | undefined;
+    try {
+      if (!image.startsWith("data:"))
+        publicImage = new URL(image, location.origin).href;
+    } catch {
+      /* A legacy image must not block checkout. */
+    }
+    eventData.textContent = JSON.stringify({
+      "@context": "https://schema.org",
+      "@type": "Event",
+      name: e.name,
+      url: link.href,
+      description: e.description || meta.content,
+      startDate: e.starts_at,
+      endDate: e.ends_at,
+      location: { "@type": "Place", name: e.venue },
+      organizer: { "@type": "Organization", name: e.organizer },
+      image: publicImage,
+      offers: e.tiers.map((t) => ({
+        "@type": "Offer",
+        name: t.name,
+        price: t.price / 100,
+        priceCurrency: e.currency,
+        url: link.href,
+        availability:
+          t.available == null
+            ? undefined
+            : "https://schema.org/" + (t.available ? "InStock" : "SoldOut"),
+      })),
+    }).replaceAll("<", "\\u003c");
+    document.head.append(eventData);
     return () => {
       link.remove();
-      meta.remove();
+      eventData.remove();
+      document.title = previousTitle;
+      if (original) meta.content = previousDescription;
+      else meta.remove();
     };
-  }, [e.slug, e.name, e.description]);
+  }, [e]);
   async function book() {
     if (!account || busy || qty > (tier.available ?? 20)) return;
     B(true);
@@ -663,6 +744,9 @@ function Detail({
                 day: "numeric",
                 month: "long",
                 year: "numeric",
+                hour: "numeric",
+                minute: "2-digit",
+                timeZoneName: "short",
               })}
             </span>
             <span>Hosted by {e.organizer}</span>

@@ -112,9 +112,18 @@ try {
     );
   }
   await buyer.setViewportSize({ width: 375, height: 820 });
+  await buyer.getByLabel("Tickets available").check();
+  await buyer.getByLabel("Find an event").fill("unknown");
+  await buyer.getByRole("button", { name: "Clear filters" }).click();
   await buyer.locator(".eventrow").click();
   await buyer.waitForURL("**/e/open-studio");
   await buyer.getByText("4 left", { exact: true }).waitFor();
+  assert.equal(await buyer.locator('meta[name="description"]').count(), 1);
+  const structured = JSON.parse(
+    (await buyer.locator('script[type="application/ld+json"]').textContent())!,
+  );
+  assert.equal(structured.name, "Open Studio");
+  assert.equal(structured.offers[0].price, 50);
   assert.equal(
     await buyer.locator('link[rel="canonical"]').getAttribute("href"),
     baseURL + "/e/open-studio",
@@ -130,7 +139,11 @@ try {
     data: {
       kind: "issue",
       requestId: randomUUID(),
-      input: { event_id: (await r.json()).id, tier: "Balcony", holder: "Guest" },
+      input: {
+        event_id: (await r.json()).id,
+        tier: "Balcony",
+        holder: "Guest",
+      },
     },
   });
   assert.equal(issued.status(), 200);
