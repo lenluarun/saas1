@@ -19,7 +19,7 @@ Object.assign(process.env, {
 });
 delete process.env.SETUP_TOKEN;
 const { app } = await import("../server/index");
-const { db, client } = await import("../server/db");
+const { db, client } = (await import("../server/db")).connection();
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_PATH || "/usr/bin/chromium",
 });

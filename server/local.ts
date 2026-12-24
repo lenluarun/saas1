@@ -8,7 +8,8 @@ import { startWorker } from "./integrations";
 import { maintainBills } from "./digital";
 import { listenDatabase } from "./live";
 import { initialize } from "./schema";
-import { db } from "./db";
+import { connection } from "./db";
+const { db } = connection();
 if (process.env.NODE_ENV !== "production") {
   await initialize(db);
   await seed();

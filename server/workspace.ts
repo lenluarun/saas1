@@ -2,7 +2,7 @@ import { ObjectId } from "mongodb";
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { randomBytes, randomUUID } from "node:crypto";
-import { audit, db, query, transaction } from "./db";
+import { audit, database, query, transaction } from "./db";
 import { checkPassword, digest } from "./crypto";
 import { ip, limited } from "./security";
 import { fileFor, brandedEmail } from "./integrations";
@@ -237,7 +237,7 @@ async function sheet(tenant: any, args: any) {
   const where: any = { tenant_id: tenant.id };
   if (cursor) where._id = { $gt: new ObjectId(cursor) };
   if (sheet === "Admissions") where.used_at = { $ne: null };
-  const page = await db
+  const page = await database()
     .collection(table)
     .find(where, { projection: Object.fromEntries(fields.map((k) => [k, 1])) })
     .sort({ _id: 1 })
@@ -334,7 +334,7 @@ async function runTool(name: string, args: any, t: any, w: any) {
   if (name === "claim_email") {
     const lease = randomUUID();
     // A lost acknowledgement is never auto-sent again. A human reviews failures.
-    await db
+    await database()
       .collection("outbox")
       .updateMany(
         { tenant_id, state: "leased", leaseUntil: { $lt: new Date() } },

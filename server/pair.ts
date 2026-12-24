@@ -27,7 +27,7 @@ phone.post("/scan", async (req, res) => {
     expires: { $gt: new Date() },
     support: { $exists: false },
   };
-  const session = await sessions.findOne(filter);
+  const session = await sessions().findOne(filter);
   if (!session?.tenant || !session.pair) {
     if (await limited("scan/" + ip(req), 30))
       return res.status(429).json({ error: "Pairing unavailable" });
@@ -46,7 +46,7 @@ phone.post("/scan", async (req, res) => {
   );
   if (!product) throw Error("No matching product");
   if (product.stock <= 0) throw Error("Out of stock");
-  const result = await sessions.updateOne(
+  const result = await sessions().updateOne(
     {
       ...filter,
       _id: session._id,
@@ -72,7 +72,7 @@ register.use((_req, res, next) => {
 register.post("/pair", async (_req, res) => {
   const token = randomBytes(24).toString("hex"),
     until = new Date(Date.now() + 900000);
-  await sessions.updateOne(
+  await sessions().updateOne(
     { _id: res.locals.sid },
     { $set: { pair: { hash: digest(token), until, pending: [], recent: [] } } },
   );
@@ -92,20 +92,20 @@ register.post("/poll", async (req, res) => {
     "pair.until": { $gt: new Date() },
   };
   if (ack.length)
-    await sessions.updateOne(filter, {
+    await sessions().updateOne(filter, {
       $pull: { "pair.pending": { id: { $in: ack } } },
     });
   if (
     stop &&
     (
-      await sessions.updateOne(
+      await sessions().updateOne(
         { ...filter, "pair.pending.0": { $exists: false } },
         { $unset: { pair: 1 } },
       )
     ).modifiedCount
   )
     return res.json({ ended: true });
-  const row = await sessions.findOne(filter, { projection: { pair: 1 } });
+  const row = await sessions().findOne(filter, { projection: { pair: 1 } });
   if (!row?.pair) return res.json({ ended: true });
   res.json({ pending: row.pair.pending });
 });

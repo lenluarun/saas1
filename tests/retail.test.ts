@@ -18,7 +18,7 @@ delete process.env.SETUP_TOKEN;
 
 test("store signup, tenant boundaries, device queue, GST, loyalty, PDFs, branches, event scopes and archived refunds", async (t) => {
   const { app } = await import("../server/index");
-  const { db, client } = await import("../server/db");
+  const { db, client } = (await import("../server/db")).connection();
   const server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
   const base = "http://127.0.0.1:" + (server.address() as any).port;

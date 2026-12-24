@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import nodemailer from "nodemailer";
 import { z } from "zod";
-import { db, query, transaction, audit } from "./db";
+import { database, query, transaction, audit } from "./db";
 import { checkPassword, digest, protect, reveal } from "./crypto";
 import { limited } from "./security";
 import { configFor } from "./provider-config";
@@ -150,7 +150,7 @@ delivery.get("/", async (req, res) => {
     .max(10000)
     .default(0)
     .parse(req.query.page);
-  const rows = await db
+  const rows = await database()
     .collection("outbox")
     .find(
       {

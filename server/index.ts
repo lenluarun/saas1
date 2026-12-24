@@ -34,7 +34,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 
 import { z, ZodError } from "zod";
 import bwipjs from "bwip-js/node";
-import { db, query, transaction, audit } from "./db";
+import { database, query, transaction, audit } from "./db";
 import { seed, createTenant, demo, needsSetup } from "./seed";
 import { hashPassword, checkPassword, digest, open, seal } from "./crypto";
 import { perform, snapshot, salesChannels, allow, base } from "./operations";
@@ -85,9 +85,9 @@ app.get("/health/ready", async (_req, res) => {
       process.env.NODE_ENV === "production" &&
       process.env.EDGE_LOCAL !== "1"
     ) {
-      if (!(await hasVerifiedDatabase(db))) return res.sendStatus(503);
+      if (!(await hasVerifiedDatabase(database()))) return res.sendStatus(503);
       if (
-        !(await db
+        !(await database()
           .collection("staff")
           .findOne({ agency: true, role: "owner" }, { projection: { _id: 1 } }))
       )
@@ -459,14 +459,14 @@ app.use("/api", async (req, res, next) => {
         "support.ended",
         identity.support.id,
       );
-      await sessions.updateOne(
+      await sessions().updateOne(
         { _id: identity._id },
         { $unset: { support: 1 } },
       );
       return res.json({ ok: true });
     }
     if (identity.support.until <= new Date()) {
-      await sessions.updateOne(
+      await sessions().updateOne(
         { _id: identity._id },
         { $unset: { support: 1 } },
       );

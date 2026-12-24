@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { handleAsNodeRequest } from "cloudflare:node";
-import { db } from "../server/db";
+import { createDatabaseScope, database } from "../server/db";
 import { prepareDatabase } from "../server/installation";
 import { app } from "../server/index";
 import { dispatchJobs } from "../server/integrations";
@@ -18,6 +18,7 @@ interface Env {
 app.listen(3001);
 // Keep the driver and its TCP connections inside one Durable Object context.
 export class Application extends DurableObject<Env> {
+  private readonly withDatabase = createDatabaseScope();
   private ready?: Promise<void>;
   private retryAt = 0;
   private ensureReady() {
@@ -29,16 +30,20 @@ export class Application extends DurableObject<Env> {
     )
       throw Error("Atlas credentials missing");
     if (Date.now() < this.retryAt) throw Error("Database unavailable");
-    return (this.ready ??= prepareDatabase(db, this.env.INITIAL_OWNER_ID).catch(
-      (e) => {
-        this.ready = undefined;
-        this.retryAt = Date.now() + 15000;
-        console.error("Database startup failed", e.name, e.code);
-        throw e;
-      },
-    ));
+    return (this.ready ??= prepareDatabase(
+      database(),
+      this.env.INITIAL_OWNER_ID,
+    ).catch((e) => {
+      this.ready = undefined;
+      this.retryAt = Date.now() + 15000;
+      console.error("Database startup failed", e.name, e.code);
+      throw e;
+    }));
   }
   async fetch(request: Request) {
+    return this.withDatabase(() => this.handle(request));
+  }
+  private async handle(request: Request) {
     if (
       request.method === "GET" &&
       new URL(request.url).pathname === "/api/data" &&
@@ -55,9 +60,11 @@ export class Application extends DurableObject<Env> {
     return handleAsNodeRequest(3001, request);
   }
   async runJobs() {
-    await this.ensureReady();
-    await dispatchJobs();
-    await billMaintenance();
+    return this.withDatabase(async () => {
+      await this.ensureReady();
+      await dispatchJobs();
+      await billMaintenance();
+    });
   }
 }
 function unavailable(request: Request) {

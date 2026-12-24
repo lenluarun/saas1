@@ -3,7 +3,7 @@ import { limited } from "./security";
 import { Router } from "express";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
-import { query, db, dayStart, audit, transaction } from "./db";
+import { query, database, dayStart, audit, transaction } from "./db";
 import { sessions } from "./sessions";
 import { connections } from "./integrations";
 export const plans = [
@@ -92,7 +92,7 @@ owner.get("/records/:table", async (req, res) => {
         $options: "i",
       },
     }));
-  const c = db.collection(table);
+  const c = database().collection(table);
   const rows = await c
     .find(filter, {
       projection: { _id: 0, ...Object.fromEntries(fields.map((k) => [k, 1])) },
@@ -161,14 +161,14 @@ owner.get("/overview", async (req, res) => {
   for (let i = 0; i < collections.length; i += 3) {
     await Promise.all(
       collections.slice(i, i + 3).map(async (k) => {
-        counts[k] = await db
+        counts[k] = await database()
           .collection(k)
           .countDocuments(k === "products" ? { catalog_kind: "retail" } : {});
       }),
     );
   }
   const [[online], volume, [outstanding]] = await Promise.all([
-    sessions
+    sessions()
       .aggregate([
         {
           $match: {
@@ -182,7 +182,7 @@ owner.get("/overview", async (req, res) => {
         { $count: "n" },
       ])
       .toArray(),
-    db
+    database()
       .collection("sales")
       .aggregate([
         { $match: { created_at: { $gte: dayStart(days * 2 - 1) } } },
@@ -217,7 +217,7 @@ owner.get("/overview", async (req, res) => {
         },
       ])
       .toArray(),
-    db
+    database()
       .collection("bills")
       .aggregate([
         { $match: { paid_at: null } },
@@ -293,7 +293,7 @@ owner.post("/business", async (req, res) => {
     );
   });
   if (update.status !== "active")
-    await sessions.deleteMany({ kind: "staff", tenant: id });
+    await sessions().deleteMany({ kind: "staff", tenant: id });
   res.json({ ok: true });
 });
 owner.post("/branch", async (req, res) => {
@@ -331,7 +331,7 @@ owner.post("/support", async (req, res) => {
     "support.started",
     until.toISOString(),
   );
-  await sessions.updateOne(
+  await sessions().updateOne(
     { _id: res.locals.sid },
     { $set: { support: { id, until } } },
   );
@@ -363,7 +363,7 @@ owner.post("/role", async (req, res) => {
       id,
     );
   });
-  await sessions.deleteMany({ kind: "staff", user: id, tenant: tenant_id });
+  await sessions().deleteMany({ kind: "staff", user: id, tenant: tenant_id });
   res.json({ ok: true });
 });
 owner.post("/revoke", async (req, res) => {
@@ -375,7 +375,7 @@ owner.post("/revoke", async (req, res) => {
     "session.revoked",
     device,
   );
-  await sessions.deleteOne({ device });
+  await sessions().deleteOne({ device });
   res.json({ ok: true });
 });
 

@@ -1,8 +1,9 @@
 import "dotenv/config";
 import { randomBytes } from "node:crypto";
 import { writeFile, chmod } from "node:fs/promises";
-import { client, db, query, transaction, audit } from "../server/db";
+import { connection, query, transaction, audit } from "../server/db";
 import { createTenant } from "../server/seed";
+const { client, db } = connection();
 const email = process.env.OWNER_EMAIL?.toLowerCase(),
   name = process.env.OWNER_NAME,
   username = process.env.OWNER_USERNAME;

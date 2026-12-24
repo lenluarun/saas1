@@ -73,6 +73,39 @@ try {
   await db
     .collection("staff")
     .insertOne({ tenant_id: id, id: "qa", role: "owner", department: "all" });
+  // A single isolate can serve multiple Durable Object instances. Reusing
+  // the first instance's Mongo sockets makes the second one fail readiness.
+  const namespace = await mf.getDurableObjectNamespace("API", "lenlu-bm");
+  const other = namespace.get(namespace.idFromName("second-instance"));
+  const ready = await other.fetch("https://example.invalid/health/ready");
+  assert.equal(ready.status, 200, await ready.text());
+  await other.runJobs();
+  await db.collection("events").insertOne({
+    tenant_id: id,
+    id: "public",
+    name: "Public event",
+    ends_at: new Date(Date.now() + 86400000),
+  });
+  await db.collection("event_listings").insertOne({
+    tenant_id: id,
+    event_id: "public",
+    published: true,
+  });
+  const programme = "/api/portal/programme";
+  const responses = await Promise.all([
+    call(programme),
+    other.fetch("https://example.invalid" + programme),
+  ]);
+  for (const response of responses) {
+    assert.equal(response.status, 200);
+    assert.deepEqual(
+      (await response.json()).events.map((e) => e.name),
+      ["Public event"],
+    );
+  }
+  console.log(
+    "Durable Object readiness, maintenance and programme isolation passed",
+  );
   await db.collection("products").insertMany([
     { tenant_id: id, id: "qa", name: "product", stock: 10 },
     { tenant_id: "other", name: "other" },

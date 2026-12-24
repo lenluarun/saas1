@@ -30,7 +30,7 @@ before(async () => {
   [owner] = await query.find("staff", { agency: true });
 });
 after(async () => {
-  const { db, client } = await import("../server/db");
+  const { db, client } = (await import("../server/db")).connection();
   await db.dropDatabase();
   await client.close();
   await rm(dir, { recursive: true, force: true });

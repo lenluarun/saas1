@@ -111,4 +111,4 @@ for (const [name, check] of [
   }
 }
 
-await (await import("./db")).client.close();
+await (await import("./db")).connection().client.close();
