@@ -18,7 +18,7 @@ import {
   Store,
   Ticket,
 } from "lucide-react";
-import { api } from "../offline";
+import { api, loadApi } from "../offline";
 import Security from "./Security";
 import "./owner.css";
 const reports: Record<string, string> = {
@@ -208,6 +208,8 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
   const title =
     groups.flatMap((g) => g[1]).find((r) => r[0] === tab)?.[1] || "Dashboard";
   const [data, D] = useState<any>(),
+    [overviewError, setOverviewError] = useState(""),
+    [recordsError, setRecordsError] = useState(""),
     [days, Y] = useState(30),
     [error, E] = useState(""),
     [msg, M] = useState(""),
@@ -221,14 +223,23 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
     [plan, L] = useState("Free"),
     [tick, U] = useState(0);
   useEffect(() => {
+    if (tab === "branding" || tab === "security") return;
+    const section =
+      tab === "settings" || tab === "businesses"
+        ? tab
+        : reports[tab] || tab === "subscriptions"
+          ? "directory"
+          : "dashboard";
     let live = true;
     const refresh = () =>
-      api("/owner/overview?days=" + days)
+      loadApi("/owner/overview?days=" + days + "&section=" + section, 20000)
         .then((v) => {
-          if (live) D(v);
+          if (!live) return;
+          D(v);
+          setOverviewError("");
         })
         .catch((e) => {
-          if (live) E(e.message);
+          if (live) setOverviewError(e.message);
         });
     void refresh();
     const id = setInterval(refresh, 30000);
@@ -236,23 +247,25 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
       live = false;
       clearInterval(id);
     };
-  }, [days, tick]);
+  }, [days, tick, tab]);
   useEffect(() => {
     let live = true;
     if (reports[tab]) {
       const timer = setTimeout(
         () =>
-          api(
+          loadApi(
             "/owner/records/" +
               reports[tab] +
               "?" +
               new URLSearchParams({ search, page: String(page), order, sort }),
           )
             .then((v) => {
-              if (live) R(v);
+              if (!live) return;
+              R(v);
+              setRecordsError("");
             })
             .catch((e) => {
-              if (live) E(e.message);
+              if (live) setRecordsError(e.message);
             }),
         200,
       );
@@ -261,7 +274,7 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
         clearTimeout(timer);
       };
     }
-  }, [page, search, sort, order, tick]);
+  }, [page, search, sort, order, tick, tab]);
   async function save(path: string, body: any) {
     E("");
     M("");
@@ -384,12 +397,26 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
             </p>
           )}
           {msg && <p role="status">{msg}</p>}
-          {!data ? (
-            <p>Loading platform records…</p>
-          ) : tab === "branding" ? (
+          {(overviewError || recordsError) && (
+            <div role="alert" className="bm-row">
+              <span>{overviewError || recordsError}</span>
+              <button
+                onClick={() => {
+                  setOverviewError("");
+                  setRecordsError("");
+                  U((v) => v + 1);
+                }}
+              >
+                Try again
+              </button>
+            </div>
+          )}
+          {tab === "branding" ? (
             legacy
           ) : tab === "security" ? (
             <Security />
+          ) : !data ? (
+            !overviewError && <p role="status">Loading platform records…</p>
           ) : tab === "settings" ? (
             <>
               <div className="bm-grid">
@@ -454,7 +481,11 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                   "STRIPE_BOOKING_SECRET",
                   "RAZORPAY_KEY",
                   "RAZORPAY_SECRET",
-                  "RAZORPAY_WEBHOOK_SECRET","WA_PHONE_ID","WA_TOKEN","SMTP_URL","MAIL_FROM",
+                  "RAZORPAY_WEBHOOK_SECRET",
+                  "WA_PHONE_ID",
+                  "WA_TOKEN",
+                  "SMTP_URL",
+                  "MAIL_FROM",
                 ].map((k) => (
                   <label key={k}>
                     {k.replaceAll("_", " ")}
@@ -781,7 +812,7 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                   </button>
                 </div>
                 {!record ? (
-                  <p>Loading…</p>
+                  !recordsError && <p role="status">Loading…</p>
                 ) : !record.rows.length ? (
                   <p className="bm-empty">No matching records</p>
                 ) : (

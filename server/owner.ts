@@ -111,14 +111,41 @@ owner.get("/overview", async (req, res) => {
     .max(90)
     .default(30)
     .parse(req.query.days);
-  const tenants = await query.businesses();
+  // Settings, report tables and editors don't need the dashboard aggregates.
+  const section = req.query.section;
+  if (
+    section === "directory" ||
+    section === "businesses" ||
+    section === "settings"
+  ) {
+    const [tenants, configured, integrations] = await Promise.all([
+      section === "businesses"
+        ? query.businesses()
+        : query.find("tenants", {}, { name: 1 }, "id name"),
+      query.find("plans"),
+      section === "settings" ? connections(res.locals.tenant.id) : {},
+    ]);
+    return res.json({
+      tenants,
+      configured,
+      plans,
+      integrations,
+      release: process.env.RELEASE || "Local",
+      runtime: process.env.EDGE_RUNTIME === "1" ? "Workers" : "Node.js",
+      checked: new Date(),
+    });
+  }
+  const [tenants, configured, integrations] = await Promise.all([
+    query.businesses(),
+    query.find("plans"),
+    connections(res.locals.tenant.id),
+  ]);
   const active = tenants.filter(
     (t) => t.status === "active" && (!t.expires || t.expires > new Date()),
   );
-  const configured = await query.find("plans");
   const mrr = active.reduce((s, t) => s + (t.monthly_fee || 0), 0);
   const counts: Record<string, number> = {};
-  for (const k of [
+  const collections = [
     "staff",
     "portal_accounts",
     "customers",
@@ -129,57 +156,75 @@ owner.get("/overview", async (req, res) => {
     "events",
     "products",
     "bill_archive",
-  ])
-    counts[k] = await db
-      .collection(k)
-      .countDocuments(k === "products" ? { catalog_kind: "retail" } : {});
-  const [online] = await sessions
-    .aggregate([
-      {
-        $match: {
-          expires: { $gt: new Date() },
-          seen: { $gte: new Date(Date.now() - 65000) },
-        },
-      },
-      { $group: { _id: { tenant: "$tenant", user: "$user", kind: "$kind" } } },
-      { $count: "n" },
-    ])
-    .toArray();
-  const volume = await db
-    .collection("sales")
-    .aggregate([
-      { $match: { created_at: { $gte: dayStart(days * 2 - 1) } } },
-      {
-        $group: {
-          _id: {
-            $dateToString: {
-              date: "$created_at",
-              timezone: "Asia/Kolkata",
-              format: "%Y-%m-%d",
-            },
-          },
-          volume: {
-            $sum: {
-              $cond: [
-                { $eq: ["$status", "Refunded"] },
-                0,
-                { $subtract: ["$total", { $ifNull: ["$refundTotal", 0] }] },
-              ],
-            },
-          },
-          refunds: {
-            $sum: {
-              $cond: [
-                { $eq: ["$status", "Refunded"] },
-                "$total",
-                { $ifNull: ["$refundTotal", 0] },
-              ],
-            },
+  ];
+  // Batch independent reads without consuming the whole Worker connection pool.
+  for (let i = 0; i < collections.length; i += 3) {
+    await Promise.all(
+      collections.slice(i, i + 3).map(async (k) => {
+        counts[k] = await db
+          .collection(k)
+          .countDocuments(k === "products" ? { catalog_kind: "retail" } : {});
+      }),
+    );
+  }
+  const [[online], volume, [outstanding]] = await Promise.all([
+    sessions
+      .aggregate([
+        {
+          $match: {
+            expires: { $gt: new Date() },
+            seen: { $gte: new Date(Date.now() - 65000) },
           },
         },
-      },
-    ])
-    .toArray();
+        {
+          $group: { _id: { tenant: "$tenant", user: "$user", kind: "$kind" } },
+        },
+        { $count: "n" },
+      ])
+      .toArray(),
+    db
+      .collection("sales")
+      .aggregate([
+        { $match: { created_at: { $gte: dayStart(days * 2 - 1) } } },
+        {
+          $group: {
+            _id: {
+              $dateToString: {
+                date: "$created_at",
+                timezone: "Asia/Kolkata",
+                format: "%Y-%m-%d",
+              },
+            },
+            volume: {
+              $sum: {
+                $cond: [
+                  { $eq: ["$status", "Refunded"] },
+                  0,
+                  { $subtract: ["$total", { $ifNull: ["$refundTotal", 0] }] },
+                ],
+              },
+            },
+            refunds: {
+              $sum: {
+                $cond: [
+                  { $eq: ["$status", "Refunded"] },
+                  "$total",
+                  { $ifNull: ["$refundTotal", 0] },
+                ],
+              },
+            },
+          },
+        },
+      ])
+      .toArray(),
+    db
+      .collection("bills")
+      .aggregate([
+        { $match: { paid_at: null } },
+        { $group: { _id: null, total: { $sum: "$total" } } },
+      ])
+      .toArray(),
+  ]);
   const trend = Array.from({ length: days * 2 }, (_, i) => {
     const date = new Date(+dayStart(days * 2 - 1 - i) + 19800000)
       .toISOString()
@@ -187,13 +232,6 @@ owner.get("/overview", async (req, res) => {
     const row = volume.find((v) => v._id === date);
     return { date, volume: row?.volume || 0, refunds: row?.refunds || 0 };
   });
-  const [outstanding] = await db
-    .collection("bills")
-    .aggregate([
-      { $match: { paid_at: null } },
-      { $group: { _id: null, total: { $sum: "$total" } } },
-    ])
-    .toArray();
   res.json({
     tenants,
     active: active.length,
@@ -205,7 +243,7 @@ owner.get("/overview", async (req, res) => {
     trend,
     outstanding: outstanding?.total || 0,
     release: process.env.RELEASE || "Local",
-    integrations: await connections(res.locals.tenant.id),
+    integrations,
     runtime: process.env.EDGE_RUNTIME === "1" ? "Workers" : "Node.js",
     checked: new Date(),
   });

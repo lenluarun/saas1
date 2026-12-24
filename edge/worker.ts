@@ -42,7 +42,7 @@ export class Application extends DurableObject<Env> {
     if (
       request.method === "GET" &&
       new URL(request.url).pathname === "/api/data" &&
-      !request.headers.has("cookie")
+      !request.headers.get("cookie")?.includes("tm_session=")
     ) {
       return handleAsNodeRequest(3001, request);
     }
@@ -76,6 +76,16 @@ function unavailable(request: Request) {
   );
 }
 const api = (env: Env) => env.API.getByName("lenlu", { locationHint: "apac" });
+// Return a retryable outage even when the Durable Object stops responding.
+// Only startup reads have deadlines here. Never race a sale or a live stream.
+const startupDeadlines = new Map([
+  ["/health/ready", 10000],
+  ["/api/mode", 7000],
+  ["/api/data", 11000],
+  ["/api/portal/programme", 10000],
+  ["/api/portal/account", 10000],
+  ["/api/owner/overview", 18000],
+]);
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -105,7 +115,27 @@ export default {
       "x-client-ip",
       request.headers.get("cf-connecting-ip") || "unknown",
     );
-    return api(env).fetch(new Request(request, { headers }));
+    const upstream = new Request(request, { headers });
+    const deadline =
+      request.method === "GET" && startupDeadlines.get(url.pathname);
+    if (!deadline) return api(env).fetch(upstream);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        api(env).fetch(upstream),
+        new Promise<Response>((resolve) => {
+          timer = setTimeout(() => {
+            console.error("Startup request timed out", url.pathname);
+            resolve(unavailable(request));
+          }, deadline);
+        }),
+      ]);
+    } catch {
+      console.error("Startup request failed", url.pathname);
+      return unavailable(request);
+    } finally {
+      clearTimeout(timer);
+    }
   },
   async scheduled(_controller, env) {
     await env.JOBS.send({ type: "maintenance" });

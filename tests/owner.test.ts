@@ -47,6 +47,13 @@ test("owner console, enforced quotas, support, revocation, suspension and recove
   };
   const admin = await login(email);
   const agency = (path: string, body?: object) => call(path, body, admin);
+  assert.equal((await call("data?view=owner")).status, 401);
+  const consoleSession = await (await agency("data?view=owner")).json();
+  assert.equal(consoleSession.ownerOnly, true);
+  assert.equal(consoleSession.user.id, "owner");
+  assert.equal(consoleSession.products, undefined);
+  assert.equal(consoleSession.sales, undefined);
+  assert.ok(Array.isArray((await (await agency("data")).json()).products));
   const secret = "sk_test_" + randomUUID();
   assert.equal(
     (
@@ -86,6 +93,25 @@ test("owner console, enforced quotas, support, revocation, suspension and recove
   const { tenants } = await (await agency("owner/overview")).json();
   const tenant = tenants.find((v: any) => v.slug === "counter");
   const staff = await login(shop);
+  const directory = await (
+    await agency("owner/overview?section=directory")
+  ).json();
+  assert.equal(directory.counts, undefined);
+  assert.deepEqual(
+    directory.tenants.find((t: any) => t.id === tenant.id),
+    {
+      id: tenant.id,
+      name: "Counter",
+    },
+  );
+  const store = await (await call("data?view=owner", undefined, staff)).json();
+  assert.equal(store.tenant.id, tenant.id);
+  assert.equal(store.ownerOnly, undefined);
+  assert.ok(Array.isArray(store.products));
+  assert.equal(
+    (await call("owner/overview?section=directory", undefined, staff)).status,
+    403,
+  );
   assert.equal((await call("owner/overview", undefined, staff)).status, 403);
   assert.equal((await call("agency", undefined, staff)).status, 403);
   const roster = await (
@@ -128,6 +154,9 @@ test("owner console, enforced quotas, support, revocation, suspension and recove
   );
   assert.equal(attempts.filter((r) => r.ok).length, 1);
   assert.equal((await agency("owner/support", { id: tenant.id })).status, 200);
+  const support = await (await agency("data?view=owner")).json();
+  assert.equal(support.tenant.id, tenant.id);
+  assert.equal(support.ownerOnly, undefined);
   assert.equal((await (await agency("data")).json()).tenant.id, tenant.id);
   assert.equal((await agency("owner/overview")).status, 403);
   assert.equal(

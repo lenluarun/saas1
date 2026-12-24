@@ -20,7 +20,7 @@ import {
   ScanLine,
   Menu,
 } from "lucide-react";
-import { api } from "../offline";
+import { api, loadApi } from "../offline";
 import { QR } from "./Receipts";
 import "@fontsource/barlow-condensed/latin-800.css";
 import "@fontsource/barlow-condensed/latin-900.css";
@@ -210,7 +210,15 @@ function EventList({ events }: { events: Show[] }) {
     </section>
   );
 }
-function Home({ events, retry }: { events: Show[]; retry?: () => void }) {
+function Home({
+  events,
+  loading,
+  retry,
+}: {
+  events: Show[];
+  loading: boolean;
+  retry?: () => void;
+}) {
   const feature = events.find((e) => e.cover === "design") || events[0];
   return (
     <>
@@ -270,7 +278,14 @@ function Home({ events, retry }: { events: Show[]; retry?: () => void }) {
           )}
         </div>
       </section>
-      {retry ? (
+      {loading ? (
+        <section className="businessstrip" role="status" id="programme">
+          <div className="stripstar">
+            <Asterisk size={32} />
+          </div>
+          <p>Loading programme…</p>
+        </section>
+      ) : retry ? (
         <section className="businessstrip" role="status" id="programme">
           <div className="stripstar">
             <Asterisk size={32} />
@@ -976,20 +991,23 @@ function Claim({
   );
 }
 export function Programme() {
+  const [, route, tenant, id] = location.pathname.split("/");
+  const home = !route || route === "events";
   const [events, V] = useState<Show[]>([]),
     [account, A] = useState<Buyer | null>(null),
     [demo, D] = useState(false),
     [loaded, L] = useState(false),
     [error, E] = useState("");
   const load = async () => {
+    E("");
     try {
       const [programme, profile] = await Promise.all([
-        api("/portal/programme"),
-        api("/portal/account"),
+        loadApi("/portal/programme"),
+        home ? null : loadApi("/portal/account"),
       ]);
       V(programme.events);
-      A(profile.account);
-      D(profile.demo);
+      A(profile?.account ?? null);
+      D(programme.demo);
       L(true);
       E("");
     } catch (err) {
@@ -1011,14 +1029,17 @@ export function Programme() {
     const t = setInterval(beat, 20000);
     return () => clearInterval(t);
   }, [account?.id]);
-  const [, route, tenant, id] = location.pathname.split("/"),
-    event = events.find((e) => e.tenant_id === tenant && e.id === id);
+  const event = events.find((e) => e.tenant_id === tenant && e.id === id);
   return (
     <main className="press">
       <div className="pressframe">
         <Nav />
-        {error && !route ? (
-          <Home events={[]} retry={load} />
+        {home ? (
+          <Home
+            events={events}
+            loading={!loaded && !error}
+            retry={error ? load : undefined}
+          />
         ) : error ? (
           <div className="press-empty">
             <p>{error}</p>
@@ -1050,7 +1071,7 @@ export function Programme() {
             </div>
           )
         ) : (
-          <Home events={events} />
+          <Home events={events} loading={false} />
         )}
         <footer className="pressfoot">
           <a href="/" className="footlogo">

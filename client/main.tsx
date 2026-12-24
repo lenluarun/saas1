@@ -58,9 +58,11 @@ import {
   action,
   api,
   forget,
+  loadApi,
   pending,
   recalled,
   remember,
+  scope,
   sync,
 } from "./offline";
 import { Workspace, initial, Loading, Mark, Modal, Thumb, useWS } from "./ui";
@@ -80,6 +82,11 @@ const Owner = React.lazy(() => import("./pages/Owner"));
 const Security = React.lazy(() => import("./pages/Security"));
 const Website = React.lazy(() => import("./pages/Website"));
 const ownerPath = location.pathname.split("/")[1] === "owner";
+// The branding editor can open store tools, so it needs the full snapshot.
+const startupPath =
+  ownerPath && location.pathname.split("/")[2] !== "branding"
+    ? "/data?view=owner"
+    : "/data";
 const aliases: Record<string, Page> = {
   "/inventory": "Inventory",
   "/orders": "Orders",
@@ -192,12 +199,14 @@ function Login({
   demo,
   onLogin,
   unavailable,
+  checking,
   brand,
 }: {
   setup: boolean;
   demo: boolean;
   onLogin: () => Promise<void>;
   unavailable?: boolean;
+  checking?: boolean;
   brand?: any;
 }) {
   const ownerPortal = ownerPath;
@@ -241,7 +250,7 @@ function Login({
           className="form"
           onSubmit={async (e) => {
             e.preventDefault();
-            if (unavailable) return;
+            if (unavailable || checking) return;
             const f = Object.fromEntries(new FormData(e.currentTarget));
             B(true);
             try {
@@ -338,8 +347,17 @@ function Login({
               {error}
             </p>
           )}
-          <button className="btn primary" disabled={busy || unavailable}>
-            {busy ? "Please wait…" : setup ? "Create owner account" : "Sign in"}{" "}
+          <button
+            className="btn primary"
+            disabled={busy || unavailable || checking}
+          >
+            {busy
+              ? "Please wait…"
+              : checking
+                ? "Checking connection…"
+                : setup
+                  ? "Create owner account"
+                  : "Sign in"}{" "}
             <ArrowRight size={15} />
           </button>
           {demo && !ownerPortal && (
@@ -475,6 +493,7 @@ function Find() {
 }
 function App() {
   const [d, D] = useState<Data | null>(null),
+    [platform, Platform] = useState<Data["user"] | null>(null),
     [page, P] = useState<Page>("Overview"),
     [loading, L] = useState(true),
     [mode, Mode] = useState<any>({ demo: false }),
@@ -554,17 +573,21 @@ function App() {
           Count((await pending(cache)).length);
           return;
         }
-        const config = await api("/mode");
-        Mode(config);
-        if (config.available === false) {
-          D(null);
-          return;
-        }
         let data;
         try {
-          data = await api("/data");
+          data = await loadApi(startupPath);
         } catch (err) {
           if ((err as any).status !== 401) throw err;
+          // Only signed-out visitors need setup, demo and login branding.
+          // Display the form while checking the service, preserving typed input.
+          D(null);
+          Mode({ checking: true });
+          L(false);
+          const config = await loadApi("/mode", 8000).catch(() => ({
+            available: false,
+          }));
+          Mode(config);
+          if (config.available === false) return;
           if (
             auto &&
             location.pathname === "/owner" &&
@@ -572,15 +595,23 @@ function App() {
             !sessionStorage.getItem("tm.logout")
           ) {
             await api("/demo", {});
-            data = await api("/data");
+            data = await loadApi(startupPath);
           } else {
-            D(null);
             return;
           }
         }
+        if (data.ownerOnly) {
+          // Never replace the offline store snapshot with a partial response.
+          sessionStorage.setItem("tm.scope", scope(data));
+          Platform(data.user);
+          void sync(data).catch(() =>
+            notice("Could not sync offline changes."),
+          );
+          return;
+        }
         if ((await pending(data)).length) {
           await sync(data);
-          data = await api("/data");
+          data = await loadApi("/data");
         }
         await install(data, true);
       } catch (err) {
@@ -589,7 +620,7 @@ function App() {
         L(false);
       }
     },
-    [install],
+    [install, notice],
   );
   useEffect(() => {
     boot(true);
@@ -669,10 +700,17 @@ function App() {
     };
   }, [refresh, notice]);
   useEffect(() => {
-    if (!d || !online || (d.user as any).support) return;
-    const beat = () => api("/presence", {}).catch(() => {});
+    if ((!d && !platform) || !online || (d?.user as any)?.support) return;
+    const beat = () =>
+      api("/presence", {}).catch((e) => {
+        if (platform && (e.status === 401 || e.status === 403)) {
+          Platform(null);
+          void forget();
+        }
+      });
     void beat();
     const interval = window.setInterval(beat, 20000);
+    if (platform) return () => clearInterval(interval);
     const source = new EventSource("/api/live");
     let timeout = 0;
     source.onmessage = () => {
@@ -684,7 +722,7 @@ function App() {
       source.close();
       clearTimeout(timeout);
     };
-  }, [d?.tenant.id, d?.user.id, online, refresh]);
+  }, [d?.tenant.id, d?.user.id, platform, online, refresh]);
   useEffect(() => {
     if (d && !pages(d).includes(page)) P(landing(d));
   }, [d, page]);
@@ -727,6 +765,7 @@ function App() {
       location.hash = "";
       current.current = null;
       D(null);
+      Platform(null);
       M(null);
       W(false);
     } catch (e) {
@@ -734,6 +773,16 @@ function App() {
     }
   };
   if (loading) return <Loading />;
+  if (platform)
+    return (
+      <React.Suspense fallback={<Loading />}>
+        <Owner
+          user={platform}
+          toggle={() => Theme(theme === "light" ? "dark" : "light")}
+          logout={logout}
+        />
+      </React.Suspense>
+    );
   if (!d)
     return error ? (
       <main className="public">
@@ -749,6 +798,7 @@ function App() {
         demo={mode.demo}
         brand={mode.brand}
         unavailable={mode.available === false}
+        checking={mode.checking}
         onLogin={() => boot(false)}
       />
     );

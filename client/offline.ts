@@ -6,8 +6,9 @@ const db = openDB("tillmark-device-v1", 1, {
     for (const k of ["state", "queue", "manifests"]) db.createObjectStore(k);
   },
 });
-export async function api(path: string, body?: unknown) {
+export async function api(path: string, body?: unknown, signal?: AbortSignal) {
   const res = await fetch("/api" + path, {
+    signal,
     method: body === undefined ? "GET" : "POST",
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -19,6 +20,22 @@ export async function api(path: string, body?: unknown) {
       status: res.status,
     });
   return data;
+}
+// Bound startup reads, including a stalled response body. Never retry a write.
+export async function loadApi(path: string, timeout = 12000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try {
+    return await api(path, undefined, controller.signal);
+  } catch (error) {
+    if (controller.signal.aborted)
+      throw Error("The server took too long to respond. Please try again.");
+    if (error instanceof SyntaxError)
+      throw Error("The service is temporarily unavailable. Please try again.");
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 export const scope = (d: Data) => d.tenant.id + "/" + d.user.id;
 export async function remember(d: Data) {
