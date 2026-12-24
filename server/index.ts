@@ -83,27 +83,43 @@ app.post(
 );
 // Database connectivity and account readiness are separate signals. Keep
 // /ready as the release gate, even when the public catalogue is available.
-app.get(["/health/database", "/health/ready"], async (req, res) => {
-  res.set("Cache-Control", "no-store");
-  try {
-    await database().client.connect();
-    await Promise.all([query.ping(), checkSessions()]);
-    if (process.env.NODE_ENV === "production" && req.path === "/health/ready") {
-      if (!(await hasVerifiedDatabase(database()))) {
-        console.error("Readiness failed", "unverified_database");
-        return res.set("Retry-After", "15").sendStatus(503);
+app.get("/health/database", health("database"));
+app.get("/health/public", health("public"));
+app.get("/health/ready", health("ready"));
+
+// Bind the check to the matched route. Express also accepts a trailing slash.
+function health(scope: "database" | "public" | "ready") {
+  return async (_req: Request, res: Response) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      await database().client.connect();
+      await Promise.all([query.ping(), checkSessions()]);
+      if (process.env.NODE_ENV === "production" && scope !== "database") {
+        if (!(await hasVerifiedDatabase(database()))) {
+          console.error("Readiness failed", "unverified_database");
+          return res.set("Retry-After", "15").sendStatus(503);
+        }
+        if (scope === "ready" && !(await hasActivePlatformOwner(database()))) {
+          console.error("Readiness failed", "platform_owner_unavailable");
+          return res.set("Retry-After", "15").sendStatus(503);
+        }
       }
-      if (!(await hasActivePlatformOwner(database()))) {
-        console.error("Readiness failed", "platform_owner_unavailable");
-        return res.set("Retry-After", "15").sendStatus(503);
+      if (scope !== "database") {
+        // No public event is a valid state. Verify read access without returning data.
+        const projection = { _id: 1 };
+        await Promise.all(
+          ["plans", "event_listings"].map((name) =>
+            database().collection(name).findOne({}, { projection }),
+          ),
+        );
       }
+      res.sendStatus(200);
+    } catch (error) {
+      console.error("Readiness failed", databaseFailure(error));
+      res.set("Retry-After", "2").sendStatus(503);
     }
-    res.sendStatus(200);
-  } catch (error) {
-    console.error("Readiness failed", databaseFailure(error));
-    res.set("Retry-After", "2").sendStatus(503);
-  }
-});
+  };
+}
 app.post(
   "/webhooks/bookings/stripe",
   express.raw({ type: "application/json", limit: "256kb" }),

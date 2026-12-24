@@ -137,10 +137,12 @@ try {
     true,
   );
   mode.resolve();
-  await page.getByRole("button", { name: "Check connection" }).waitFor();
+  await page.getByRole("button", { name: "Check again" }).waitFor();
+  await page.getByRole("link", { name: "Back to homepage" }).waitFor();
+  assert.equal(await page.locator('a[href="/forgot"]').count(), 0);
   assert.equal(await page.locator("input[name=password]").isDisabled(), true);
   await page.unroute("**/api/mode");
-  await page.getByRole("button", { name: "Check connection" }).click();
+  await page.getByRole("button", { name: "Check again" }).click();
   console.log("Programme and login recovery passed");
   await page.fill("input[name=email]", email);
   await page.fill("input[name=password]", password);

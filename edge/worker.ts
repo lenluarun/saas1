@@ -89,6 +89,7 @@ const api = (env: Env) => env.API.getByName("lenlu", { locationHint: "apac" });
 const startupDeadlines = new Map([
   ["/health/ready", 10000],
   ["/health/database", 10000],
+  ["/health/public", 10000],
   // Allow the driver its eight-second server selection window before the
   // sign-in form declares an outage.
   ["/api/mode", 11000],

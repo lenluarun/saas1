@@ -240,10 +240,14 @@ function Login({
         </p>
         {unavailable && (
           <div role="status" className="login-outage">
-            <p>Sign-in is temporarily unavailable. Please try again shortly.</p>
+            <p>
+              Sign-in is temporarily unavailable. You don’t need to reset your
+              password or create a new account.
+            </p>
             <button className="btn" type="button" onClick={onLogin}>
-              Check connection
+              Check again
             </button>
+            <a href="/">Back to homepage</a>
           </div>
         )}
         <form
@@ -336,10 +340,11 @@ function Login({
                     type="checkbox"
                     style={{ width: 16, height: 16 }}
                     name="remember"
+                    disabled={unavailable}
                   />{" "}
                   Remember me for 30 days
                 </label>{" "}
-                <a href="/forgot">Forgot password?</a>
+                {!unavailable && <a href="/forgot">Forgot password?</a>}
               </div>
             </>
           )}
@@ -396,7 +401,7 @@ function Login({
             </button>
           )}
         </form>
-        {!setup && (
+        {!setup && !unavailable && (
           <div className="actions wrap mt">
             <a href="/signup" className="textbtn">
               Create business account

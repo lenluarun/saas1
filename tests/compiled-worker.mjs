@@ -56,6 +56,7 @@ try {
   const unverified = await call("/health/ready");
   assert.equal(unverified.status, 503);
   assert.equal(unverified.headers.get("retry-after"), "1");
+  assert.equal((await call("/health/public")).status, 503);
   assert.deepEqual(await db.listCollections().toArray(), []);
   assert.equal((await call("/api/data")).status, 401);
   const tenant = {
@@ -78,6 +79,11 @@ try {
   await new Promise((resolve) => setTimeout(resolve, 1100));
   const missing = await call("/health/ready");
   assert.equal(missing.status, 503);
+  assert.equal((await call("/health/ready/")).status, 503);
+  const catalogue = await call("/health/public");
+  assert.equal(catalogue.status, 200);
+  assert.equal(catalogue.headers.get("cache-control"), "no-store");
+  assert.equal(await catalogue.text(), "OK");
   assert.equal(missing.headers.get("cache-control"), "no-store");
   assert.equal((await call("/health/database")).status, 200);
   assert.equal((await call("/api/public/plans")).status, 200);
