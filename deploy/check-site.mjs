@@ -7,6 +7,14 @@ if (
   (origin.protocol !== "https:" && origin.hostname !== "127.0.0.1")
 )
   throw Error("Expected an HTTPS site origin");
+const args = process.argv.slice(2);
+const publicOnly = args.length === 1 && args[0] === "--public";
+if (args.length && !publicOnly)
+  throw Error("Usage: npm run site:check [-- --public]");
+if (publicOnly)
+  console.log(
+    "Public checks only. Staff sign-in and full readiness are excluded.",
+  );
 const scripts = new Set();
 async function check(path, expected, validate) {
   let status;
@@ -25,8 +33,10 @@ async function check(path, expected, validate) {
   }
 }
 const isReady = async (r) => (await r.text()).trim() === "OK";
-for (const path of ["/health/database", "/health/ready"])
-  await check(path, 200, isReady);
+for (const scope of publicOnly
+  ? ["database", "public"]
+  : ["database", "public", "ready"])
+  await check("/health/" + scope, 200, isReady);
 for (const path of [
   "/",
   "/owner",
@@ -34,6 +44,7 @@ for (const path of [
   "/staff",
   "/events",
   "/pricing/monthly",
+  "/pricing/yearly",
 ]) {
   await check(path, 200, async (r) => {
     const html = await r.text();
@@ -51,7 +62,11 @@ for (const path of scripts)
   );
 await check("/api/mode", 200, async (r) => {
   const m = await r.json();
-  return m.demo === false && m.setup === false && m.available !== false;
+  return (
+    m.demo === false &&
+    m.setup === false &&
+    (publicOnly || m.available !== false)
+  );
 });
 await check(
   "/api/data?view=owner",
