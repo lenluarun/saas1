@@ -625,7 +625,7 @@ export function bookingRoutes() {
       const [event] = await q.lockEvent(v.event, true);
       if (!event || !event.published || +new Date(event.ends_at) <= Date.now())
         throw Error("Event is unavailable");
-      const tier = event.tiers.find((x: any) => x.name === v.tier);
+      const tier = event.tiers?.find((x: any) => x.name === v.tier);
       if (!tier) throw Error("Unknown pass type");
       if (v.answers && v.answers.length !== v.quantity)
         throw Error("Complete a form for each ticket");

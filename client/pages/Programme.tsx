@@ -96,7 +96,7 @@ const cash = (c: number, cur: string) =>
     minimumFractionDigits: c % 100 ? 2 : 0,
   }).format(c / 100);
 const date = (s: string, opts: Intl.DateTimeFormatOptions) =>
-  new Date(s).toLocaleDateString("en-GB", opts);
+  s ? new Date(s).toLocaleDateString("en-GB", opts) : "—";
 const eventLink = (e: Show) =>
   e.slug
     ? "/e/" + e.slug
@@ -109,7 +109,7 @@ const buyerHome = (a: Buyer) =>
 const cover = (e: Show) =>
   /^(https:\/\/|data:image\/|\/media\/)/.test(e.cover)
     ? e.cover
-    : "/programme/" + e.cover + ".jpg";
+    : "/programme/" + (e.cover || "hall") + ".jpg";
 export function Nav() {
   const [open, O] = useState(false);
   return (
@@ -212,16 +212,20 @@ function EventList({ events }: { events: Show[] }) {
             </div>
             <div className="eventprice">
               <small>
-                {e.tiers.every((t) => t.available === 0)
-                  ? "Sold out"
-                  : e.tiers.every((t) => t.available != null)
-                    ? e.tiers.reduce((n, t) => n + (t.available ?? 0), 0) +
-                      " left · from"
-                    : "From"}
+                {!e.tiers.length
+                  ? "Booking closed"
+                  : e.tiers.every((t) => t.available === 0)
+                    ? "Sold out"
+                    : e.tiers.every((t) => t.available != null)
+                      ? e.tiers.reduce((n, t) => n + (t.available ?? 0), 0) +
+                        " left · from"
+                      : "From"}
               </small>
-              <b>
-                {cash(Math.min(...e.tiers.map((t) => t.price)), e.currency)}
-              </b>
+              {e.tiers.length > 0 && (
+                <b>
+                  {cash(Math.min(...e.tiers.map((t) => t.price)), e.currency)}
+                </b>
+              )}
             </div>
             <img src={cover(e)} loading="lazy" alt="" />
             <span className="rowarrow">
@@ -1438,7 +1442,14 @@ export function Programme() {
             events={events}
           />
         ) : route === "event" || route === "e" ? (
-          event ? (
+          event && !event.tiers.length ? (
+            <section className="press-empty">
+              <h2>{event.name}</h2>
+              <p>{event.description}</p>
+              <p>Booking is closed.</p>
+              <a href="/#programme">Return to the programme</a>
+            </section>
+          ) : event ? (
             <Detail event={event} account={account} onAuth={load} demo={demo} />
           ) : (
             <div className="press-empty">

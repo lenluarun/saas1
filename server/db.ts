@@ -186,8 +186,9 @@ function inventoryStages() {
 function withInventory(rows: any[]) {
   return rows.map(({ soldRows, heldRows, ...event }) => ({
     ...event,
-    slug: event.slug || eventSlug(event.tenant_id, event.id, event.name),
-    tiers: event.tiers.map((t: any) => {
+    slug: event.slug || eventSlug(event.tenant_id, event.id, event.name || ""),
+    // Older public listings can predate pass setup. Keep them discoverable but closed for sale.
+    tiers: (Array.isArray(event.tiers) ? event.tiers : []).map((t: any) => {
       const sold = soldRows.find((r: any) => r._id === t.name)?.n || 0;
       const held = heldRows.find((r: any) => r._id === t.name)?.n || 0;
       const remaining = Math.max(0, t.capacity - sold - held);
