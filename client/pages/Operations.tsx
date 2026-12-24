@@ -1451,8 +1451,12 @@ export function Events() {
     <>
       <Head
         title="Events"
-        sub="Manage passes, venue capacity and live attendance."
+        sub="New events are private. Publish them in the booking office to show them on the homepage."
       >
+        <button className="btn" onClick={() => go("Booking office")}>
+          <Ticket size={15} />
+          Booking office
+        </button>
         <button
           className="btn"
           onClick={() => {

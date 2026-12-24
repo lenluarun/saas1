@@ -29,10 +29,11 @@ app.get("/{*path}", (_req, res) =>
 );
 const server = app.listen(0, "127.0.0.1");
 await once(server, "listening");
-const page = await browser.newPage({
+const ownerContext = await browser.newContext({
   baseURL: "http://127.0.0.1:" + (server.address() as any).port,
   viewport: { width: 1280, height: 850 },
 });
+const page = await ownerContext.newPage();
 async function waitForSync(check: () => Promise<boolean>) {
   const deadline = Date.now() + 30000;
   while (!(await check())) {
@@ -89,7 +90,7 @@ try {
     monthly: 0,
     annual: 0,
     trialDays: 10,
-    features: { retail: true },
+    features: { retail: true, events: true },
     limits: { products: 2500 },
   });
   await page
@@ -156,6 +157,30 @@ try {
   );
   await page.getByLabel("Switch theme").click();
   await page.waitForSelector("html[data-theme=dark]");
+  const pricing = await ownerContext.newPage();
+  await pricing.goto("/pricing");
+  const growth = pricing
+    .locator(".pricing-grid section")
+    .filter({ hasText: "Growth" });
+  await growth.getByText(/Event tickets/).waitFor();
+  await page.goto("/owner/subscriptions");
+  await page.getByLabel("Plan", { exact: true }).selectOption("Growth");
+  await page.getByLabel("monthly price").fill("125.50");
+  await page.getByLabel("annual price").fill("1250");
+  await page.getByLabel("Maximum events").fill("7");
+  await page.getByRole("checkbox", { name: "events" }).uncheck();
+  await page.getByRole("button", { name: "Save plan" }).click();
+  await growth
+    .locator(".plan-price")
+    .getByText(/₹125\.50/, { exact: false })
+    .waitFor({ timeout: 5000 });
+  assert.match(await growth.innerText(), /₹1,250 \/ year/);
+  assert.doesNotMatch(await growth.innerText(), /Event tickets/);
+  const saved = await db.collection("plans").findOne({ name: "Growth" });
+  assert.equal(saved?.features.events, false);
+  assert.equal(saved?.limits.events, 7);
+  await pricing.close();
+  console.log("Live pricing and independent event limits and features passed");
   await page.goto("/owner/businesses");
   await page.getByText("Add business").click();
   for (const [key, value] of Object.entries({
@@ -743,6 +768,30 @@ try {
   await dialog.getByLabel("Required").check();
   await dialog.getByRole("button", { name: "Create event" }).click();
   const card = shop.locator("section.card").filter({ hasText: "Winter Open" });
+  await card.waitFor();
+  const isListed = async () => {
+    const response = await shop.request.get("/api/portal/programme");
+    assert.equal(response.status(), 200);
+    return (await response.json()).events.some(
+      (e: { name: string }) => e.name === "Winter Open",
+    );
+  };
+  assert.equal(await isListed(), false);
+  await shop
+    .locator(".pagehead")
+    .getByRole("button", { name: "Booking office" })
+    .click();
+  await shop.getByRole("button", { name: "Edit listing" }).click();
+  await dialog.getByLabel("Publish on the booking website").check();
+  await dialog.getByRole("button", { name: "Save listing" }).click();
+  await shop
+    .locator(".listrow")
+    .getByText(/Published/)
+    .waitFor();
+  assert.equal(await isListed(), true);
+  await phone.goto("/");
+  await phone.locator(".eventrow").getByText("Winter Open").waitFor();
+  await shop.goto("/events/manage");
   await card.getByText("Issue ticket").click();
   await dialog.getByLabel("Ticket holder").fill("Pat Lee");
   await dialog.getByLabel("Meal").selectOption("Vegetarian");
@@ -756,10 +805,15 @@ try {
   await card.getByText("Delete event").click();
   await dialog.getByRole("button", { name: "Delete event" }).click();
   await card.waitFor({ state: "detached" });
+  assert.equal(await isListed(), false);
   await shop.getByRole("button", { name: "Deleted events" }).click();
   await card.getByText("Restore event").click();
   await dialog.getByRole("button", { name: "Restore event" }).click();
   await card.waitFor({ state: "detached" });
+  assert.equal(await isListed(), false);
+  console.log(
+    "Private event, publication, mobile homepage, deletion and private restoration passed",
+  );
   await phone.goto("/pass/" + ticket.token);
   await phone.getByText(ticket.number).waitFor();
   assert.equal(await phone.getByText("Vegetarian").count(), 0);
