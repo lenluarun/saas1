@@ -1,0 +1,19 @@
+# Recovering a verified installation
+
+## Diagnose without writing
+
+1. Use a read-only database identity and a full private connection string. Confirm the intended cluster and database against the Worker configuration, then run `npm run db:check`. Check for the expected installation marker, an active platform owner, and the original document link. If any staff survive, preserve them. This procedure only handles a completely empty directory.
+2. Keep public routes independent of staff credentials. Keep the production release gate disabled. Check the last successful login, audit trail, Atlas activity, available backups and database access history. A missing document, an active session or an email in a log cannot establish a person's identity or permissions.
+3. Preserve the remaining database and signing key before any changes. Investigate unexpected access, revoke compromised access if separately authorized, and limit the runtime database identity to the application database. Use separate, restricted administration credentials. Verify that a backup can be restored in isolation.
+4. Prefer restoring the original staff collection into a separate staging database and reconciling identities, roles, tenant links, two-factor enrollment and stale grants. If no backup exists, the original credentials cannot be retrieved. New access requires independently verified owners and separate authorization.
+
+## Rehearse owner reissuance on staging
+
+The administrative command runs outside the web server, Worker and release pipeline. It has no public endpoint. It supports a verified **fresh** installation with no staff, no migration record and an active platform tenant. Imported installations require separate reconciliation.
+
+1. Set `MONGODB_URI` and `MONGODB_DB` explicitly for staging, plus `INITIAL_OWNER_ID` from the verified installation record. The identifier is a consistency check. Obtain ownership approval independently.
+2. Set `RECOVERY_ROSTER` to a private file outside the checkout, mode 0600. Use a JSON array with exactly one approved owner per active, unexpired tenant. Each object requires `tenant_id`, `name` and `email`. Only the platform entry accepts an optional `username`. Never include passwords or role flags. Keep these values out of chat, source control and CI logs.
+3. Run `npm run db:recover-owners` for a read-only validation. It does not issue credentials. Review the roster, tenant count and all preflight findings. Resolve missing indexes on the staged copy before applying. Schema work is separate from account recovery.
+4. Only after explicit authorization for the target database, quiesce writes, confirm the backup and set `OWNER_FILE` to a new private path outside the checkout. `npm run db:recover-owners -- --apply` is the **write** operation. It generates new credentials and writes the private file before committing. It reuses the recorded platform document ID and gives each business owner only tenant access. One transaction expires prior staff sessions, unused invitations and pending reset grants, inserts the owners and records audit events. It preserves buyer sessions and business records. If the command fails, verify commit status before using or discarding the file. Never distribute the whole file.
+5. Repeat `npm run db:check`. Check owner and business sign-in, denied cross-tenant access and invalidation of old grants. Review linked devices, integrations and API keys. Deliver each credential privately, rotate it and enroll two-factor authentication. Reinvite staff from the verified workspace using the least privileges approved by the owner. Do not infer access from historical logins. Repeat the browser and Worker checks before publishing.
+6. For an application rollback, restore the previous Pages and Worker versions together. Keep new accounts and audit entries intact. A database rollback requires its own approved plan to avoid overwriting intervening transactions.

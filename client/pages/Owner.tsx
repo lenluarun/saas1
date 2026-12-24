@@ -432,7 +432,7 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
             legacy
           ) : tab === "security" ? (
             <Security />
-          ) : !data ? (
+          ) : !data && !(tab === "users" && record) ? (
             !overviewError && <p role="status">Loading platform records…</p>
           ) : tab === "homepage" ? (
             <HomepageEditor />
@@ -1024,8 +1024,15 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                               {record.fields.map((k: string) => (
                                 <td key={k}>
                                   {k === "tenant_id" ? (
-                                    data.tenants.find((t: any) => t.id === r[k])
-                                      ?.name || r[k]
+                                    data?.tenants.find(
+                                      (t: any) => t.id === r[k],
+                                    )?.name || r[k]
+                                  ) : k === "role" &&
+                                    tab === "users" &&
+                                    r.agency &&
+                                    r.role === "owner" &&
+                                    r.platform_role === "SUPER_ADMIN" ? (
+                                    "Platform owner"
                                   ) : k === "role" &&
                                     tab === "users" &&
                                     r.role !== "owner" &&

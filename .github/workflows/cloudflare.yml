@@ -28,7 +28,6 @@ jobs:
       - run: npm run edge:build
         env:
           PUBLIC_BASE_URL: https://bm.lenlu.me
-          INITIAL_OWNER_ID: ${{ vars.INITIAL_OWNER_ID }}
           SPLIT_ATLAS_SECRET: ${{ vars.SPLIT_ATLAS_SECRET }}
           ENABLE_R2: ${{ vars.ENABLE_R2 }}
       - name: Test the compiled Worker against the isolated replica set
@@ -63,5 +62,5 @@ jobs:
         run: npx cf deploy --prebuilt
       - name: Check release
         run: |
-          curl -fsS --retry 5 --retry-all-errors https://bm.lenlu.me/health/ready | grep -x OK
-          curl -fsS https://bm.lenlu.me/api/mode | jq -e '.demo == false and .setup == false and .available != false'
+          curl -fsS --max-time 15 --retry 5 --retry-all-errors https://bm.lenlu.me/health/ready | grep -x OK
+          npm run site:check
