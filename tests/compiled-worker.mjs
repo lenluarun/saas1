@@ -1,6 +1,6 @@
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { MongoClient } from "mongodb";
-import { randomUUID, randomBytes, createHash } from "node:crypto";
+import { MongoClient, ObjectId } from "mongodb";
+import { randomUUID, randomBytes, createHash, scryptSync } from "node:crypto";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 // Test only the local replica. Never load a deployment URI or production key.
@@ -45,23 +45,108 @@ const mf = new Miniflare(
 try {
   const call = (path, options) =>
     mf.dispatchFetch("https://example.invalid" + path, options);
-  const health = await call("/health/ready");
-  console.log(
-    "Worker health",
-    health.status,
-    (await health.text()).slice(0, 180),
-  );
-  assert.equal(health.status, 200);
+  const post = (path, body, cookie = "") =>
+    call(path, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify(body),
+    });
+  // EDGE_LOCAL allows the loopback URI, but must not bypass production checks.
+  assert.equal((await call("/health/database")).status, 200);
+  const unverified = await call("/health/ready");
+  assert.equal(unverified.status, 503);
+  assert.equal(unverified.headers.get("retry-after"), "1");
+  assert.deepEqual(await db.listCollections().toArray(), []);
   assert.equal((await call("/api/data")).status, 401);
-  await db.collection("tenants").insertOne({
+  const tenant = {
     id,
     status: "active",
     plan: "Starter",
+    name: "Local shop",
+    brand: { currency: "INR" },
     features: { events: true, retail: true, commerce: true },
-  });
+  };
   await db
-    .collection("staff")
-    .insertOne({ tenant_id: id, id: "qa", role: "owner", department: "all" });
+    .collection("tenants")
+    .insertMany([tenant, { ...tenant, id: "platform", name: "Test platform" }]);
+  const ownerId = new ObjectId();
+  await db.collection("installation").insertOne({
+    kind: "fresh",
+    state: "verified",
+    owner: ownerId,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  const missing = await call("/health/ready");
+  assert.equal(missing.status, 503);
+  assert.equal(missing.headers.get("cache-control"), "no-store");
+  assert.equal((await call("/health/database")).status, 200);
+  assert.equal((await call("/api/public/plans")).status, 200);
+  assert.deepEqual(await (await call("/api/mode")).json(), {
+    demo: false,
+    setup: false,
+    brand: null,
+    available: false,
+  });
+  assert.equal((await post("/api/login", {})).status, 503);
+  assert.equal((await post("/api/setup", {})).status, 404);
+  for (const col of ["staff", "sessions", "login_history", "limits"])
+    assert.equal(await db.collection(col).countDocuments(), 0);
+  const password = randomUUID(),
+    salt = randomBytes(16).toString("hex"),
+    hash = salt + ":" + scryptSync(password, salt, 64).toString("hex");
+  await db.collection("staff").insertOne({
+    tenant_id: id,
+    id: "qa",
+    role: "owner",
+    department: "all",
+    email: "Employee@example.invalid",
+    password: hash,
+    agency: false,
+  });
+  assert.equal((await call("/health/ready")).status, 503);
+  await db.collection("staff").insertOne({
+    _id: ownerId,
+    tenant_id: "platform",
+    id: "owner",
+    agency: true,
+    role: "owner",
+    platform_role: "SUPER_ADMIN",
+    department: "all",
+    email: "owner@example.invalid",
+    username: "PrimaryOwner",
+    password: hash,
+  });
+  assert.equal((await call("/health/ready")).status, 200);
+  assert.equal((await (await call("/api/mode")).json()).available, undefined);
+  for (const [email, admin] of [
+    ["primaryowner", true],
+    ["employee@example.invalid", false],
+  ]) {
+    const login = await post("/api/login", { email, password });
+    assert.equal(login.status, 200, await login.text());
+    const cookie = login.headers.get("set-cookie").split(";")[0];
+    const get = (path) => call(path, { headers: { cookie } });
+    const data = await (await get("/api/data?view=owner")).json();
+    assert.equal(data.ownerOnly === true, admin);
+    assert.equal(data.tenant.id, admin ? "platform" : id);
+    const records = await get("/api/owner/records/staff");
+    assert.equal(records.status, admin ? 200 : 403);
+    if (admin) {
+      const directory = await records.json();
+      assert.equal(directory.total, 2);
+      assert.equal(
+        directory.rows.filter((row) => row.platform_role === "SUPER_ADMIN")
+          .length,
+        1,
+      );
+      assert.ok(!JSON.stringify(directory).includes(hash));
+    }
+    assert.equal((await post("/api/logout", {}, cookie)).status, 200);
+    assert.equal((await get("/api/data")).status, 401);
+  }
+  console.log(
+    "Read-only startup, account outage, recovery and isolated sign-ins passed",
+  );
   // A single isolate can serve multiple Durable Object instances. Reusing
   // the first instance's Mongo sockets makes the second one fail readiness.
   const namespace = await mf.getDurableObjectNamespace("API", "lenlu-bm");
@@ -88,7 +173,10 @@ try {
   for (const response of responses) {
     assert.equal(response.status, 200);
     const { events } = await response.json();
-    assert.deepEqual(events.map((e) => e.name), ["Public event"]);
+    assert.deepEqual(
+      events.map((e) => e.name),
+      ["Public event"],
+    );
     assert.deepEqual(events[0].tiers, []);
     assert.match(events[0].slug, /^public-event--[a-f0-9]{12}$/);
   }

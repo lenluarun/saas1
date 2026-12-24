@@ -71,7 +71,7 @@ owner.use("/organizers/:tenant/agreements", agreements());
 owner.use("/organizers/:tenant", eventOffice());
 const resources: Record<string, string> = {
   notifications: "email message created_at",
-  staff: "tenant_id id name role email department last_login last_seen agency",
+  staff: "tenant_id id name role platform_role email department last_login last_seen agency",
   portal_accounts: "id name email role company last_login last_seen",
   customers: "tenant_id id name email points wallet",
   sales: "tenant_id id reference channel customer total status created_at",

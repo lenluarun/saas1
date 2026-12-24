@@ -210,6 +210,21 @@ try {
   await page.getByText("Save business").click();
   await testShop.getByText(/2 paid Google add-ons/).waitFor();
   console.log("Paid Growth add-ons activated by platform owner");
+  // A failure to resolve the tenant display names must not hide the accounts.
+  await page.route("**/api/owner/overview?*", (route) => route.abort(), {
+    times: 1,
+  });
+  await page.goto("/owner/users");
+  await page.getByRole("alert").waitFor();
+  await page
+    .getByRole("cell", { name: "Platform owner", exact: true })
+    .waitFor();
+  await page.getByRole("cell", { name: "shop@example.invalid" }).waitFor();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("cell", { name: "Test shop" }).waitFor();
+  console.log(
+    "Owner and staff directory remained available during a report outage",
+  );
   const paid = await browser.newPage({
     baseURL: new URL(page.url()).origin,
     viewport: { width: 390, height: 844 },
@@ -284,6 +299,26 @@ try {
     "owner/payments",
     "owner/settings",
     "owner/security",
+    "owner/audit",
+    "owner/notifications",
+    "owner/branches",
+    "owner/branding",
+    "owner/buyers",
+    "owner/customers",
+    "owner/sessions",
+    "owner/history",
+    "owner/sales",
+    "owner/invoices",
+    "owner/checkout",
+    "owner/orders",
+    "owner/products",
+    "owner/returns",
+    "owner/events",
+    "owner/tickets",
+    "owner/bookings",
+    "owner/homepage",
+    "owner/organizers",
+    "owner/jobs",
     "staff",
     "inventory",
     "pos",

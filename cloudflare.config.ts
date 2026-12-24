@@ -36,9 +36,6 @@ export default defineConfig(({ mode }) => ({
       EDGE_LOCAL: bindings.text(mode === "localtest" ? "1" : "0"),
       MONGODB_URI: bindings.secret(),
       QR_SECRET: bindings.secret(),
-      ...(process.env.INITIAL_OWNER_ID
-        ? { INITIAL_OWNER_ID: bindings.text(process.env.INITIAL_OWNER_ID) }
-        : {}),
       ...(process.env.SPLIT_ATLAS_SECRET === "1"
         ? { ATLAS_PASSWORD: bindings.secret() }
         : {}),

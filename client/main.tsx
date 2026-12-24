@@ -584,7 +584,7 @@ function App() {
           D(null);
           Mode({ checking: true });
           L(false);
-          const config = await loadApi("/mode", 8000).catch(() => ({
+          const config = await loadApi("/mode").catch(() => ({
             available: false,
           }));
           Mode(config);
