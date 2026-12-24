@@ -6,7 +6,7 @@
   "scripts": {
     "payments:verify": "tsx server/verify-payments.ts",
     "dev": "tsx server/local.ts",
-    "build": "tsc --noEmit && tsc -p edge && vite build && node server/build-sw.mjs",
+    "build": "tsc --noEmit && tsc -p edge && vite build",
     "start": "tsx server/local.ts --production",
     "test": "tsx --test tests/*.test.ts",
     "db:init": "tsx deploy/migrate.ts --init",
@@ -15,7 +15,7 @@
     "site:check": "node deploy/check-site.mjs",
     "db:prepare": "tsx deploy/prepare-database.ts",
     "migrate": "tsx deploy/migrate.ts",
-    "edge:build": "EDGE_BUILD=1 cf build && EDGE_BUILD=1 node server/build-sw.mjs",
+    "edge:build": "cf build",
     "edge:check": "cf deploy --prebuilt --dry-run",
     "test:worker": "node tests/compiled-worker.mjs",
     "test:browser": "tsx tests/browser.ts && tsx tests/platform-browser.ts"

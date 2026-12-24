@@ -25,11 +25,18 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: CHROME_PATH="$(which google-chrome)" npm run test:browser
-      - run: npm run edge:build
+      - name: Build the Worker with the Cloudflare dashboard command
+        run: npx cf build
         env:
           PUBLIC_BASE_URL: https://bm.lenlu.me
           SPLIT_ATLAS_SECRET: ${{ vars.SPLIT_ATLAS_SECRET }}
           ENABLE_R2: ${{ vars.ENABLE_R2 }}
+      - name: Check Worker and offline assets
+        run: |
+          root=.cloudflare/output/v1/workers/default
+          test -s "$root/bundle/index.js"
+          test -s "$root/assets/index.html"
+          test -s "$root/assets/sw.js"
       - name: Test the compiled Worker against the isolated replica set
         run: npm run test:worker
       - run: npm run edge:check
