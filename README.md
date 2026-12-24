@@ -158,7 +158,7 @@ The client uses React, TypeScript, Tailwind CSS and Vite. The Worker runs the Ex
 | Source | Responsibility |
 | --- | --- |
 | `client/pages/` | Dashboard, register, inventory, packing, events, scanner, receipt studio, reporting and administration |
-| `client/offline.ts`, `server/build-sw.mjs` | Per-operator IndexedDB snapshots and queues, event manifests, versioned offline application shell |
+| `client/offline.ts`, `server/build-sw.ts` | Per-operator IndexedDB snapshots and queues, event manifests, versioned offline application shell |
 | `shared/model.ts` | Domain types, role navigation, tax, promotion and payment calculations |
 | `server/schema.ts`, `server/db.ts` | MongoDB validation, tenant filters, indexes, connection handling and transactions |
 | `server/operations.ts`, `server/stock.ts`, `server/invoices.ts` | Authorized commands, stock movements, sales, packing, admissions and invoice sequencing |
