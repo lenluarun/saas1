@@ -20,6 +20,11 @@ FetchContent_MakeAvailable(zxing)
 qt_standard_project_setup()
 qt_add_executable(LenluBM main.cpp)
 target_link_libraries(LenluBM PRIVATE Qt6::Widgets Qt6::Network Qt6::Svg Qt6::Multimedia ZXing::ZXing)
+if(IOS)
+  # Use AVFoundation for the native camera. The static Qt SDK's default
+  # FFmpeg plugin requires external libav archives that aren't in the kit.
+  qt_import_plugins(LenluBM INCLUDE_BY_TYPE multimedia Qt6::QDarwinMediaPlugin)
+endif()
 target_compile_definitions(LenluBM PRIVATE BM_VERSION="${PROJECT_VERSION}")
 if(MSVC)
   target_compile_options(LenluBM PRIVATE /utf-8)
