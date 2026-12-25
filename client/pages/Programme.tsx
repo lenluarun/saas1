@@ -25,6 +25,7 @@ import { QR } from "./Receipts";
 import "@fontsource/barlow-condensed/latin-800.css";
 import "@fontsource/barlow-condensed/latin-900.css";
 import "../programme.css";
+import { Landing } from "./Landing";
 type Tier = {
   available?: number;
   remaining?: number;
@@ -132,11 +133,12 @@ export function Nav() {
         <Menu />
       </button>
       <nav className={open ? "open" : ""}>
-        <a href="/#programme">Programme</a>
+        <a href="/events">Events</a>
         <a href="/pricing">Pricing</a>
         <a href="/business">Business desk</a>
         <a href="/tickets">My tickets</a>
-        <a href="/signup">Business &amp; staff signup</a>
+        <a href="/staff">Sign in</a>
+        <a href="/signup" className="landing-start">Get started</a>
       </nav>
     </header>
   );
@@ -380,6 +382,11 @@ function Home({
   return (
     <>
       <Promotions items={promotions} placement="top" />
+      {location.pathname === "/" ? (
+        <Landing content={content} feature={feature ? {
+          name:feature.name, href:eventLink(feature), image:cover(feature)
+        } : undefined}/>
+      ) : (
       <section
         className="posterhero"
         data-theme={feature?.theme || "classic"}
@@ -460,6 +467,7 @@ function Home({
           )}
         </div>
       </section>
+      )}
       {loading ? (
         <section className="businessstrip" role="status" id="programme">
           <div className="stripstar">
@@ -1626,6 +1634,8 @@ export function PublicFooter() {
       </a>
       <div>
         <a href="/features">Features</a>
+        <a href="/pricing/custom">Custom pricing</a>
+        <a href="/join">Join as staff</a>
         <a href="/pricing">Pricing</a>
         <a href="/help">Help</a>
         <a href="/business">Business desk</a>

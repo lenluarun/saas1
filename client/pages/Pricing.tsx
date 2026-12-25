@@ -14,6 +14,7 @@ import {
 import { Nav, PublicFooter } from "./Programme";
 import { googleAllowance, googleExtraPrice } from "../../shared/workspacePlans";
 import "./pricing.css";
+import { PlanFinder } from "./PlanFinder";
 import { useEffect, useState } from "react";
 import { loadApi } from "../offline";
 import { money } from "../../shared/model";
@@ -52,7 +53,9 @@ const rupees = (v: number) => money(v, v % 100 ? 2 : 0, "INR");
 const savings = (p: Plan) =>
   Math.max(0, 12 * (p.monthly || 0) - (p.annual ?? Infinity));
 export function Pricing() {
-  const yearly = location.pathname.split("/")[2] === "yearly";
+  const custom = location.pathname.split("/")[2] === "custom";
+  const yearly = location.pathname.split("/")[2] === "yearly" ||
+    (custom && new URLSearchParams(location.search).get("period")==="yearly");
   const [plans, setPlans] = useState<Plan[]>(),
     [failed, setFailed] = useState(false),
     [attempt, retry] = useState(0);
@@ -115,6 +118,12 @@ export function Pricing() {
       <div className="pressframe">
         <Nav />
         <div className="plans-wrap">
+          {custom && <>
+            <a className="finder-back" href="/pricing">← Compare all plans</a>
+            <h1 className="finder-title">Pricing for your business</h1>
+            <PlanFinder plans={plans} failed={failed} yearly={yearly}/>
+          </>}
+          {!custom && <>
           <header className="plans-heading">
             <div>
               <p className="plans-kicker">Plans &amp; pricing</p>
@@ -142,16 +151,24 @@ export function Pricing() {
               </a>
             </nav>
           </header>
+          <a className="finder-banner" href={"/pricing/custom?period="+(yearly?"yearly":"monthly")}>
+            <div><strong>Need custom pricing?</strong><span>Choose your tools, staff and capacity for a personalised plan.</span></div>
+            <b>Build my plan <ArrowRight size={18}/></b>
+          </a>
+          </>}
           {warning}
+          {!custom && <>
           {!plans && !failed && <p role="status">Loading plans…</p>}
           <div className={"pricing-grid" + (yearly ? " yearly" : "")}>
             {plans?.map((p) => {
               const [description, Icon] = positioning[p.name] || ["", Store];
-              const cost = yearly ? p.annual : p.monthly;
+              const customPlan = p.name === "Custom";
+              const price = yearly ? p.annual : p.monthly;
+              const cost = customPlan && !price ? undefined : price;
               const free = p.name === "Free" && cost === 0;
               const growth = p.name === "Growth";
               const accounts = googleAllowance(p.name);
-              const saved = savings(p);
+              const saved = customPlan && !cost ? 0 : savings(p);
               const included = Object.entries(features).filter(
                 ([k]) => p.features?.[k],
               );
@@ -170,7 +187,7 @@ export function Pricing() {
                         {yearly ? "year" : "month"}
                       </div>
                     ) : (
-                      <strong>Let’s talk</strong>
+                      <strong>{customPlan?"By quote":"Let’s talk"}</strong>
                     )}
                     <div className="plan-benefit">
                       {yearly && saved > 0 ? (
@@ -188,7 +205,7 @@ export function Pricing() {
                   <a
                     className="plan-action"
                     href={
-                      free
+                      customPlan ? "/pricing/custom?period="+(yearly?"yearly":"monthly") : free
                         ? "/signup"
                         : "/contact?plan=" +
                           encodeURIComponent(p.name) +
@@ -199,11 +216,11 @@ export function Pricing() {
                     {free
                       ? "Create a free account"
                       : p.name === "Custom"
-                        ? "Talk to us"
+                        ? "Build my plan"
                         : "Enquire about " + p.name}
                     <ArrowRight size={17} />
                   </a>
-                  <div className="plan-includes">
+                  {customPlan && !cost ? <div className="plan-includes"><p><Check size={16}/>Choose the tools and capacity you need</p><p><Check size={16}/>Request monthly or yearly terms</p></div> : <div className="plan-includes">
                     {included.map(([k, v]) => (
                       <p key={k}>
                         <Check size={16} />
@@ -228,8 +245,8 @@ export function Pricing() {
                         per month
                       </small>
                     )}
-                  </div>
-                  {p.limits && (
+                  </div>}
+                  {p.limits && (!customPlan || !!cost) && (
                     <dl>
                       {limits.map((k) => (
                         <div key={k}>
@@ -264,6 +281,7 @@ export function Pricing() {
             each account. Contact Lenlu Groups to confirm taxes, trial and
             renewal terms.
           </p>
+          </>}
         </div>
         <PublicFooter />
       </div>

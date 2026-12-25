@@ -1,3 +1,4 @@
+import { annualPrice, googleExtraPrice } from "../../shared/workspacePlans";
 import { Agreements } from "./Platform";
 import { checkTaxId } from "../../shared/gst";
 import { Delivery } from "./Delivery";
@@ -25,6 +26,24 @@ import {
 import { api, pending, sync } from "../offline";
 import { CardHead, Empty, Form, Head, initial, useWS } from "../ui";
 import { roleLabels, money, type Tenant } from "../../shared/model";
+function Subscription({tenant:t}: {tenant: Tenant}) {
+  const yearly = t.billing_cycle === "yearly";
+  const base = t.monthly_fee;
+  const discount = t.annual_discount || 0;
+  const extras = t.plan === "Growth" ? (t.google_extras || 0) * googleExtraPrice : 0;
+  return <section className="card compact">
+    <CardHead title={t.contract || t.plan + " plan"} sub={t.name + " · " + (yearly ? "Yearly" : "Monthly") + " billing"}/>
+    <div className="form pad">
+      <h3>{base == null ? "Contact the platform owner for your rate" :
+        money(yearly ? annualPrice(base, discount) : base, 2, "INR") + (yearly ? " per year" : " per month")}</h3>
+      {yearly && base != null && discount > 0 && <p>{discount}% yearly discount · Save {money(12*base - annualPrice(base, discount), 2, "INR")} per year</p>}
+      {extras > 0 && <p>Additional Google accounts cost {money(extras,2,"INR")} per month, billed separately.</p>}
+      {t.expires && <p>Access until {new Date(t.expires).toLocaleDateString("en-IN")}</p>}
+      <p>Need a different rate or more capacity?</p>
+      <a href={"/pricing/custom?period="+(yearly?"yearly":"monthly")} className="btn primary">Request custom pricing</a>
+    </div>
+  </section>;
+}
 export function Settings() {
   const { d, act, modal, refresh, notice } = useWS(),
     [tab, T] = useState(d.user.role === "owner" ? "Branding" : "Team"),
@@ -49,7 +68,7 @@ export function Settings() {
               ...(!(d.user as any).support &&
               (!d.user.department || d.user.department === "all") &&
               !d.user.event_id
-                ? ["Google Workspace", "PDF delivery", "Agreements"]
+                ? ["Google Workspace", "PDF delivery", "Agreements", "My subscription"]
                 : []),
               "Offline sync",
             ]
@@ -64,7 +83,9 @@ export function Settings() {
           </button>
         ))}
       </div>
-      {tab === "Agreements" ? (
+      {tab === "My subscription" ? (
+        <Subscription tenant={d.tenant} />
+      ) : tab === "Agreements" ? (
         <Agreements />
       ) : tab === "PDF delivery" ? (
         <Delivery />

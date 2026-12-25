@@ -1,3 +1,4 @@
+import { matchPlan, work, quantities, type Need } from "../shared/planFinder";
 import { shareOf } from "../shared/returns";
 import { checkTaxId } from "../shared/gst";
 import { delivery, whatsappWebhook } from "./delivery";
@@ -291,6 +292,33 @@ app.post("/api/demo", async (req, res) => {
 app.post("/api/contact", async (req, res) => {
   if (await limited("contact/" + ip(req), 5))
     return res.status(429).json({ error: "Please try later" });
+  if (req.body?.type === "quote") {
+    const count = z.number().int().nonnegative().max(1000000000);
+    const q = z.object({
+      email: z.string().trim().email().max(250),
+      business: z.string().trim().min(1).max(100).regex(/^[^\r\n]+$/),
+      notes: z.string().trim().max(600),
+      services: z.array(z.enum(["events", "retail", "commerce"])).min(1).max(3),
+      counts: z.object({staff: count.min(1), branches: count, events: count,
+        tickets: count, products: count, invoices: count}).strict(),
+      period: z.enum(["monthly", "yearly"]),
+    }).parse(req.body);
+    const need: Need = { services: [...new Set(q.services)], counts: q.counts, period: q.period };
+    const match = matchPlan(await query.find("plans"), need);
+    const fee = need.period === "yearly" ? match?.annual : match?.monthly;
+    const message = [
+      "Custom pricing request · " + q.business,
+      need.services.map((key) => work[key]).join(", "),
+      (Object.keys(quantities) as (keyof typeof quantities)[])
+        .filter((key) => need.counts[key] > 0)
+        .map((key) => quantities[key] + " " + need.counts[key]).join(" · "),
+      need.period === "yearly" ? "Yearly billing" : "Monthly billing",
+      match && fee != null ? "Published match · " + match.name + " ₹" + fee/100 : "Individual quote needed",
+      q.notes,
+    ].filter(Boolean).join("\n");
+    await query.insert("notifications", {email: q.email, message, created_at: new Date()});
+    return res.json({ok:true});
+  }
   const data = z
     .object({
       email: z.string().email().max(250),
