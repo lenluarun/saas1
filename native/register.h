@@ -41,6 +41,10 @@
         if(!found)next.append(Obj{{"product_id",p["id"]},{"qty",amount}});
         quoteCart(next,coupon);
     }
+    QPointer<QComboBox> registerCustomer;
+    static QString itemCode(QString term){
+        term=term.trimmed();return term.startsWith("item:")?term.mid(5).trimmed():term;
+    }
     void sale(){
         auto countPending=pendingSales().size();
         if(countPending)label(body,number(countPending)+" pending sale(s) · Refresh to synchronize.","muted");
@@ -82,15 +86,30 @@
             QString(dark()?"#282a24":"#fffefa")+";border:1px solid "+(dark()?"#babfb2":"#262823")+"} QListWidget::item:selected{background:#ffe137;color:#151613}");
         left->addWidget(list);
         auto *add=button(filters,"Add to cart",[=]{
+            auto raw=query->text().trimmed();
+            if(!list->currentItem()&&raw.startsWith("tm1.")){
+                api("/loyalty",{{"token",raw}},[=](QJsonValue reply){
+                    auto id=reply["id"].toString();
+                    int i=registerCustomer?registerCustomer->findData(id):-1;
+                    if(i<1){notice("Customer unavailable. Refresh the register.");return;}
+                    registerCustomer->setCurrentIndex(i);customerId=id;mobile.clear();query->clear();
+                    for(auto *e:section->findChildren<QLineEdit*>())if(e->accessibleName()=="Customer mobile")e->clear();
+                    notice("Loyalty account selected.");
+                });return;
+            }
             if(list->currentItem())appendLine(list->currentItem()->data(Qt::UserRole).value<Obj>(),count->text().toDouble());
             else notice("Select a product first.");
         });
         auto fill=[=]{
             list->clear();
+            auto term=itemCode(query->text());
+            int rank=0,best=-1;
             for(QJsonValue v:data["products"].toArray()){
                 Obj p=v.toObject();
                 if(category->currentIndex()&&text(p,"category")!=category->currentText())continue;
-                if(!(text(p,"name")+" "+text(p,"sku")+" "+text(p,"barcode")).contains(query->text().trimmed(),Qt::CaseInsensitive))continue;
+                if(!(text(p,"name")+" "+text(p,"sku")+" "+text(p,"barcode")).contains(term,Qt::CaseInsensitive))continue;
+                int match=text(p,"barcode")==term?3:text(p,"sku")==term?2:text(p,"barcode")==query->text().trimmed()?1:0;
+                if(match>rank){best=list->count();rank=match;}
                 auto *item=new QListWidgetItem(text(p,"name")+"\n"+money(p["price"].toDouble())+"  ·  "+qty(p),list);
                 item->setSizeHint(QSize(tile,162));item->setData(Qt::UserRole,p);item->setToolTip(text(p,"name"));
                 auto path=text(p,"image");
@@ -111,7 +130,8 @@
                 });
                 connect(reply,&QNetworkReply::finished,reply,&QObject::deleteLater);
             }
-            if(list->count())list->setCurrentRow(0,QItemSelectionModel::NoUpdate);
+            if(list->count()&&(best>=0||term.isEmpty()||list->count()==1))
+                list->setCurrentRow(qMax(0,best),QItemSelectionModel::NoUpdate);
         };
         fill();
         connect(query,&QLineEdit::textChanged,list,fill);
@@ -131,7 +151,7 @@
         auto *box=card(layout,"Current sale");
         auto *phone=field(box,"Customer mobile",mobile,"Enter number for loyalty & receipt");
         connect(phone,&QLineEdit::textChanged,this,[this](QString v){mobile=v;});
-        auto *customer=new QComboBox;customer->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        auto *customer=new QComboBox;registerCustomer=customer;customer->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         customer->addItem("Walk-in customer","");
         for(QJsonValue c:data["customers"].toArray())customer->addItem(c["name"].toString()+" · "+c["phone"].toString(),c["id"].toString());
         customer->setCurrentIndex(qMax(0,customer->findData(customerId)));box->addWidget(customer);

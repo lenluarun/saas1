@@ -71,6 +71,7 @@ export function packagesFor(t: Tenant, u: User) {
                   ["name", "Product name"],
                   ["sku", "SKU"],
                   ["barcode", "Barcode"],
+                  ["hsn", "HSN / SAC"],
                   ["category", "Category", "text", "General"],
                   ["unit", "Sell by", "unit"],
                   ["price", "Selling price (₹)", "paise"],
@@ -159,6 +160,7 @@ export function packagesFor(t: Tenant, u: User) {
                   fields: [
                     ["name", "Name"],
                     ["phone", "Mobile number"],
+                    ["email", "Email"],
                   ],
                 },
               ]

@@ -22,32 +22,35 @@
             if(token.isEmpty()){notice("Receipt unavailable.");return;}
             auto url=origin+"/api/public/receipt/"+QUrl::toPercentEncoding(token)+
                 (printer?"?format=escpos&width=":"/pdf?width=")+paper;
-            QNetworkRequest request{QUrl(url)};
-            request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
-            request.setTransferTimeout(30000);
-            auto *reply=net.get(request);busy(true);notice("Preparing receipt…");
-            connect(reply,&QNetworkReply::finished,this,[=]{
-                reply->deleteLater();busy(false);
-                auto bytes=reply->readAll();
-                if(reply->error()||reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()!=200||
-                   !(printer?bytes.startsWith("\x1b@"):bytes.startsWith("%PDF-"))){
-                    notice("Receipt export unavailable.");return;
-                }
+            downloadDocument(url,text(sale,"reference")+"-"+paper,printer,queue);
+        });
+    }
+    void downloadDocument(QString url,QString name,bool printer=false,QString queue={}){
+        QNetworkRequest request{QUrl(url)};
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
+        request.setTransferTimeout(30000);
+        auto *reply=net.get(request);busy(true);notice("Preparing document…");
+        connect(reply,&QNetworkReply::finished,this,[=]{
+            reply->deleteLater();busy(false);
+            auto bytes=reply->readAll();
+            if(reply->error()||reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()!=200||
+               !(printer?bytes.startsWith("\x1b@"):bytes.startsWith("%PDF-"))){
+                notice("Document export unavailable.");return;
+            }
 #ifdef Q_OS_WIN
-                if(!queue.isEmpty()){
-                    auto result=std::make_shared<bool>(false);
-                    auto *worker=QThread::create([=]{*result=spoolReceipt(queue,bytes);});
-                    busy(true);notice("Sending to "+queue+"…");
-                    connect(worker,&QThread::finished,this,[=]{
-                        busy(false);
-                        notice(*result?"Sent to "+queue:"Print failed. Check the queue before retrying.");
-                    });
-                    connect(worker,&QThread::finished,worker,&QObject::deleteLater);
-                    worker->start();return;
-                }
+            if(!queue.isEmpty()){
+                auto result=std::make_shared<bool>(false);
+                auto *worker=QThread::create([=]{*result=spoolReceipt(queue,bytes);});
+                busy(true);notice("Sending to "+queue+"…");
+                connect(worker,&QThread::finished,this,[=]{
+                    busy(false);
+                    notice(*result?"Sent to "+queue:"Print failed. Check the queue before retrying.");
+                });
+                connect(worker,&QThread::finished,worker,&QObject::deleteLater);
+                worker->start();return;
+            }
 #endif
-                saveExport(text(sale,"reference")+"-"+paper,printer?"bin":"pdf",bytes);
-            });
+            saveExport(name,printer?"bin":"pdf",bytes);
         });
     }
     void csvFile(QString name,QList<QStringList> rows){

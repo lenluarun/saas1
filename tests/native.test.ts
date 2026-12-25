@@ -259,4 +259,21 @@ test("workspace login, packages, stock, add-on approvals and renewal", async (t)
       .countDocuments({ "workspaceRequest.tenant": tenant.id }),
     2,
   );
+  const renewal = await db.collection("notifications").findOne({
+    "workspaceRequest.tenant": tenant.id,
+    "workspaceRequest.decision": { $exists: false },
+  });
+  assert.ok(renewal);
+  cookie=login.headers.get("set-cookie")!.split(";")[0];
+  await call("/owner/business", {
+    ...approval, approveRequest:renewal.workspaceRequest.id,
+    expires:new Date(Date.now()+day*30).toISOString(),
+  });
+  cookie="";
+  await call("/login",cred);
+  const restored=await manifest();
+  assert.equal(restored.license,"active");
+  assert.equal(restored.journalKey,m.journalKey);
+  assert.equal(restored.requests.find((item:any)=>item.id===renewal.workspaceRequest.id).status,"approved");
+  assert.equal((await call("/native/packages/retail")).id,"retail");
 });

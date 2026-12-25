@@ -149,7 +149,9 @@
                 if(progress.isEmpty()){notice("Update the workspace server to synchronize setup.");return;}
                 account["setup"]=progress;restoreSetup(progress);
                 step=settings.value("setup/"+profile).toInt();
-                showPage(action=="defer" || step>=steps.size()?"home":"setup");
+                page=action=="defer" || step>=steps.size()?"home":"setup";
+                if(action=="save")sync(); // Reload canonical values before another editor can save the brand.
+                else showPage(page);
             });
         };
         button(box,"Save and continue",[=]{advance("save");},"primary");
@@ -197,12 +199,24 @@
                 QString state=!a["allowed"].toBool()?"Paused":a["active"].toBool()?"Connected":"Pending";
                 label(box,a["label"].toString()+"   ·   "+state);
                 if(a["synced"].isString())label(box,"Last sync "+date(a["synced"].toString()),"muted");
+                button(box,"Disconnect account",[=]{
+                    auto *pane=reset(true);label(pane,a["label"].toString(),"brand");
+                    label(pane,"Disconnecting keeps existing Drive files. Check in-flight deliveries before retrying.");
+                    auto *password=secretField(pane,"Confirm your password");
+                    button(pane,"Confirm disconnect",[=]{
+                        Obj payload{{"action","disconnect"},{"accountId",a["id"]},{"password",password->text()}};
+                        password->clear();
+                        api("/workspace",payload,[this](QJsonValue){showPage("google");});
+                    },"primary");
+                    finishForm(pane,"Cancel");
+                });
             }
             if(result["accounts"].toArray().isEmpty())label(box,"No Google accounts connected.");
             if(limit.isNull() || limit.toInt()>result["accounts"].toArray().size())googleSetup(box);
         });
     }
 #include "exports.h"
+    bool showDeleted=false;
     void records(){
         if(page=="receipts"&&reportHeader())return;
         auto *box=card(body);
@@ -213,6 +227,9 @@
         list->setStyleSheet("QListWidget{padding:0} QListWidget::item{padding:6px}");
         if(page=="receipts")button(actions,"Export CSV",[=]{exportSales(list);});
         auto items=data[page=="receipts"?"sales":page].toArray();
+        bool deleted=page=="events"&&showDeleted&&screens().contains("bookings");
+        if(page=="events"&&screens().contains("bookings"))
+            button(box,deleted?"Active events":"Deleted events",[=]{showDeleted=!deleted;showPage("events");});
         for(QJsonValue v:items){
             Obj o=v.toObject();
             QString title,detail;
@@ -227,7 +244,7 @@
                 title=text(o,"reference")+"   ·   "+text(o,"status");
                 detail=text(o,"tracking")+"   ·   "+text(o,"customer");
             }else{
-                if(o["deleted_at"].isString())continue;
+                if(o["deleted_at"].isString()!=deleted)continue;
                 title=text(o,"name");detail=date(text(o,"starts_at"))+"   ·   "+text(o,"venue");
             }
             if(width()<550){title.replace("   ·   ","\n");detail.replace("   ·   ","\n");}
@@ -254,6 +271,7 @@
     }
 
 #include "camera.h"
+#include "codes.h"
 #include "forms.h"
 #include "transactions.h"
 #include "account.h"
@@ -350,7 +368,7 @@
         if(!pack){gateControls(box,first,second,event);return;}
         auto id=uuid();
         auto *submit=button(box,"Verify and pack one item",[=]{
-            action("pack",{{"tracking",first->text().trimmed()},{"code",second->text().trimmed()}},id,"Item packed.");
+            action("pack",{{"tracking",first->text().trimmed()},{"code",itemCode(second->text())}},id,"Item packed.");
         },"primary");
         connect(second,&QLineEdit::returnPressed,submit,&QPushButton::click);
     }

@@ -139,6 +139,10 @@ jobs:
           cp build/outputs/apk/release/*-unsigned.apk ../../out/Lenlu-BM-arm64-unsigned.apk
           cp build/outputs/bundle/release/*.aab ../../out/Lenlu-BM-arm64-unsigned.aab
           for file in ../../out/*; do unzip -tq "$file"; done
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging ../../out/Lenlu-BM-arm64-unsigned.apk > "$RUNNER_TEMP/badging"
+          grep -F "package: name='me.lenlu.bm' versionCode='${VERSION//./}' versionName='$VERSION'" "$RUNNER_TEMP/badging"
+          grep -F "android.permission.CAMERA" "$RUNNER_TEMP/badging"
+          grep -F "native-code: 'arm64-v8a'" "$RUNNER_TEMP/badging"
       - name: Sign Android packages when the upload key is configured
         env:
           BM_ANDROID_KEYSTORE: ${{ secrets.BM_ANDROID_KEYSTORE }}
@@ -178,6 +182,12 @@ jobs:
           test -x "$app/LenluBM"
           ditto -c -k --keepParent "$app" out/Lenlu-BM-iOS-unsigned.zip
           zip -qr out/Lenlu-BM-Xcode.zip build-ios/LenluBM.xcodeproj native public/icon-192.png public/brand/lenlu-groups-lockup.svg
+      - name: Sign with matching App Store credentials when configured
+        env:
+          BM_IOS_P12: ${{ secrets.BM_IOS_P12 }}
+          BM_IOS_PASSWORD: ${{ secrets.BM_IOS_PASSWORD }}
+          BM_IOS_PROFILE: ${{ secrets.BM_IOS_PROFILE }}
+        run: bash native/sign-ios.sh
       - uses: actions/upload-artifact@v4
         with:
           name: native-ios

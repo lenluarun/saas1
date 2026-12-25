@@ -13,7 +13,7 @@ if(POLICY CMP0135)
   cmake_policy(SET CMP0135 NEW)
 endif()
 set(ZXING_EXAMPLES OFF CACHE BOOL "")
-set(ZXING_WRITERS OFF CACHE STRING "")
+set(ZXING_WRITERS OLD)
 set(BUILD_SHARED_LIBS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 FetchContent_Declare(zxing
@@ -32,6 +32,9 @@ if(WIN32)
   target_link_libraries(LenluBM PRIVATE winspool)
 endif()
 if(IOS)
+  # Qt reads the usage key from the plist at configure time to link the
+  # permission plugin. Xcode's INFOPLIST_KEY alone does not reach this file.
+  set_target_properties(LenluBM PROPERTIES MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in")
   # Use AVFoundation for the native camera. The static Qt SDK's default
   # FFmpeg plugin requires external libav archives that aren't in the kit.
   qt_import_plugins(LenluBM INCLUDE_BY_TYPE multimedia Qt6::QDarwinMediaPlugin)
@@ -55,7 +58,6 @@ set_target_properties(LenluBM PROPERTIES
   MACOSX_BUNDLE_GUI_IDENTIFIER "me.lenlu.bm"
   MACOSX_BUNDLE_BUNDLE_VERSION "${BM_BUILD_NUMBER}"
   MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
-  XCODE_ATTRIBUTE_INFOPLIST_KEY_NSCameraUsageDescription "Scan tickets and product barcodes in your workspace."
   XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
   XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "me.lenlu.bm")
 if(ANDROID)

@@ -40,6 +40,28 @@ try {
   });
   assert.equal(signup.status, 200);
   const store = { name: "Cedar Market" };
+  // Enroll through the real backend, then sign in with a TOTP on first
+  // launch and a one-use recovery code on the restarted device.
+  const enroll = async (path: string, body: object) => {
+    const response = await fetch("http://127.0.0.1:37127/api/security/" + path, {
+      method:"POST",headers:{"content-type":"application/json",cookie:signup.headers.get("set-cookie")!.split(";")[0]},
+      body:JSON.stringify({current:password,...body}),
+    });
+    assert.equal(response.status,200);
+    return response.json();
+  };
+  const {otp} = await import("../server/security");
+  const factor = otp((await enroll("enroll",{})).key);
+  const {codes} = await enroll("verify",{code:factor.generate()});
+  const shopLogin = (code="") => fetch("http://127.0.0.1:37127/api/login",{
+    method:"POST",headers:{"content-type":"application/json"},
+    body:JSON.stringify({email:"shop@example.invalid",password,code}),
+  });
+  assert.equal((await shopLogin()).status,401);
+  const authenticated=await shopLogin(codes[0]);
+  assert.equal(authenticated.status,200);
+  const shopCookie=authenticated.headers.get("set-cookie")!.split(";")[0];
+  assert.equal((await shopLogin(codes[0])).status,401);
   await db.collection("tenants").updateOne(store, {
     $set: {
       features: { retail: true, events: false, commerce: false },
@@ -57,7 +79,7 @@ try {
   const launch = (resume = false) => spawn(resolve(process.argv[2]), ["-platform", "offscreen"], {
     cwd,
     windowsHide: true,
-    env: { ...process.env, BM_TEST_PASSWORD: password, ...(resume ? { BM_TEST_RESUME: "1" } : {}) },
+    env: { ...process.env, BM_TEST_PASSWORD: password, BM_TEST_FACTOR:resume?codes[1]:factor.generate(), ...(resume ? { BM_TEST_RESUME: "1" } : {}) },
   });
   const run = async (resume = false) => {
     const program = launch(resume);
@@ -80,14 +102,29 @@ try {
   for (const f of readdirSync(config)) {
     if (f.endsWith(".ini")) writeFileSync(resolve(config,f),"");
   }
-  let approved = false, reviewing = false;
+  let approved = false, reviewing = false, downgraded = false;
+  let business = "";
   const timer = setInterval(async () => {
     if(reviewing) return;
     reviewing=true;
     try {
+      if(approved){
+        if(!existsSync(resolve(cwd,"downgrade")))return;
+        clearInterval(timer);
+        const changed=await fetch("http://127.0.0.1:37127/api/owner/business",{
+          method:"POST",headers:{cookie,"content-type":"application/json"},
+          body:JSON.stringify({
+            ...store,id:business,plan:"Free",status:"active",monthly_fee:0,expires:null,
+            features:{retail:true,commerce:false,events:false},
+          }),
+        });
+        assert.equal(changed.status,200);
+        downgraded=true;
+        return;
+      }
       const note=await db.collection("notifications").findOne({email:"shop@example.invalid"});
       if(!note)return;
-      clearInterval(timer);
+      business=note.workspaceRequest.tenant;
       const response=await fetch("http://127.0.0.1:37127/api/owner/business",{
         method:"POST",headers:{cookie,"content-type":"application/json"},
         body:JSON.stringify({
@@ -98,7 +135,6 @@ try {
       });
       approved=response.ok;
       if(!approved)throw Error(await response.text());
-      const shopCookie = signup.headers.get("set-cookie")!.split(";")[0];
       async function issue(kind: string, input: object) {
         const r = await fetch("http://127.0.0.1:37127/api/action/"+kind, {
           method:"POST", headers:{cookie:shopCookie,"content-type":"application/json"},
@@ -119,7 +155,14 @@ try {
   const exit = await run(true);
   clearInterval(timer);
   assert.equal(exit, 0);
-  assert.ok(approved);
+  assert.ok(approved && downgraded);
+  assert.equal((await shopLogin(codes[1])).status,401);
+  assert.equal(await db.collection("customers").countDocuments({email:"loyalty@example.invalid"}),1);
+  assert.equal(await db.collection("products").countDocuments({hsn:"1905"}),1);
+  assert.equal(await db.collection("bills").countDocuments({version:2,total:2550,"document.notes":"Collect at counter"}),1);
+  assert.equal(await db.collection("orders").countDocuments({customer:"Cedar",status:"Ready for dispatch"}),1);
+  assert.equal(await db.collection("events").countDocuments({name:"Native event","tiers.group":2,"questions.label":"Team"}),1);
+  assert.equal(await db.collection("tenants").countDocuments({"brand.invoice.fields.key":"custom"}),1);
   assert.equal(await db.collection("tickets").countDocuments({ gate: "North", reported_at: { $type: "date" } }),1);
   assert.equal(await db.collection("operations").countDocuments({kind:"checkin"}),1);
   const exported = readdirSync(cwd);
@@ -128,14 +171,19 @@ try {
   assert.deepEqual([...getFile(".bin").subarray(-3)],[29,86,0]);
   assert.match(getFile("z-report").toString(), /"10.00","10.00","0.00"/);
   assert.match(getFile("hsn-summary").toString(), /"10.00"/);
-  assert.equal(await db.collection("sales").countDocuments(), 2);
+  assert.equal(await db.collection("sales").countDocuments(), 3);
+  const replacement = await db.collection("sales").findOne({replacementFor:{$type:"string"}});
+  assert.ok(replacement);
+  assert.equal(await db.collection("sales").countDocuments({
+    credits:{$elemMatch:{reference:replacement.replacementFor,replacement:replacement.reference}},
+  }),1);
   assert.equal(await db.collection("sales").countDocuments({status:"Refunded"}), 1);
   assert.equal(
     await db.collection("operations").countDocuments({ kind: "putAway" }),
     1,
   );
   console.log(
-    "Native UI passed login, setup, inventory, checkout, refund, encrypted restart recovery, offline gate sync, report exports, plan request, approval sync, compact layout and logout.",
+    "Native UI passed MFA, recovery, product and loyalty QR, shipping, setup, inventory, checkout, refund, exchange, packing, bill PDF, editors, encrypted restart recovery, offline gate sync, report exports, plan request, approval sync, package removal, compact layout and logout.",
   );
 } finally {
   server.close();

@@ -7,6 +7,8 @@
 #include <QMediaDevices>
 #include <QVideoSink>
 #include <ReadBarcode.h>
+#include <MultiFormatWriter.h>
+#include <BitMatrix.h>
 #include <functional>
 #include <monocypher.h>
 

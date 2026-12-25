@@ -1,38 +1,44 @@
+#include "fields.h"
     // Forms are delivered only with their authorized module. Adapters provide
     // native input controls for the same payloads used by /api/action.
-    void packageForm(Obj form){
+    void packageForm(Obj form,Obj original={}){
         QString kind=text(form,"action");
         if(!QStringList{"product","newOrder","customer","event"}.contains(kind))return;
         auto *box=reset(true);
+        if(!original.isEmpty()){
+            form["title"]="Save product";
+            Obj defaults{{"id",original["id"]},{"previous_stock",original["stock"]},
+                         {"promo",original["promo"]},{"expiry",original["expiry"]}};
+            form["defaults"]=defaults;
+        }
         label(box,text(form,"title"),"brand");
         using Read=std::function<QJsonValue()>;
         QMap<QString,Read> inputs;
+        QCheckBox *publish=nullptr;
         for(QJsonValue def:form["fields"].toArray()){
             Arr spec=def.toArray();
             auto name=spec.at(0).toString(),caption=spec.at(1).toString(),type=spec.at(2).toString();
             if(type=="line"){
-                auto *product=productPicker(box);
-                auto *q=quantity(box);
-                inputs[name]=[=]{return Arr{Obj{{"product_id",product->currentData().value<Obj>()["id"]},{"qty",q->text().toDouble()}}};};
+                inputs[name]=orderLines(box);
             }else if(type=="date"){
                 label(box,caption);
                 auto *time=new QDateTimeEdit(QDateTime::currentDateTime().addDays(1).addSecs(name=="starts_at"?0:3600));
                 time->setDisplayFormat("dd MMM yyyy HH:mm");box->addWidget(time);
                 inputs[name]=[=]{return time->dateTime().toUTC().toString(Qt::ISODate);};
             }else if(type=="tier"){
-                auto *tier=field(box,"Pass name","General admission");
-                auto *capacity=field(box,"Capacity");
-                auto *price=field(box,"Price (₹)","0");
-                inputs[name]=[=]()->QJsonValue{
-                    bool ok=false;double cost=price->text().toDouble(&ok);
-                    if(!ok)return {};
-                    return Arr{Obj{{"name",tier->text()},{"price",qRound(cost*100)},{"capacity",capacity->text().toInt()},{"group",1}}};
-                };
+                inputs[name]=eventTiers(box);
+                inputs["questions"]=eventQuestions(box);
+                publish=new QCheckBox("Publish and open bookings");box->addWidget(publish);
+                inputs["publish"]=[=]{return publish->isChecked();};
             }else if(type=="unit"){
-                label(box,caption);auto *unit=new QComboBox;unit->addItems({"ea","kg"});box->addWidget(unit);
+                label(box,caption);auto *unit=new QComboBox;unit->addItems({"ea","kg"});unit->setCurrentText(text(original,"unit"));box->addWidget(unit);
                 inputs[name]=[=]{return unit->currentText();};
             }else{
-                auto *input=field(box,caption,spec.at(3).toString());
+                auto start=spec.at(3).toString();
+                if(original.contains(name))start=type=="paise"?rupees(original[name].toDouble()):original[name].toVariant().toString();
+                if(name=="stock"&&!original.isEmpty())caption="Stock on hand";
+                auto *input=field(box,caption,start);
+                if(name=="barcode")cameraButton(box,input);
                 inputs[name]=[=]()->QJsonValue{
                     if(type!="number"&&type!="paise")return input->text().trimmed();
                     bool ok=false;double num=input->text().toDouble(&ok);
@@ -41,16 +47,36 @@
                 };
             }
         }
+        if(kind=="product"){
+            auto *format=new QComboBox;
+            label(box,"Barcode type");box->addWidget(format);
+            format->addItems({"code128","ean13","upca"});format->setCurrentText(text(original,"symbology"));
+            inputs["symbology"]=[=]{return format->currentText();};
+            auto *mrp=field(box,"Regular price (₹)",original["regular"].isDouble()?rupees(original["regular"].toDouble()):"");
+            inputs["regular"]=[=]()->QJsonValue{
+                if(mrp->text().trimmed().isEmpty())return QJsonValue(QJsonValue::Undefined);
+                double n=paiseValue(mrp);return n>=0?QJsonValue(n):QJsonValue();
+            };
+            auto *expiry=field(box,"Expiry date",text(original,"expiry").left(10),"YYYY-MM-DD");
+            inputs["expiry"]=[=]()->QJsonValue{
+                auto raw=expiry->text().trimmed();
+                if(raw.isEmpty())return "";
+                return QDate::fromString(raw,Qt::ISODate).isValid()?QJsonValue(raw):QJsonValue();
+            };
+        }
         auto id=uuid();
-        button(box,text(form,"title"),[=]{
+        auto *save=button(box,text(form,"title"),[=]{
             Obj payload=form["defaults"].toObject();
             for(auto it=inputs.begin();it!=inputs.end();++it){
                 auto value=it.value()();
                 if(value.isNull()){notice("Check "+it.key());return;}
                 payload[it.key()]=value;
             }
-            action(kind,payload,id,text(form,"success"));
+            action(kind,payload,id,payload.value("publish").toBool()?"Event published.":text(form,"success"));
         },"primary");
+        if(publish)connect(publish,&QCheckBox::toggled,save,[=](bool on){
+            save->setText(on?"Publish event":text(form,"title"));
+        });
         button(box,"Cancel",[this]{showPage(page);});
         scroll->setWidget(shell->parentWidget());
     }
@@ -126,11 +152,15 @@
             api("/studio/"+page,{},[=](QJsonValue rows){
                 if(rows.toArray().isEmpty())label(box,"No records yet.","muted");
                 for(QJsonValue v:rows.toArray()){
-                    auto *r=row(box);
+                    auto *r=width()<670?static_cast<QBoxLayout*>(box):row(box);
                     label(r,page=="bills"?v["reference"].toString()+" · "+v["document"]["customer"].toString():
                         v["name"].toString()+" · "+v["buyer"].toString()+" · "+v["state"].toString());
-                    r->addStretch();label(r,money(v["total"].toDouble()));
-                    if(page=="bills")button(r,"Copy link",[=]{QApplication::clipboard()->setText(origin+"/bill/"+v["token"].toString());notice("Bill link copied.");});
+                    if(r!=box)r->addStretch();
+                    label(r,money(v["total"].toDouble()));
+                    if(page=="bills" && !v["paid_at"].isString())
+                        button(r,"Edit bill",[=]{billForm(v.toObject());});
+                    if(page=="bills")button(r,"View bill",[=]{viewBill(v.toObject());});
+                    else button(r,"View booking",[=]{viewBooking(v.toObject());});
                 }
             });return;
         }
@@ -147,7 +177,47 @@
             auto *support=field(box,"Support",text(invoice,"support"));
             auto *terms=field(box,"Terms",text(invoice,"terms"));terms->setMaxLength(700);terms->setText(text(invoice,"terms"));
             if(!invoice.contains("fields"))invoice["fields"]=account["invoiceFields"];
+            label(box,"Invoice fields","brand");
+            label(box,"Check to show a field. Select a field to change its label or position.","muted");
+            auto *fields=new QListWidget;fields->setMinimumHeight(220);box->addWidget(fields);
+            fields->setWordWrap(true);
+            auto addField=[=](Obj data){
+                auto *item=new QListWidgetItem(text(data,"label"),fields);
+                item->setCheckState(data["hidden"].toBool()?Qt::Unchecked:Qt::Checked);
+                item->setData(Qt::UserRole,data["key"].toString());
+            };
+            for(QJsonValue item:invoice["fields"].toArray())addField(item.toObject());
+            auto *caption=field(box,"Field label");caption->setMaxLength(120);
+            connect(fields,&QListWidget::currentItemChanged,caption,[=](QListWidgetItem *item){
+                caption->setText(item?item->text():QString());
+            });
+            connect(caption,&QLineEdit::textEdited,fields,[=](QString value){
+                if(fields->currentItem())fields->currentItem()->setText(value);
+            });
+            fields->setCurrentRow(0);
+            auto *moves=row(box);
+            for(int delta:{-1,1})button(moves,delta<0?"Move up":"Move down",[=]{
+                int i=fields->currentRow(),to=i+delta;
+                if(i<0||to<0||to>=fields->count())return;
+                auto *item=fields->takeItem(i);fields->insertItem(to,item);fields->setCurrentItem(item);
+            });
+            button(box,"Add custom text",[=]{
+                if(fields->count()>=60){notice("Maximum 60 invoice fields.");return;}
+                addField({{"label","Custom text"},{"key","custom"}});
+                fields->setCurrentRow(fields->count()-1);caption->setFocus();caption->selectAll();
+            });
+            button(box,"Remove custom text",[=]{
+                if(fields->currentItem()&&fields->currentItem()->data(Qt::UserRole).toString()=="custom")
+                    delete fields->takeItem(fields->currentRow());
+            });
             button(box,"Save receipt",[=]()mutable{
+                Arr order;
+                for(int i=0;i<fields->count();i++){
+                    auto *item=fields->item(i);
+                    order.append(Obj{{"key",item->data(Qt::UserRole).toString()},{"label",item->text()},
+                                     {"hidden",item->checkState()!=Qt::Checked}});
+                }
+                invoice["fields"]=order;
                 invoice["cin"]=cin->text();invoice["fssai"]=fssai->text();
                 invoice["store"]=store->text();invoice["pos"]=pos->text();
                 invoice["legal"]=legal->text();invoice["place"]=place->text();
@@ -156,17 +226,7 @@
             },"primary");
             return;
         }
-        auto *box=card(body,"Workspace branding");
-        auto *name=field(box,"Business name",str("name"));
-        QMap<QString,QLineEdit*> edits;
-        for(auto spec:QStringList{"couponCode|Register coupon code","couponPercent|Coupon discount (%)","logo|Logo URL","primary|Primary color","secondary|Secondary color","address|Business address","taxId|Tax registration number","upi|Merchant UPI ID","footer|Receipt footer"}){
-            auto bits=spec.split("|");auto k=bits.first();
-            edits[k]=field(box,bits.last(),brand[k].toVariant().toString());
-        }
-        button(box,"Save changes",[=]()mutable{
-            for(auto it=edits.begin();it!=edits.end();++it)brand[it.key()]=it.value()->text().trimmed();
-            saveBrand(name->text(),brand);
-        },"primary");
+        if(str("role")=="owner")branding(brand);
         auto *team=card(body,"Team");
         for(QJsonValue member:data["staff"].toArray())label(team,member["name"].toString()+" · "+member["role"].toString());
         button(team,"Add staff",[this]{staffForm();});
@@ -176,27 +236,26 @@
         if(owner())setupLink(options);
         button(options,"My subscription",[this]{showPage("plan");});
     }
+    void branding(Obj brand){
+        auto *box=card(body,"Workspace branding");
+        auto *name=field(box,"Business name",str("name"));
+        QMap<QString,QLineEdit*> edits;
+        for(auto spec:QStringList{"couponCode|Register coupon code","couponPercent|Coupon discount (%)","logo|Logo URL","primary|Primary color","secondary|Secondary color","address|Business address","taxId|Tax registration number","upi|Merchant UPI ID","footer|Receipt footer"}){
+            auto bits=spec.split("|");auto k=bits.first();
+            edits[k]=field(box,bits.last(),brand[k].toVariant().toString());
+        }
+        label(box,"Currency · INR");
+        label(box,"Invoice tax system");
+        auto *tax=new QComboBox;box->addWidget(tax);
+        tax->addItems({"Sales tax","VAT","GST","GST (intra-state)","GST (inter-state)"});
+        tax->setCurrentText(brand.value("taxSystem").toString("Sales tax"));
+        button(box,"Save changes",[=]()mutable{
+            brand["taxSystem"]=tax->currentText();brand["currency"]="INR";
+            for(auto it=edits.begin();it!=edits.end();++it)brand[it.key()]=it.value()->text().trimmed();
+            saveBrand(name->text(),brand);
+        },"primary");
+    }
     void saveBrand(QString name,Obj brand){
         if(!brand.contains("template"))brand["template"]=data["template"];
         api("/settings",{{"name",name},{"brand",brand}},[this](QJsonValue){feedback="Settings saved.";sync();});
-    }
-    void billForm(){
-        auto *box=reset(true);label(box,"Bill generator","brand");
-        auto *who=field(box,"Customer");
-        auto *address=field(box,"Address");
-        auto *item=field(box,"Description");
-        auto *units=quantity(box);auto *rate=field(box,"Unit price (₹)");auto *tax=field(box,"Tax (%)","0");
-        auto *due=field(box,"Due date",QDate::currentDate().toString(Qt::ISODate));
-        auto *notes=field(box,"Notes");
-        button(box,"Save bill",[=]{
-            bool ok=false;double price=rate->text().toDouble(&ok);
-            if(!ok||price<0||price>1000000){notice("Check the price.");return;}
-            Obj line{{"label",item->text()},{"quantity",units->text().toDouble()},{"price",qRound(price*100)},{"tax",tax->text().toDouble()}};
-            Obj doc{{"title","Invoice"},{"customer",who->text()},{"address",address->text()},{"date",QDate::currentDate().toString(Qt::ISODate)},
-                {"due",due->text()},{"currency","INR"},{"template","Grid"},{"notes",notes->text()},{"payment",""},{"items",Arr{line}}};
-            api("/studio/bills",{{"document",doc},{"version",0}},[this](QJsonValue v){
-                feedback="Saved "+v["reference"].toString();showPage("bills");
-            });
-        },"primary");
-        button(box,"Cancel",[this]{showPage("bills");});scroll->setWidget(shell->parentWidget());
     }

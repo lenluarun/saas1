@@ -138,6 +138,32 @@ try {
     assert.equal(data.tenant.id, admin ? "platform" : id);
     const records = await get("/api/owner/records/staff");
     assert.equal(records.status, admin ? 200 : 403);
+    const manifest = await call("/api/native/manifest", {
+      headers: { cookie, "X-BM-Client": "native" },
+    });
+    assert.equal(manifest.status, admin ? 403 : 200);
+    if (!admin) {
+      const access = await manifest.json();
+      assert.equal(access.tenant, id);
+      assert.equal(access.actor, "qa");
+      assert.equal(access.license, "active");
+      assert.ok(/^[0-9a-f]{64}$/.test(access.journalKey));
+      assert.match(manifest.headers.get("cache-control"), /no-store/);
+      assert.equal((await (await get("/api/native/manifest")).json()).journalKey, undefined);
+      assert.ok(access.packages.some(pkg => pkg.id === "retail"));
+      for (const pkg of access.packages) {
+        for (const [route, hash] of [["packages", pkg.sha256], ["resources", pkg.resourceSha256]]) {
+          const file = await get("/api/native/" + route + "/" + pkg.id);
+          assert.equal(file.status, 200);
+          const bytes = Buffer.from(await file.arrayBuffer());
+          assert.equal(createHash("sha256").update(bytes).digest("hex"), hash);
+          if (route === "resources") assert.equal(bytes.toString("ascii", 0, 4), "qres");
+        }
+      }
+      assert.equal((await post("/api/native/setup", {field:"address", action:"skip"}, cookie)).status, 200);
+      assert.equal((await (await get("/api/native/manifest")).json()).setup.address, "skip");
+      console.log("Compiled native manifest, package hashes, resources and setup passed");
+    }
     if (admin) {
       const directory = await records.json();
       assert.equal(directory.total, 2);
@@ -150,6 +176,7 @@ try {
     }
     assert.equal((await post("/api/logout", {}, cookie)).status, 200);
     assert.equal((await get("/api/data")).status, 401);
+    assert.equal((await get("/api/native/manifest")).status, 401);
   }
   console.log(
     "Read-only startup, account outage, recovery and isolated sign-ins passed",
