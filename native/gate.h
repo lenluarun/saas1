@@ -1,4 +1,4 @@
-    // Pass manifests stay in memory. Locally admitted passes and the replay
+    // Pass manifests share the encrypted device cache. Admissions and replay
     // operation share one atomic record, so a crash cannot separate them.
     QMap<QString,Arr> passLists;
     QString gateEvent,gateName;
@@ -42,6 +42,12 @@
                 notice("Admission pending · "+error);
             });
             return;
+        }
+        for(auto name:pendingEdits()){
+            if(rejected.contains(name))continue;
+            auto request=readRequest(name);
+            if(request.isEmpty()||!screens().contains(request["path"]=="/studio/bills"?"bills":"putAway"))continue;
+            dispatchEdit(name,request,"Change synchronized.",true);return;
         }
         if(!pendingSales().isEmpty())replaySale();
     }
@@ -116,6 +122,7 @@
             api("/passlist/"+QUrl::toPercentEncoding(key),{},[=](QJsonValue rows){
                 if(!rows.isArray()){notice("Pass list unavailable.");return;}
                 passLists[key]=rows.toArray();
+                rememberWorkspace();
                 notice(number(rows.toArray().size())+" passes synced for this session.");
             });
         });

@@ -115,9 +115,8 @@
                 {"merchantUpi",merchant->isChecked()},{"coupon",coupon->text()},{"items",items}};
             Obj payload{{"document",saved},{"version",bill["version"].toInt()}};
             if(!bill.isEmpty())payload["id"]=bill["id"];
-            api("/studio/bills",payload,[this](QJsonValue v){
-                feedback="Saved "+v["reference"].toString();showPage("bills");
-            });
+            auto operation=uuid();payload["operation"]=operation;
+            sendEdit("/studio/bills",payload,operation,"Saved");
         },"primary");
         finishForm(box,"Cancel");
     }

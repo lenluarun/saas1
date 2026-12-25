@@ -14,6 +14,33 @@
         return outbox().entryList({"*.json","sale-*.bm"},QDir::Files|QDir::NoSymLinks,QDir::Name);
     }
 #include "journal.h"
+    QStringList pendingEdits() const {
+        return outbox().entryList({"edit-*.bm"},QDir::Files|QDir::NoSymLinks,QDir::Name);
+    }
+    void dispatchEdit(QString name,Obj request,QString title,bool replay){
+        auto path=text(request,"path");
+        if(path!="/studio/bills"&&path!="/action/putAway")return;
+        auto queued=[=]{feedback="Saved on device · Pending sync · "+text(request,"id").left(8);showPage(page);};
+        if(disconnected){queued();return;}
+        api(path,path=="/studio/bills"?request["input"].toObject():request,[=](QJsonValue result){
+            if(!outbox().remove(name))rejected.insert(name);
+            feedback=title+" "+result["reference"].toString();
+            if(!replay&&path=="/studio/bills")showPage(page);else sync();
+        },replay,[=](int status,QString error){
+            if(status>=400 && status<500 && status!=408 && status!=429){
+                if(replay)rejected.insert(name);else outbox().remove(name);
+                notice(error);return;
+            }
+            disconnected=true;
+            if(!replay)queued();else notice("Pending synchronization · "+error);
+        });
+    }
+    void sendEdit(QString path,Obj input,QString id,QString title){
+        Obj request{{"actor",str("actor")},{"tenant",str("tenant")},{"id",id},{"input",input},{"path",path}};
+        auto name="edit-"+QString::number(QDateTime::currentMSecsSinceEpoch())+"-"+id+".bm";
+        if(!saveRequest(name,request)){notice("Unable to save locally. Check storage and workspace access.");return;}
+        dispatchEdit(name,request,title,false);
+    }
     void clearSale(){
         cart={};coupon.clear();mobile.clear();customerId.clear();
     }

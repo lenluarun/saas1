@@ -6,6 +6,13 @@
 #include <QMediaCaptureSession>
 #include <QMediaDevices>
 #include <QVideoSink>
+#include <QtConcurrentRun>
+#if defined(Q_OS_ANDROID)
+#include <QJniObject>
+#include <QCoreApplication>
+#elif defined(Q_OS_IOS)
+void iosScanFeedback();
+#endif
 #include <ReadBarcode.h>
 #include <MultiFormatWriter.h>
 #include <BitMatrix.h>
@@ -40,6 +47,7 @@ QStringList strings(const QJsonValue &value) {
 }
 
 #include "printer.h"
+#include "vault.h"
 #include "workspace.h"
 
 int main(int argc, char **argv) {

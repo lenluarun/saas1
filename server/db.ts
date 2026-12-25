@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { MongoClient, type ClientSession, type Document } from "mongodb";
 import { randomUUID, createHash } from "node:crypto";
 import { initialize, keys } from "./schema";
+import { businessTables, sheetScope } from "./sheetStore";
 
 const test = process.env.NODE_ENV === "test";
 export const dataDir = process.env.DATA_DIR || ".data/live";
@@ -37,8 +38,14 @@ if (
     /tls=false|ssl=false|invalidcertificates=true|insecure=true/i.test(uri))
 )
   throw Error("HTTPS and secure Atlas connection required");
-function createConnection() {
-  const client = new MongoClient(uri, {
+function createConnection(control = false) {
+  const address = control ? process.env.BM_CONTROL_URI : uri;
+  if (!address || (control && (!/^lenlu_bm_control(?:_[a-z0-9]+)?$/.test(process.env.BM_CONTROL_DB || "") ||
+      process.env.BM_CONTROL_DB === (process.env.MONGODB_DB || "lenlu_bm") ||
+      (!test && (!address.startsWith("mongodb+srv://") ||
+        /tls=false|ssl=false|invalidcertificates=true|invalidhostnames=true|insecure=true/i.test(address))))))
+    throw Error("Configure the separate OGD control database");
+  const client = new MongoClient(address, {
     appName: "lenlu-bm",
     maxPoolSize: 15,
     serverSelectionTimeoutMS: 8000,
@@ -57,11 +64,11 @@ function createConnection() {
     ...(production ? { tls: true } : {}),
   });
   const db = client.db(
-    test
+    control ? process.env.BM_CONTROL_DB : test
       ? "lenlu_test_" + randomUUID().replaceAll("-", "")
       : process.env.MONGODB_DB || "lenlu_bm",
   );
-  return { client, db };
+  return { client, db, control };
 }
 
 // A Worker isolate can outlive a Durable Object and host several objects.
@@ -78,7 +85,32 @@ export function connection() {
   if (!current) throw Error("Database accessed outside its Durable Object");
   return current;
 }
-export const database = () => connection().db;
+const controls = new WeakMap<Connection, Connection>();
+export function withControl<T>(run: () => T) {
+  const site = connection();
+  let control = controls.get(site);
+  if (!control) {
+    control = createConnection(true);
+    controls.set(site, control);
+  }
+  return active.run(control, run);
+}
+export function database() {
+  const {db, control} = connection();
+  const store = sheetScope.getStore();
+  if (!store && !control) return db;
+  return new Proxy(db, {
+    get(target, prop) {
+      if (prop !== "collection") return Reflect.get(target, prop, target);
+      return (name: string) => {
+        if (store && businessTables.has(name)) return store.collection(name);
+        if (control && businessTables.has(name) && !["operations","audit"].includes(name))
+          throw Error("Pair your workspace spreadsheet first");
+        return target.collection(name);
+      };
+    },
+  });
+}
 if (test) await initialize(database());
 export const dayStart = (days = 0) =>
   new Date(
@@ -266,7 +298,7 @@ export class Query {
     const limit = plan?.limits?.[bucket];
     if (limit == null) return;
     // Write conflict forces concurrent claims for the same allowance to retry.
-    await database()
+    if (!sheetScope.getStore()) await database()
       .collection("tenants")
       .updateOne(
         { id: this.tenant },
@@ -283,6 +315,7 @@ export class Query {
           {
             tenant_id: this.tenant,
             ...(k === "products" ? { catalog_kind: "retail" } : {}),
+            ...(k === "staff" ? { disabled: {$ne:true} } : {}),
           },
           { session },
         );
@@ -476,7 +509,7 @@ export class Query {
     );
   }
   async replaceRetail(products: Document[]) {
-    if (!this.tenant || !this.session?.inTransaction())
+    if (!this.tenant || (!this.session?.inTransaction() && !sheetScope.getStore()))
       throw Error("Scoped transaction required");
     const tenant_id = this.tenant,
       session = this.session;
@@ -507,7 +540,7 @@ export class Query {
       ).length
     )
       throw Error("Finish held carts and open packing orders first.");
-    await database()
+    if (!sheetScope.getStore()) await database()
       .collection("tenants")
       .updateOne(
         { id: tenant_id },
@@ -1074,6 +1107,13 @@ export async function transaction<T>(
   fn: (q: Query) => Promise<T>,
 ): Promise<T> {
   if (tenant !== null && !tenant) throw Error("Tenant scope required");
+  const store = sheetScope.getStore();
+  if (store) {
+    if (tenant !== store.tenant) throw Error("Tenant scope violation");
+    const result = await fn(new Query(tenant));
+    await store.publish();
+    return result;
+  }
   return connection().client.withSession((session) =>
     session.withTransaction(() => fn(new Query(tenant, session)), {
       readConcern: { level: "snapshot" },

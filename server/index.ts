@@ -21,6 +21,7 @@ import { agreements } from "./agreements";
 import { homepage, media } from "./homepage";
 import { owner, plans } from "./owner";
 import { native, billingOwner, requestPlan } from "./native";
+import { nativeControl, nativeBusiness, pairSheet, isSheetFailure } from "./nativeSheets";
 import { sessions } from "./sessions";
 import { security, resets, verifyFactor, limited, ip } from "./security";
 
@@ -305,6 +306,7 @@ app.post("/api/contact", async (req, res) => {
   await query.insert("notifications", { ...data, created_at: new Date() });
   res.json({ ok: true });
 });
+app.use("/api", nativeControl);
 app.use("/api/auth", resets);
 app.use("/api", enrollment(session), phone);
 app.post("/api/login", async (req, res) => {
@@ -350,11 +352,11 @@ app.post("/api/login", async (req, res) => {
     input.password,
     u?.password || "unknown:" + "0".repeat(128),
   );
-  if (valid && u?.factor && !input.code)
+  if (valid && !u?.disabled && u?.factor && !input.code)
     return res
       .status(401)
       .json({ error: "Enter your authenticator or recovery code" });
-  const ok = !!u && valid && (await verifyFactor(u, input.code));
+  const ok = !!u && !u.disabled && valid && (await verifyFactor(u, input.code));
   const email = u?.email || input.email,
     agent = (req.get("user-agent") || "").slice(0, 150);
   const [prior] = await query.find(
@@ -521,7 +523,7 @@ app.use("/api", async (req, res, next) => {
     return res.status(401).json({ error: "Sign in to your workspace" });
   const [u] = await query.find(
     "staff",
-    { tenant_id: identity.tenant, id: identity.user },
+    { tenant_id: identity.tenant, id: identity.user, disabled: {$ne:true} },
     {},
     "id tenant_id role name agency department platform_role event_id",
   );
@@ -603,6 +605,8 @@ app.use("/api", async (req, res, next) => {
   Object.assign(res.locals, { user: u, tenant: t });
   next();
 });
+app.post("/api/native/sheets", pairSheet);
+app.use("/api", nativeBusiness);
 app.use("/api/native", native);
 app.use("/api/workspace", workspace);
 app.use("/api/delivery", delivery);
@@ -650,7 +654,14 @@ app.get("/api/data", async (req, res) => {
     res.locals.user.platform_role === "SUPER_ADMIN"
   )
     return res.json({ ownerOnly: true, user, tenant });
-  res.json(await snapshot(user, tenant));
+  const view = await snapshot(user, tenant);
+  if (req.get("X-BM-Client") === "native" && tenant.features.retail &&
+      ["owner", "manager", "floor"].includes(user.role)) {
+    const lots = await transaction(tenant.id, (q) =>
+      q.find("lots", {quantity: {$gt: 0}}, {expiry: 1}, "id product_id batch expiry quantity bins"));
+    return res.json({...view, lots});
+  }
+  res.json(view);
 });
 app.post("/api/action/:kind", async (req, res) => {
   const { user, tenant } = ctx(res);
@@ -665,6 +676,7 @@ app.post("/api/action/:kind", async (req, res) => {
     req.app.locals.media,
   );
   res.json(result);
+  if (res.locals.sheetStore) return;
   if (
     ["event", "deleteEvent", "restoreEvent", "issue"].includes(req.params.kind)
   )
@@ -1040,6 +1052,7 @@ app.use("/api", (_req, res) =>
   res.status(404).json({ error: "Unknown API route" }),
 );
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+  if (isSheetFailure(err)) return res.status(503).json({error:"Workspace changed or disconnected. Retry sync."});
   if (err.code === 11000)
     return res.status(409).json({
       error: err.keyPattern?.slug

@@ -8,6 +8,7 @@ import { digest, hashPassword } from "./crypto";
 import { allow } from "./operations";
 import { createTenant } from "./seed";
 import { installCatalog } from "./catalog";
+import { sessions } from "./sessions";
 
 const name = z.string().trim().min(1).max(80);
 const email = z.string().trim().email().max(250).toLowerCase();
@@ -134,6 +135,34 @@ team.use((_req, res, next) => {
     throw Error("Permission denied");
   next();
 });
+team.post("/member", async (req, res) => {
+  const { tenant, user } = res.locals;
+  if (user.agency || user.event_id || user.support) throw Error("Permission denied");
+  const input = z.discriminatedUnion("action", [
+    z.object({action:z.literal("remove"), id:z.string().min(1), confirm:z.literal(true)}).strict(),
+    z.object({action:z.literal("edit"), id:z.string().min(1), name,
+      role:z.enum(["manager","cashier","gate","packer","floor"]),
+      department:z.enum(["all","events","grocery","business"])}).strict()
+  ]).parse(req.body);
+  if (input.id === user.id) throw Error("Cannot change your own access");
+  await transaction(tenant.id, async q => {
+    const [staff] = await q.find("staff",{id:input.id});
+    if (!staff || staff.agency || staff.platform_role || staff.role==="owner" ||
+        staff.event_id || staff.disabled) throw Error("This account cannot be changed here");
+    if(input.action==="edit") {
+      const required:Record<string,string>={cashier:"grocery",floor:"grocery",packer:"business",gate:"events"};
+      if(input.department!=="all" && required[input.role] && required[input.role]!==input.department)
+        throw Error("Choose the workspace for this role");
+    }
+    const changes = input.action==="remove" ? {disabled:true,disabled_at:new Date()} :
+      {role:input.role, name:input.name,department:input.department};
+    await q.change("staff",{id:input.id},{$set:changes});
+    await audit(q,tenant.id,user.id,"staff."+input.action,input.id);
+  });
+  await sessions().deleteMany({kind:"staff",tenant:tenant.id,user:input.id});
+  res.json({ok:true});
+});
+
 team.post("/invite", async (req, res) => {
   const { tenant, user } = res.locals;
   const a = z

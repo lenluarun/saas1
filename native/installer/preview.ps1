@@ -30,3 +30,20 @@ if ($TestRoot) {
 }
 & $compiler @options "$PSScriptRoot/preview.iss"
 if ($LASTEXITCODE) { throw "Inno Setup compilation failed ($LASTEXITCODE)" }
+
+$setup = if ($TestRoot) { "$Output/LifecycleTest.exe" } else { "$Output/Lenlu-BM-Windows-x64-Setup.exe" }
+$name = if ($TestRoot) { 'TestCli.exe' } else { 'Lenlu-BM-Windows-x64-CLI.exe' }
+$cli = Join-Path $Output $name
+$screen = Get-Content -LiteralPath "$PSScriptRoot/Terminal.ps1" -Raw
+$ascii = [regex]::Match($screen,'(?s)lsplain = @\((.*?)\)').Groups[1].Value
+$lines = [regex]::Matches($ascii,'"([^"]+)"') | ForEach-Object { '      '+$_.Groups[1].Value }
+if ($lines.Count -ne 8) {throw 'OGD logo missing'}
+Set-Content -LiteralPath "$Output/logo.txt" -Value $lines -Encoding ASCII
+Set-Content -LiteralPath "$Output/setup.sha256" -Value (Get-FileHash -LiteralPath $setup).Hash -Encoding ASCII
+$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+& $csc /nologo /target:exe /platform:x64 /optimize+ "/win32icon:$icon" "/out:$cli" `
+    "/resource:$setup,Setup" "/resource:$Output/logo.txt,Logo" "/resource:$Runtime/terms.txt,License" `
+    "/resource:$Runtime/version.txt,Version" "/resource:$Output/setup.sha256,Checksum" "$PSScriptRoot\WorkspaceCli.cs"
+if ($LASTEXITCODE) {throw 'CLI compilation failed'}
+& $cli --check
+if ($LASTEXITCODE) {throw 'CLI payload verification failed'}

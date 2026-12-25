@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { resources } from "./nativeResources";
 import { createHash, randomUUID } from "node:crypto";
-import { audit, query, transaction } from "./db";
+import { audit, connection, query, transaction } from "./db";
 import { digest, journalKey } from "./crypto";
 import { limited } from "./security";
 import {
@@ -249,7 +249,9 @@ native.get("/manifest", async (req, res) => {
     schema: 1,
     tenant: t.id,
     actor: u.id,
-    ...(req.get("X-BM-Client") === "native" && (cores.retail || cores.events)
+    storage: connection().control ? "sheets" : "site",
+    ...(connection().control ? {paired: !!(await query.find("integrations",{tenant_id:t.id},{},"nativeSheet"))[0]?.nativeSheet} : {}),
+    ...(req.get("X-BM-Client") === "native" && (cores.retail || cores.events || cores.studio)
       ? { journalKey: journalKey(t.id, u.id) }
       : {}),
     ...(cores.events ? { assignedEvent: u.event_id || "" } : {}),

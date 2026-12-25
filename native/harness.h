@@ -19,6 +19,12 @@
             bool ok=true;
             switch(stage++){
             case 0:
+                {
+                    ScanLatch scans;
+                    if(!scans.accept("A")||scans.accept("A")||!scans.accept("B")||
+                       scans.accept("")||scans.accept("B")||scans.accept("")||
+                       scans.accept("")||!scans.accept("B")){ok=false;break;}
+                }
                 ok=decodeCode(QImage("scanner-test.png"))=="Lenlu BM camera check";
                 if(!ok)break;
                 grab().save("login.png");
@@ -105,6 +111,9 @@
                 ok=pendingSales().isEmpty()&&!disconnected && page=="home" && resumeStep()==1 &&
                     click("Plan && add-ons")&&click("Send request");break;
             case 42:
+                if(!readyPackages.isEmpty()){
+                    ok=click("Install "+readyPackages.at(0)["id"].toString());stage--;break;
+                }
                 if(!screens().contains("google")||!QFile::exists("entry-code")){stage--;break;}
                 ok=resources.contains("google") && QFile::exists(":/modules/google/sheets.gs");
                 if(ok)sync();break;

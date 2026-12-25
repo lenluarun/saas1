@@ -7,13 +7,54 @@ static QString decodeCode(const QImage &frame){
     const auto result=ZXing::ReadBarcode(view);
     return result.isValid()?QString::fromStdString(result.text()):QString();
 }
-void cameraButton(QBoxLayout *box,QLineEdit *input){
+struct ScanLatch {
+    QString last;
+    int missing=0;
+    bool accept(const QString &code){
+        // A new code is immediately eligible. A held label counts once, until
+        // it leaves the view. Ignore single-frame misses caused by autofocus.
+        if(code.isEmpty()){
+            if(++missing>=2)last.clear();
+            return false;
+        }
+        missing=0;
+        if(last==code)return false;
+        last=code;return true;
+    }
+};
+static void scanFeedback(){
+#if defined(Q_OS_ANDROID)
+    QNativeInterface::QAndroidApplication::runOnAndroidMainThread([]{
+        auto activity=QNativeInterface::QAndroidApplication::context();
+        if(!activity.isValid()||!QNativeInterface::QAndroidApplication::isActivityContext())return;
+        auto window=activity.callObjectMethod("getWindow","()Landroid/view/Window;");
+        auto view=window.callObjectMethod("getDecorView","()Landroid/view/View;");
+        if(view.isValid())view.callMethod<jboolean>("performHapticFeedback","(I)Z",jint(3));
+    });
+#elif defined(Q_OS_IOS)
+    iosScanFeedback();
+#endif
+}
+void cameraButton(QBoxLayout *box,QLineEdit *input,std::function<void(QString)> scanned={}){
     auto *preview=new QLabel;
     preview->setFixedHeight(180);
     preview->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
     preview->setAlignment(Qt::AlignCenter);
     preview->hide();box->addWidget(preview);
-    auto *toggle=button(box,"Camera / code",[]{});toggle->setIcon(glyph("scanner"));
+    auto *buttons=row(box);
+    auto *toggle=button(buttons,"Camera",[]{});toggle->setIcon(glyph("scanner"));
+    auto *manual=button(buttons,"Enter code",[]{});
+    auto latch=std::make_shared<ScanLatch>();
+    auto pulse=std::make_shared<QElapsedTimer>();
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+    input->setReadOnly(true);
+    input->setFocusPolicy(Qt::NoFocus);
+#endif
+    connect(manual,&QPushButton::clicked,input,[=]{
+        input->setReadOnly(false);input->setFocusPolicy(Qt::StrongFocus);
+        input->setFocus(Qt::OtherFocusReason);input->selectAll();
+        QGuiApplication::inputMethod()->show();
+    });
     auto *session=new QMediaCaptureSession(preview);
     auto *sink=new QVideoSink(session);
     session->setVideoSink(sink);
@@ -21,7 +62,8 @@ void cameraButton(QBoxLayout *box,QLineEdit *input){
         if(auto *camera=session->camera()){
             camera->stop();session->setCamera(nullptr);camera->deleteLater();
         }
-        preview->hide();preview->clear();toggle->setText("Camera / code");
+        preview->hide();preview->clear();toggle->setText("Camera");
+        *latch={};
     };
     connect(qApp,&QGuiApplication::applicationStateChanged,preview,[=](Qt::ApplicationState state){
         if(state!=Qt::ApplicationActive && session->camera())stop();
@@ -50,17 +92,44 @@ void cameraButton(QBoxLayout *box,QLineEdit *input){
             stop();notice(error);
         });
         session->setCamera(camera);
+        input->clearFocus();toggle->setFocus(Qt::OtherFocusReason);
+        QGuiApplication::inputMethod()->hide();
         preview->show();toggle->setText("Stop camera");camera->start();
     });
-    QElapsedTimer throttle;throttle.start();
-    connect(sink,&QVideoSink::videoFrameChanged,preview,[=](const QVideoFrame &frame)mutable{
-        if(!session->camera()||!preview->isVisible()||throttle.elapsed()<120)return;
-        throttle.restart();
+    auto *reader=new QFutureWatcher<QString>(preview);
+    connect(reader,&QFutureWatcher<QString>::finished,preview,[=]{
+        if(!session->camera()||!preview->isVisible()||reader->property("device").value<QPointer<QCamera>>()!=session->camera())return;
+        auto code=reader->result().trimmed();
+        if(code.size()>input->maxLength()||!latch->accept(code))return;
+        pulse->start();scanFeedback();
+        input->clearFocus();QGuiApplication::inputMethod()->hide();
+        input->setText(code);
+        if(scanned)scanned(code);
+        else notice("Code scanned. Review before continuing.");
+    });
+    connect(sink,&QVideoSink::videoFrameChanged,preview,[=](const QVideoFrame &frame){
+        if(!session->camera()||!preview->isVisible())return;
         auto image=frame.toImage();
         if(image.isNull())return;
-        preview->setPixmap(QPixmap::fromImage(image.scaled(preview->size(),Qt::KeepAspectRatio)));
-        auto code=decodeCode(image);
-        if(code.isEmpty()||code.size()>input->maxLength())return;
-        stop();input->setText(code);input->setFocus();notice("Code scanned. Review before continuing.");
+        if(!reader->property("reading").toBool()){
+            reader->setProperty("reading",true);
+            reader->setProperty("device",QVariant::fromValue(QPointer<QCamera>(session->camera())));
+            reader->setFuture(QtConcurrent::run([image]{
+                return decodeCode(image.width()>1280?image.scaledToWidth(1280):image);
+            }));
+        }
+        auto view=QPixmap::fromImage(image.scaled(preview->size(),Qt::KeepAspectRatio));
+        QPainter ink(&view);
+        const bool hit=pulse->isValid()&&pulse->elapsed()<190;
+        auto rect=view.rect().adjusted(5,5,-5,-5);
+        ink.setPen(QPen(hit?QColor("#38ed93"):QColor("#ffe137"),hit?4:2));
+        ink.drawRoundedRect(rect,8,8);
+        if(hit)ink.fillRect(rect,QColor(35,225,121,55));
+        else {
+            int y=rect.top()+int((QDateTime::currentMSecsSinceEpoch()%1300)*rect.height()/1300);
+            ink.drawLine(rect.left()+8,y,rect.right()-8,y);
+        }
+        ink.end();preview->setPixmap(view);
     },Qt::QueuedConnection);
+    connect(reader,&QFutureWatcher<QString>::finished,reader,[=]{reader->setProperty("reading",false);});
 }

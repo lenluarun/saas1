@@ -37,6 +37,19 @@ export function allocate(
   return [...bins, { location: name, quantity: count }];
 }
 
+export function moveStock(quantity: number, bins: Bin[], from: string, to: string, count: number) {
+  const source = from.trim().toUpperCase();
+  const index = bins.findIndex((bin) => bin.location === source);
+  if (index < 0 || source === to.trim().toUpperCase() ||
+      !(count > 0) || units(count) / 1000 !== count ||
+      units(count) > units(bins[index].quantity))
+    throw Error("Check the source shelf, destination and available quantity");
+  const reduced = bins.map((bin, i) => i === index
+    ? { ...bin, quantity: (units(bin.quantity) - units(count)) / 1000 }
+    : bin).filter((bin) => bin.quantity > 0);
+  return allocate(quantity, reduced, to, count);
+}
+
 // Consume shelved units in placement order before unassigned receiving stock.
 export function pick(bins: Bin[], count: number) {
   let remaining = units(count);

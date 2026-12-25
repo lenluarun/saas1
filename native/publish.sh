@@ -15,7 +15,7 @@ release=$(find_release "$tag")
 if [[ -z "$release" ]]; then
   draft=$(find_release "$stage")
   if [[ -z "$draft" ]]; then
-    windows='On Windows x64, download and run Lenlu-BM-Windows-x64-Setup.exe. The preview is unsigned and installs for your account.'
+    windows='On Windows x64, run Lenlu-BM-Windows-x64-CLI.exe for the OGD console or Lenlu-BM-Windows-x64-Setup.exe for the wizard. Both unsigned previews install the same app for your account.'
     if [[ -f out/Lenlu-BM-Windows-runtime.zip ]]; then
       windows='On Windows x64, extract Lenlu-BM-Windows-x64.zip and open Install.cmd.'
     fi
