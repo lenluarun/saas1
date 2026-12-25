@@ -10,31 +10,47 @@
         auto path=target.filePath("Lenlu-"+name+"-"+uuid().left(8)+"."+suffix);
         QSaveFile out(path);
         if(bytes.isEmpty()||!target.mkpath(".")||!out.open(QIODevice::WriteOnly)||
-           out.write(bytes)!=bytes.size()||!out.commit()){
+           !out.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner)||out.write(bytes)!=bytes.size()||!out.commit()){
             notice("Export failed. Check available storage.");return;
         }
         notice("Saved "+QDir::toNativeSeparators(path));
     }
-    void exportReceipt(Obj sale,QString paper,bool printer){
+    void exportReceipt(Obj sale,QString paper,bool printer,QString queue={}){
         if(printer&&paper=="A4"){notice("Choose 58mm or 80mm for ESC/POS.");return;}
         api("/tokens/receipt/"+QUrl::toPercentEncoding(text(sale,"id")),{},[=](QJsonValue v){
             auto token=v["token"].toString();
             if(token.isEmpty()){notice("Receipt unavailable.");return;}
             auto url=origin+"/api/public/receipt/"+QUrl::toPercentEncoding(token)+
                 (printer?"?format=escpos&width=":"/pdf?width=")+paper;
-            QNetworkRequest request{QUrl(url)};
-            request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
-            request.setTransferTimeout(30000);
-            auto *reply=net.get(request);busy(true);notice("Preparing receipt…");
-            connect(reply,&QNetworkReply::finished,this,[=]{
-                reply->deleteLater();busy(false);
-                auto bytes=reply->readAll();
-                if(reply->error()||reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()!=200||
-                   !(printer?bytes.startsWith("\x1b@"):bytes.startsWith("%PDF-"))){
-                    notice("Receipt export unavailable.");return;
-                }
-                saveExport(text(sale,"reference")+"-"+paper,printer?"bin":"pdf",bytes);
-            });
+            downloadDocument(url,text(sale,"reference")+"-"+paper,printer,queue);
+        });
+    }
+    void downloadDocument(QString url,QString name,bool printer=false,QString queue={}){
+        QNetworkRequest request{QUrl(url)};
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
+        request.setTransferTimeout(30000);
+        auto *reply=net.get(request);busy(true);notice("Preparing document…");
+        connect(reply,&QNetworkReply::finished,this,[=]{
+            reply->deleteLater();busy(false);
+            auto bytes=reply->readAll();
+            if(reply->error()||reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()!=200||
+               !(printer?bytes.startsWith("\x1b@"):bytes.startsWith("%PDF-"))){
+                notice("Document export unavailable.");return;
+            }
+#ifdef Q_OS_WIN
+            if(!queue.isEmpty()){
+                auto result=std::make_shared<bool>(false);
+                auto *worker=QThread::create([=]{*result=spoolReceipt(queue,bytes);});
+                busy(true);notice("Sending to "+queue+"…");
+                connect(worker,&QThread::finished,this,[=]{
+                    busy(false);
+                    notice(*result?"Sent to "+queue:"Print failed. Check the queue before retrying.");
+                });
+                connect(worker,&QThread::finished,worker,&QObject::deleteLater);
+                worker->start();return;
+            }
+#endif
+            saveExport(name,printer?"bin":"pdf",bytes);
         });
     }
     void csvFile(QString name,QList<QStringList> rows){
@@ -63,6 +79,16 @@
         QStringList names{"Transactions","Performance","Z-report"};
         for(int i=0;i<names.size();++i)
             button(tabs,names[i],[=]{reportTab=i;showPage("receipts");},reportTab==i?"primary":"");
+        button(body,"HSN summary CSV",[this]{
+            auto from=QDate::currentDate().addDays(1-reportDays).startOfDay().toUTC();
+            api("/native/hsn",{{"since",from.toString(Qt::ISODate)}},[this](QJsonValue result){
+                QList<QStringList> rows{{"HSN / SAC","Tax rate (%)","Taxable (INR)","Tax (INR)","Total (INR)"}};
+                for(QJsonValue line:result.toArray())
+                    rows.append(QStringList{line["code"].toString(),rupees(line["rate"].toDouble()),
+                        rupees(line["taxable"].toDouble()),rupees(line["tax"].toDouble()),rupees(line["total"].toDouble())});
+                csvFile("hsn-summary",rows);
+            });
+        });
         if(reportTab==0)return false;
         QMap<QString,double> staff,payments;
         int count=0;

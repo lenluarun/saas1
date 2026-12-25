@@ -54,3 +54,23 @@ function Install-BmRuntime {
     }
     return Join-Path $instance 'LenluBM.exe'
 }
+
+function Remove-BmRuntime {
+    $homeDir = Get-BmHome
+    $link = Get-BmLink
+    $backup = Join-Path $homeDir 'previous.lnk'
+    $root = Join-Path $homeDir 'releases'
+    foreach ($path in $homeDir,$root) {
+        if ((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected installation path.' }
+    }
+    foreach ($folder in Get-ChildItem -LiteralPath $root -Directory) {
+        if ($folder.Name -notmatch '^\d+\.\d+\.\d+-[a-f0-9]{32}$') { continue }
+        if ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected release path.' }
+        if (Test-Path -LiteralPath (Join-Path $folder.FullName 'LenluBM.exe')) {
+            Remove-Item -LiteralPath $folder.FullName -Recurse -Force
+        }
+    }
+    foreach ($path in $link,$backup) {
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
+    }
+}

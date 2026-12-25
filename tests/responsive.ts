@@ -47,17 +47,41 @@ try {
     if (group === "owner") assert.ok((await page.request.post("/api/login",{data:{email,password}})).ok());
     page.on("pageerror", e=>errors.add(page.url()+" "+e.message));
     const cdp = await page.context().newCDPSession(page);
+    // Wait for the actual route data, including lazy chunks. A persistent
+    // programme EventSource must not keep the page in a loading state.
+    const pending = new Set<import("playwright-core").Request>();
+    page.on("request", req => {
+      if (["fetch","xhr","script"].includes(req.resourceType())) pending.add(req);
+    });
+    page.on("requestfinished", req => pending.delete(req));
+    page.on("requestfailed", req => pending.delete(req));
+    async function ready(route: string) {
+      const deadline = Date.now() + 20000;
+      let stable = 0;
+      while (stable < 2) {
+        if (Date.now() > deadline)
+          throw Error("Screen did not settle at /" + route + " · " +
+            [...pending].map(r => new URL(r.url()).pathname).join(", "));
+        const loaded = await page.evaluate(async () => {
+          await document.fonts.ready;
+          await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+          const text = document.body.innerText;
+          return text.length > 15 && !document.querySelector(".loading, [aria-busy=true]") &&
+            !/(^|\n)(Loading( workspace| programme| bookings| feature prices| platform records)?|Checking your session)…/.test(text) &&
+            Array.from(document.images).every(img => img.complete || img.getBoundingClientRect().top >= innerHeight);
+        });
+        stable = loaded && !pending.size ? stable + 1 : 0;
+      }
+    }
     for (const route of routes) {
       await page.goto("/"+route);
-      await page.waitForFunction(()=> document.body.innerText.length>15 && !/^(Loading|Checking your session)/.test(document.body.innerText));
-      await page.evaluate(()=>document.fonts.ready);
-      await page.waitForTimeout(140);
+      await ready(route);
       const key = route.replace(/[/#]/g,"-") || "landing";
       for (const [width,scale] of [[320,1],[360,2],[390,1],[600,1],[768,1.5],[800,1],[1024,1.25],[1280,1],[1440,1],[1920,1]]) {
         const height = width < 600 ? 740 : 850;
         await page.setViewportSize({width,height});
         await cdp.send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:scale,mobile:false});
-        await page.evaluate(()=>new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+        await ready(route);
         assert.equal(await page.evaluate(()=>innerWidth),width);
         const overflow = await page.evaluate(()=>Math.max(document.body.scrollWidth,document.documentElement.scrollWidth)-innerWidth);
         if(overflow>1) errors.add(key+" at "+width+" overflows by "+overflow);

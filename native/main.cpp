@@ -7,7 +7,10 @@
 #include <QMediaDevices>
 #include <QVideoSink>
 #include <ReadBarcode.h>
+#include <MultiFormatWriter.h>
+#include <BitMatrix.h>
 #include <functional>
+#include <monocypher.h>
 
 using Obj = QJsonObject;
 using Arr = QJsonArray;
@@ -36,6 +39,7 @@ QStringList strings(const QJsonValue &value) {
     return out;
 }
 
+#include "printer.h"
 #include "workspace.h"
 
 int main(int argc, char **argv) {

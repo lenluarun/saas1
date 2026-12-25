@@ -2,6 +2,21 @@
     bool lowOnly=false;
     int inventoryOffset=0;
 
+    void editProduct(Obj product){
+        if(str("role")=="floor"){
+            auto *box=reset(true);label(box,text(product,"name"),"brand");
+            auto *price=field(box,"Selling price (₹)",rupees(product["price"].toDouble()));
+            auto id=uuid();
+            button(box,"Save price",[=]{
+                double n=paiseValue(price);
+                if(n<0){notice("Check the price.");return;}
+                action("product",{{"id",product["id"]},{"price",n}},id,"Price saved.");
+            },"primary");finishForm(box,"Cancel");return;
+        }
+        for(QJsonValue core:packages)for(QJsonValue form:core["forms"].toArray())
+            if(form["action"]=="product"){packageForm(form.toObject(),product);return;}
+        notice("Product editing is unavailable.");
+    }
     void inventory(){
         auto products=data["products"].toArray();
         auto low=[](QJsonValue p){return p["stock"].toDouble()<=p["reorder"].toDouble();};
@@ -64,10 +79,14 @@
                 auto *sku=new QVBoxLayout;line->addLayout(sku);
                 label(sku,text(p,"sku"));auto *barcode=label(sku,text(p,"barcode"),"muted");
                 barcode->setTextInteractionFlags(Qt::TextSelectableByMouse);
+                button(sku,"Label",[=]{productLabel(p);},"flat");
                 auto *price=wide?line:row(line);
                 label(price,money(p["price"].toDouble())+" / "+text(p,"unit"))->setStyleSheet("font-weight:700");
                 label(price,qty(p))->setStyleSheet(low(p)?"color:#d86d37":dark()?"color:#afdeb1":"color:#296348");
-                auto *put=button(line,"Put away",[=]{open(text(p,"id"),"putAway");});
+                auto *edit=wide?static_cast<QBoxLayout*>(new QVBoxLayout):row(line);
+                if(wide)line->addLayout(edit);
+                button(edit,str("role")=="floor"?"Edit price":"Edit",[=]{editProduct(p);});
+                auto *put=button(edit,"Put away",[=]{open(text(p,"id"),"putAway");});
                 if(wide){
                     put->setFixedWidth(95);line->setStretch(0,4);line->setStretch(1,3);line->setStretch(2,2);line->setStretch(3,2);
                 }

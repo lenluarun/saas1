@@ -209,6 +209,10 @@ export async function perform(
     allow(user, ["owner", "manager", "floor"]);
     roleFeature(t, "retail");
   }
+  if (kind === "sale" || kind === "checkin") {
+    allow(user, kind === "sale" ? ["owner", "manager", "cashier", "floor"] : ["owner", "manager", "gate"]);
+    roleFeature(t, kind === "sale" ? "retail" : "events");
+  }
   // Resolve uploaded images once, outside the retriable Mongo transaction.
   let page: z.infer<typeof pageFields> | undefined;
   if (kind === "event") {

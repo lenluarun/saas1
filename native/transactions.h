@@ -39,6 +39,17 @@
         auto *formats=row(box);
         button(formats,"Save PDF",[=]{exportReceipt(sale,paper->currentText(),false);});
         button(formats,"ESC/POS",[=]{exportReceipt(sale,paper->currentText(),true);});
+#ifdef Q_OS_WIN
+        auto *queues=new QComboBox;
+        queues->setAccessibleName("ESC/POS printer");
+        queues->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        queues->addItem("Select an ESC/POS printer");
+        queues->addItems(thermalQueues());box->addWidget(queues);
+        button(box,"Print thermal receipt",[=]{
+            if(!queues->currentIndex()){notice("Choose a compatible Windows printer.");return;}
+            exportReceipt(sale,paper->currentText(),true,queues->currentText());
+        });
+#endif
         copyLink(box,"Copy receipt link","receipt",id,"/r/");
         for(QString channel:{"Email","WhatsApp"}){
             if(!data.value("integrations")[channel].toBool())continue;
@@ -103,10 +114,34 @@
                     label(box,p["name"].toString()+" · "+number(item.value("packed")[key].toInt())+
                               " / "+number(line["qty"].toDouble())+" packed");
             }
+            button(box,"Save packing slip",[=]{packingSlip(item);});
+            if(str("role")=="owner"||str("role")=="manager")for(QString provider:{"Stripe","Razorpay"}){
+                if(!data.value("integrations")[provider].toBool())continue;
+                button(box,"Payment link · "+provider,[=]{
+                    api("/payment-link",{{"provider",provider},{"order_id",id}},[=](QJsonValue result){
+                        auto url=result["url"].toString();QUrl link(url);
+                        if(!link.isValid()||link.scheme()!="https"||link.host().isEmpty()||!link.userInfo().isEmpty()){
+                            notice("Payment link unavailable.");return;
+                        }
+                        auto *pane=reset(true);label(pane,text(item,"reference"),"brand");label(pane,url);
+                        showCode(pane,url,text(item,"reference"));
+                        button(pane,"Copy checkout URL",[=]{QApplication::clipboard()->setText(url);notice("Checkout URL copied.");});
+                        finishForm(pane);
+                    });
+                });
+            }
             copyLink(box,"Copy tracking link","order",id,"/track/");
         }else{
             label(box,text(item,"name"),"brand");label(box,text(item,"phone"));label(box,text(item,"email"));
             label(box,number(item["points"].toDouble())+" points · "+money(item["wallet"].toDouble())+" store credit");
+            if(screens().contains("sale"))button(box,"Loyalty card",[=]{
+                api("/tokens/loyalty/"+QUrl::toPercentEncoding(id),{},[=](QJsonValue reply){
+                    auto *pane=reset(true);label(pane,text(item,"name"),"brand");
+                    label(pane,number(item["points"].toDouble())+" loyalty points");
+                    showCode(pane,reply["token"].toString(),"loyalty");
+                    finishForm(pane);
+                });
+            });
             for(QJsonValue sale:data["sales"].toArray())if(sale["customer_id"]==id)
                 button(box,sale["reference"].toString(),[=]{receipt(sale.toObject());});
         }
@@ -117,6 +152,23 @@
         label(box,text(event,"venue")+" · "+date(text(event,"starts_at")));
         if(str("role")=="gate"){
             button(box,"Gate scanner",[this]{showPage("checkin");});finishForm(box);return;
+        }
+        if(screens().contains("bookings")){
+            bool deleted=event["deleted_at"].isString();
+            QString operation=deleted?"Restore event":"Delete event";
+            button(box,operation,[=]{
+                auto *pane=reset(true);
+                label(pane,operation,"brand");label(pane,text(event,"name"));
+                label(pane,deleted?"Restoring keeps this event private. Publish it separately to reopen bookings.":
+                    "This removes the public listing and stops new sales. Issued tickets and past sales will remain.");
+                auto key=uuid();
+                button(pane,"Confirm "+operation.toLower(),[=]{
+                    action(deleted?"restoreEvent":"deleteEvent",{{"event_id",event["id"]}},key,
+                           deleted?"Event restored.":"Moved to deleted events.");
+                },"primary");
+                finishForm(pane,"Cancel");
+            });
+            if(deleted){finishForm(box);return;}
         }
         auto *holder=field(box,"Ticket holder");
         auto *tier=new QComboBox;tier->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
@@ -146,6 +198,7 @@
             api("/action/issue",{{"actor",str("actor")},{"tenant",str("tenant")},{"id",key},{"input",input}},[=](QJsonValue result){
                 auto *pass=reset(true);label(pass,"Pass issued","brand");label(pass,result["number"].toString());
                 label(pass,result["tier"].toString()+" · Admit "+number(result["admit"].toInt()));
+                showCode(pass,result["number"].toString(),"pass");
                 button(pass,"Copy private pass link",[=]{QApplication::clipboard()->setText(origin+"/pass/"+result["token"].toString());notice("Pass link copied.");});
                 button(pass,"Done",[this]{sync();});scroll->setWidget(shell->parentWidget());
             });

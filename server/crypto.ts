@@ -34,6 +34,10 @@ async function secret() {
 const master = await secret();
 const key = (purpose: string) =>
   createHmac("sha256", master).update(purpose).digest();
+// Only delivered over the authenticated native session. Domain separation
+// keeps this device journal key independent of ticket and receipt secrets.
+export const journalKey = (tenant: string, actor: string) =>
+  key("native-journal/v1/" + JSON.stringify([tenant, actor])).toString("hex");
 export const digest = (s: string) =>
   createHash("sha256").update(s).digest("hex");
 export type Pass = {

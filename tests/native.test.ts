@@ -77,6 +77,10 @@ test("workspace login, packages, stock, add-on approvals and renewal", async (t)
   const manifest = () => call("/native/manifest");
   const m = await manifest();
   assert.equal(m.license, "two-days");
+  assert.match(m.journalKey, /^[a-f0-9]{64}$/);
+  const plainManifest = await fetch(base + "/native/manifest", {headers:{cookie}});
+  assert.equal((await plainManifest.json()).journalKey, undefined);
+  assert.match(plainManifest.headers.get("cache-control")!, /no-store/);
   assert.deepEqual(
     m.packages.map((x: any) => x.id),
     ["retail", "studio", "reports"],
@@ -94,7 +98,12 @@ test("workspace login, packages, stock, add-on approvals and renewal", async (t)
   );
   await call("/native/packages/google", undefined, 403);
   await call("/native/packages/events", undefined, 403);
+  await call("/native/setup", { field: "name", action: "skip" });
+  await call("/native/setup", { field: "address", action: "defer" });
+  assert.deepEqual((await manifest()).setup, { name: "skip", next: "address", deferred: true });
+  await call("/native/setup", { field: "upi", value: "bad" }, 400);
   await call("/native/setup", { field: "address", value: "New Street" });
+  assert.deepEqual((await manifest()).setup, { name: "skip", address:"save", next: "footer", deferred: false });
   assert.equal((await manifest()).address, "New Street");
   const p = products[0];
   const lots = () => call("/lots/" + p.id);
@@ -135,10 +144,16 @@ test("workspace login, packages, stock, add-on approvals and renewal", async (t)
   assert.equal((await lots())[0].quantity, lot.quantity);
   const items = [{ product_id: p.id, qty: 1 }];
   const { total } = await call("/native/quote", { items });
+  const saleId = randomUUID();
   const sale = await action("sale", {
     items,
     payments: [{ method: "Cash", amount: total }],
-  });
+  }, saleId);
+  // A lost acknowledgement reuses the original operation and stock allocation.
+  const replay = await action("sale", {items, payments:[{method:"Cash",amount:total}]}, saleId);
+  assert.equal(replay.id,sale.id);
+  const period = {since:new Date(Date.now()-86400000).toISOString()};
+  assert.equal((await call("/native/hsn",period))[0].total,total);
   assert.equal((await lots())[0].bins[0].quantity, 2);
   const {token} = await call("/tokens/receipt/" + sale.id);
   for (const width of ["58mm","80mm"]) {
@@ -155,13 +170,22 @@ test("workspace login, packages, stock, add-on approvals and renewal", async (t)
   await action("returnItems",{...refund,amount:total+1},randomUUID(),400);
   await action("returnItems",refund);
   await action("returnItems",refund,randomUUID(),400);
+  assert.deepEqual(await call("/native/hsn",period),[]);
   const [returned]=await lots();
   assert.equal(returned.quantity,lot.quantity);
   assert.equal(pending(returned.quantity,returned.bins),lot.quantity-2);
   const role=async(role:string)=>db.collection("staff").updateOne(
     {tenant_id:tenant.id,id:user.id},{$set:{role}},
   );
+  await update({features:{retail:false,events:false,commerce:false}});
+  assert.equal((await manifest()).journalKey,undefined);
+  await action("sale",{},saleId,400);
+  await action("putAway",placement,requestId,400);
+  await update({features:{retail:true,events:false,commerce:false}});
+  assert.equal((await manifest()).journalKey,m.journalKey);
   await role("cashier");
+  await call("/native/hsn",period,403);
+  await call("/native/setup",{field:"name",action:"skip"},403);
   await action("putAway",placement,requestId,403);
   await call("/lots/"+p.id,undefined,403);
   await role("floor");
@@ -235,4 +259,21 @@ test("workspace login, packages, stock, add-on approvals and renewal", async (t)
       .countDocuments({ "workspaceRequest.tenant": tenant.id }),
     2,
   );
+  const renewal = await db.collection("notifications").findOne({
+    "workspaceRequest.tenant": tenant.id,
+    "workspaceRequest.decision": { $exists: false },
+  });
+  assert.ok(renewal);
+  cookie=login.headers.get("set-cookie")!.split(";")[0];
+  await call("/owner/business", {
+    ...approval, approveRequest:renewal.workspaceRequest.id,
+    expires:new Date(Date.now()+day*30).toISOString(),
+  });
+  cookie="";
+  await call("/login",cred);
+  const restored=await manifest();
+  assert.equal(restored.license,"active");
+  assert.equal(restored.journalKey,m.journalKey);
+  assert.equal(restored.requests.find((item:any)=>item.id===renewal.workspaceRequest.id).status,"approved");
+  assert.equal((await call("/native/packages/retail")).id,"retail");
 });

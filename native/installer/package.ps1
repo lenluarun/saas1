@@ -34,5 +34,12 @@ Compress-Archive -Path "$runtime/*" -DestinationPath "$bundle/runtime.zip"
 Copy-Item "$PSScriptRoot/Install.cmd" -Destination $bundle
 node "$PSScriptRoot/render.mjs" installer $bundle $Ogd $version $Certificate
 if ($LASTEXITCODE) {throw 'Installer generation failed'}
-if ($Certificate) { Set-BmSignature "$bundle/Install.ps1" }
-Compress-Archive -Path "$bundle/*" -DestinationPath "$Output/Lenlu-BM-Windows-x64.zip"
+if ($Certificate) {
+    Set-BmSignature "$bundle/Install.ps1"
+    Compress-Archive -Path "$bundle/*" -DestinationPath "$Output/Lenlu-BM-Windows-x64.zip"
+} else {
+    # A downloaded, unsigned Install.ps1 is blocked on RemoteSigned machines.
+    # Keep the legacy archive URL, with just one runnable entry point.
+    & "$PSScriptRoot/preview.ps1" -Runtime $runtime -Output $Output
+    Compress-Archive -LiteralPath "$Output/Lenlu-BM-Windows-x64-Setup.exe" -CompressionLevel NoCompression -DestinationPath "$Output/Lenlu-BM-Windows-x64.zip"
+}

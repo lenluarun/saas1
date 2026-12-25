@@ -404,7 +404,10 @@ try {
   const downloadQR = async (name: RegExp) => {
     const file = shop.waitForEvent("download", { timeout: 60000 });
     await qrDialog.getByRole("button", { name }).click();
-    const result = await file;
+    const result = await file.catch(async (cause) => {
+      const status = await qrDialog.getByRole("status").textContent();
+      throw Error("QR export " + name + " failed · " + status, { cause });
+    });
     const bytes = await readFile(await result.path());
     await result.delete();
     return bytes;

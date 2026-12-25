@@ -14,6 +14,8 @@
         };
         connect(timer,&QTimer::timeout,this,[=]()mutable{
             if(waiting)return;
+            // Do not capture before in-flight product artwork and layouts settle.
+            if(stage==13 && !net.findChildren<QNetworkReply*>().isEmpty())return;
             bool ok=true;
             switch(stage++){
             case 0:
@@ -22,18 +24,27 @@
                 grab().save("login.png");
                 entry("Email","shop@example.invalid");
                 entry("Password",qEnvironmentVariable("BM_TEST_PASSWORD"));
+                entry("Authenticator or recovery code (if enabled)",qEnvironmentVariable("BM_TEST_FACTOR"));
                 scroll->widget()->findChild<QCheckBox*>()->setChecked(true);
-                ok=click("Accept and continue")||click("Sign in");break;
+                ok=click("Accept and continue")||click("Sign in");
+                if(qEnvironmentVariableIsSet("BM_TEST_RESUME"))stage=41;
+                break;
             case 1:ok=page=="setup"&&click("Skip");break;
             case 2:ok=click("Set up later");break;
             case 3:
                 grab().save("overview.png");
                 ok=page=="home"&&!screens().contains("events")&&click("Settings")&&click("Resume business setup")
-                    &&step==1&&click("Set up later")&&click("Inventory")&&click("Put away");break;
+                    &&step==1&&click("Set up later");stage=40;break;
+            case 40:ok=click("Inventory")&&click("Put away");stage=4;break;
             case 4:ok=click("Load batches");break;
             case 5:ok=entry("Shelf or bin","Rack 2")&&click("Put away");break;
             case 6:ok=message->text().contains("location saved")&&click("Point of sale");break;
-            case 7:grab().save("pos.png");ok=click("Add to cart");break;
+            case 7:{
+                grab().save("pos.png");
+                auto raw="item:"+data.value("products")[0]["barcode"].toString();
+                ok=entry("Find product",decodeCode(codeImage(raw,420)))&&click("Add to cart");
+                break;
+            }
             case 8:{
                 auto *confirm=scroll->widget()->findChild<QCheckBox*>();
                 if(!confirm){ok=false;break;}
@@ -69,16 +80,127 @@
                         ok=click("Complete sale")&&cart.isEmpty()&&pendingSales().size()==1;
                     }
                     QFile::remove("offline");
-                    if(ok)sync();
-                }else ok=pendingSales().isEmpty()&&!disconnected&&click("Plan && add-ons")&&click("Send request");
-                if(part++<2)stage--;
+                    if(ok){
+                        const auto file=pendingSales().first();
+                        QFile bytes(outbox().filePath(file));
+                        ok=bytes.open(QFile::ReadWrite);
+                        auto saved=bytes.readAll();
+                        if(!ok||saved.size()<=44){ok=false;break;}
+                        auto changed=saved;changed[44]=char(changed.at(44)^1);
+                        bytes.seek(0);bytes.write(changed);bytes.close();
+                        ok=readRequest(file).isEmpty() && bytes.open(QFile::WriteOnly) && bytes.write(saved)==saved.size();
+                        bytes.close();
+                        if(!ok)break;
+                        auto sale=readRequest(file);
+                        auto product=data.value("products")[0];
+                        // The journal reserves stock, even without a response.
+                        ok=!sale.isEmpty() && localQuote(Arr{Obj{{"product_id",product["id"]},
+                            {"qty",product["stock"]}}},"").isEmpty();
+                        if(ok){QCoreApplication::exit(42);return;}
+                    }
+                }
+                ++part;stage=10;break;
+            }
+            case 41:
+                ok=pendingSales().isEmpty()&&!disconnected && page=="home" && resumeStep()==1 &&
+                    click("Plan && add-ons")&&click("Send request");break;
+            case 42:
+                if(!screens().contains("google")||!QFile::exists("entry-code")){stage--;break;}
+                ok=resources.contains("google") && QFile::exists(":/modules/google/sheets.gs");
+                if(ok)sync();break;
+            case 43:{
+                showPage("checkin");
+                auto *events=section->findChild<QComboBox*>();
+                ok=events&&events->count()>1;
+                if(ok){events->setCurrentIndex(1);ok=click("Sync offline pass list");}
                 break;
             }
-            case 11:
-                if(!screens().contains("google"))stage--;
-                else ok=resources.contains("google") && QFile::exists(":/modules/google/sheets.gs");
+            case 44:{
+                QFile flag("offline"),token("entry-code");
+                ok=flag.open(QFile::WriteOnly)&&token.open(QFile::ReadOnly)&&
+                    entry("Gate","North")&&entry("Ticket code",QString::fromUtf8(token.readAll()))&&click("Review ticket");
                 break;
-            case 12:ok=screens().contains("google")&&click("Overview");resize(380,800);break;
+            }
+            case 45:{
+                ok=disconnected&&click("Confirm admission")&&pendingGates().size()==1;
+                if(ok){
+                    auto req=readRequest(pendingGates().first());
+                    ok=!req.isEmpty()&&offlinePass(gateEvent,req.value("input")["token"].toString()).isEmpty();
+                }
+                QFile::remove("offline");
+                if(ok)sync();break;
+            }
+            case 46:ok=pendingGates().isEmpty()&&click("Reports")&&click("HSN summary CSV");break;
+            case 47:ok=QDir().entryList({"Lenlu-hsn-summary*.csv"}).size()==1&&click("Z-report")&&
+                entry("Counted cash (₹)","10.00")&&click("Export CSV");break;
+            case 48:
+                ok=QDir().entryList({"Lenlu-z-report*.csv"}).size()==1&&click("Inventory")&&click("Edit")&&
+                    entry("HSN / SAC","1905")&&click("Save product");break;
+            case 49:ok=message->text().contains("Product saved")&&click("Bill generator");break;
+            case 50:
+                ok=click("New bill")&&entry("Customer","Cedar")&&entry("Description","Delivery")&&
+                    entry("Unit price (₹)","25.50")&&click("Save bill");break;
+            case 51:
+                ok=click("Edit bill")&&entry("Notes","Collect at counter")&&click("Save bill");break;
+            case 52:ok=click("View bill")&&click("Save PDF");break;
+            case 53:
+                ok=QDir().entryList({"Lenlu-*.pdf"}).size()==2&&click("Back");break;
+            case 54:
+                ok=click("Orders")&&click("New order")&&entry("Customer","Cedar")&&
+                    entry("Delivery address","North")&&click("New order");break;
+            case 55:{
+                auto order=data.value("orders")[0];
+                QString sku;
+                for(QJsonValue p:data["products"].toArray())if(p["id"]==order["items"][0]["product_id"])sku=p["sku"].toString();
+                ok=message->text().contains("Order created")&&!sku.isEmpty()&&click("Pack an order")&&
+                    entry("Order tracking number",order["tracking"].toString())&&entry("Product barcode or SKU",sku)&&
+                    click("Verify and pack one item");break;
+            }
+            case 56:
+                ok=message->text().contains("Item packed")&&click("Events")&&click("Create private event")&&
+                    entry("Event name","Native event")&&entry("Venue","New hall")&&entry("Capacity","8")&&
+                    entry("People per pass","2")&&click("Add question")&&entry("Question","Team")&&
+                    click("Create private event");break;
+            case 57:
+                ok=message->text().contains("Private event saved")&&click("Receipt studio")&&
+                    click("Add custom text")&&click("Move up")&&click("Save receipt");break;
+            case 58:
+                ok=message->text().contains("Settings saved")&&click("Point of sale")&&click("Add to cart");break;
+            case 59:{
+                QComboBox *exchange=nullptr;
+                for(auto *c:section->findChildren<QComboBox*>())if(c->accessibleName()=="Exchange credit note"&&c->isVisible())exchange=c;
+                auto *confirm=section->findChild<QCheckBox*>();
+                ok=exchange&&exchange->count()==2&&confirm;
+                if(ok){exchange->setCurrentIndex(1);confirm->setChecked(true);ok=click("Complete sale");}
+                break;
+            }
+            case 60:{
+                ok=message->text().contains("Sale completed")&&click("Orders");
+                auto *orders=section->findChild<QListWidget*>();
+                if(!ok||!orders){ok=false;break;}
+                orders->setCurrentRow(0);ok=click("View order")&&click("Save packing slip");stage=62;break;
+            }
+            case 62:
+                ok=QDir().entryList({"Lenlu-*-shipping-*.pdf"}).size()==1&&click("Back")&&click("Inventory")
+                    &&click("Label")&&click("Save QR code")&&QDir().entryList({"Lenlu-*-qr-*.png"}).size()==1
+                    &&click("Back")&&click("Customers")&&click("Add customer")&&entry("Name","Cedar rewards")
+                    &&entry("Mobile number","+919876123456")&&entry("Email","loyalty@example.invalid")&&click("Add customer");break;
+            case 63:{
+                auto *people=section->findChild<QListWidget*>();
+                if(!people){ok=false;break;}
+                for(int i=0;i<people->count();i++)if(people->item(i)->text().contains("Cedar rewards"))people->setCurrentRow(i);
+                ok=click("View customer")&&click("Loyalty card");break;
+            }
+            case 64:{
+                ok=click("Save QR code");auto files=QDir().entryList({"Lenlu-loyalty-*.png"});
+                if(!ok||files.size()!=1){ok=false;break;}
+                auto token=decodeCode(QImage(files.first()));
+                ok=token.startsWith("tm1.")&&click("Back")&&click("Point of sale")&&entry("Find product",token)&&click("Add to cart");
+                break;
+            }
+            case 65:
+                ok=!customerId.isEmpty()&&registerCustomer&&registerCustomer->currentText().contains("Cedar rewards")&&click("Overview");
+                resize(380,800);stage=13;break;
             case 13:{
                 static int position=-1;
                 if(position<0){
@@ -103,7 +225,18 @@
                     resize(widths[position/pages.size()],850);
                     showPage(pages[position%pages.size()]);stage--;break;
                 }
-                ok=!QFile::exists("bounds.txt") && click("Sign out");break;
+                QFile marker("downgrade");
+                ok=!QFile::exists("bounds.txt") && marker.open(QFile::WriteOnly);
+                stage=61;break;
+            }
+            case 61:{
+                if(str("plan")!="Free"){stage--;break;}
+                ok=screens().contains("sale")&&!screens().contains("google")&&!screens().contains("events")
+                    &&!screens().contains("orders")&&passLists.isEmpty()
+                    &&!resources.contains("google")&&!QFile::exists(":/modules/google/sheets.gs");
+                for(QString id:{"google","events","commerce"})
+                    for(QString type:{".json",".rcc"})ok=ok&&!QFile::exists("test-cores/"+id+type);
+                ok=ok&&click("Sign out");stage=14;break;
             }
             case 14:ok=profile.isEmpty();if(ok){QCoreApplication::exit(0);return;}break;
             default:ok=false;
@@ -112,6 +245,7 @@
                 grab().save("failure.png");
                 QFile f("failure.txt");f.open(QIODevice::WriteOnly);
                 f.write((QString::number(stage-1)+" "+page+" "+message->text()).toUtf8());
+                qWarning()<<"UI check failed"<<stage-1<<page<<message->text();
                 QCoreApplication::exit(1);
             }
         });

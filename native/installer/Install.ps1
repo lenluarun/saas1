@@ -49,19 +49,7 @@ __START__
             if ((Choose 'Uninstall Lenlu BM?' 'Close the workspace before continuing.' @('Cancel','Remove installed versions')) -ne 2) {
                 throw [OperationCanceledException]::new()
             }
-            foreach ($path in $homeDir,$root) {
-                if ((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected installation path.' }
-            }
-            foreach ($folder in Get-ChildItem -LiteralPath $root -Directory) {
-                if ($folder.Name -notmatch '^\d+\.\d+\.\d+-[a-f0-9]{32}$') { continue }
-                if ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected release path.' }
-                if (Test-Path -LiteralPath (Join-Path $folder.FullName 'LenluBM.exe')) {
-                    Remove-Item -LiteralPath $folder.FullName -Recurse -Force
-                }
-            }
-            foreach ($path in $link,$backup) {
-                if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
-            }
+            Remove-BmRuntime
             $outcome = 'Lenlu BM uninstalled. Workspace preferences were kept.'
             return
         }

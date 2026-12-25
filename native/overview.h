@@ -40,21 +40,23 @@
             for(QJsonValue note:sale["credits"].toArray())for(QJsonValue line:note["items"].toArray())sold[line["product_id"].toString()]-=line["qty"].toDouble();
         }
         auto *grid=new QGridLayout;body->addLayout(grid);grid->setSpacing(14);
-        const int columns=width()<355?1:width()<1100?2:4;
+        const int columns=width()<1100?2:4;
+        if(width()<420)grid->setSpacing(8);
         QStringList labels{"Total revenue","Transactions","Avg. order value","Active customers"};
         QStringList icons{"wallet","bills","orders","customers"};
         for(int n=0;n<4;n++){
             auto *cell=new QVBoxLayout;grid->addLayout(cell,n/columns,n%columns);
             auto *metric=card(cell);metric->setSpacing(8);
+            if(width()<420)metric->setContentsMargins(8,10,8,10);
             if(!n)metric->parentWidget()->setStyleSheet("QFrame#card{background:#ffdd36;border:1px solid #151612} QLabel{color:#151612}");
             auto *head=row(metric);
             auto *symbol=new QLabel;symbol->setPixmap(glyph(icons[n]).pixmap(17,17));head->addWidget(symbol);
-            label(head,labels[n])->setStyleSheet("font-weight:700;font-size:12px");
+            label(head,labels[n])->setStyleSheet(width()<420?"font-weight:700;font-size:10px":"font-weight:700;font-size:12px");
             double value=cur.value(n),before=prev.value(n);
             double delta=before?(value-before)/before*100:0;
             auto *amount=label(metric,n%2?number(value):money(value),"amount");
             QString amountText=amount->text();
-            int maxWidth=(width()-(width()>=800?285:28))/columns-46;
+            int maxWidth=(width()-(width()>760?railWidth()+50:42))/columns-(width()<420?26:46);
             for(int size=36;size>=14;size-=2){
                 QFont f("Barlow Condensed ExtraBold");f.setPixelSize(size);f.setWeight(QFont::ExtraBold);
                 if(QFontMetrics(f).horizontalAdvance(amountText)<maxWidth||size==14){
@@ -92,7 +94,7 @@
         auto *recent=card(summary,"Recent transactions");
         label(recent,"Latest activity across your channels","muted");
         if(latest.isEmpty())label(recent,"No transactions in this period.","muted");
-        for(QJsonValue s:latest)label(recent,s["reference"].toString()+" · "+s["channel"].toString()+" · "+money(s["total"].toDouble()));
+        for(QJsonValue s:latest)label(recent,s["reference"].toString()+" · "+s["channel"].toString()+" · "+money(netTotal(s)));
         button(recent,"View all",[this]{showPage("receipts");},"flat");recent->addStretch();
         auto *popular=card(summary,"Top products");label(popular,"Best sellers by units sold","muted");
         QList<Obj> rows;

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { resources } from "./nativeResources";
 import { createHash, randomUUID } from "node:crypto";
 import { audit, query, transaction } from "./db";
-import { digest } from "./crypto";
+import { digest, journalKey } from "./crypto";
 import { limited } from "./security";
 import {
   calculate,
@@ -12,9 +12,11 @@ import {
   type Tenant,
   type User,
 } from "../shared/model";
+import { checkTaxId, hsnReport } from "../shared/gst";
 import { defaultFields } from "../shared/invoice";
 import { quoteReturn } from "../shared/returns";
 import { googleAllowance } from "../shared/workspacePlans";
+import { salesChannels } from "./operations";
 import { googleScript } from "../shared/google";
 
 const manager = (u: User) => u.role === "owner" || u.role === "manager";
@@ -69,6 +71,7 @@ export function packagesFor(t: Tenant, u: User) {
                   ["name", "Product name"],
                   ["sku", "SKU"],
                   ["barcode", "Barcode"],
+                  ["hsn", "HSN / SAC"],
                   ["category", "Category", "text", "General"],
                   ["unit", "Sell by", "unit"],
                   ["price", "Selling price (₹)", "paise"],
@@ -157,6 +160,7 @@ export function packagesFor(t: Tenant, u: User) {
                   fields: [
                     ["name", "Name"],
                     ["phone", "Mobile number"],
+                    ["email", "Email"],
                   ],
                 },
               ]
@@ -237,7 +241,7 @@ native.use((_req, res, next) => {
   next();
 });
 
-native.get("/manifest", async (_req, res) => {
+native.get("/manifest", async (req, res) => {
   const { tenant: t, user: u, licenseEnd, planLimits } = res.locals;
   const cores = packagesFor(t, u);
   const owner = billingOwner(u);
@@ -245,6 +249,10 @@ native.get("/manifest", async (_req, res) => {
     schema: 1,
     tenant: t.id,
     actor: u.id,
+    ...(req.get("X-BM-Client") === "native" && (cores.retail || cores.events)
+      ? { journalKey: journalKey(t.id, u.id) }
+      : {}),
+    ...(cores.events ? { assignedEvent: u.event_id || "" } : {}),
     role: u.role,
     roleLabel: roleLabels[u.role as User["role"]],
     operator: u.name,
@@ -259,7 +267,10 @@ native.get("/manifest", async (_req, res) => {
     secondary: t.brand.secondary,
     ...(owner
       ? {
+          setup: (await query.find("staff", { tenant_id: t.id, id: u.id }, {}, "native_setup"))[0]?.native_setup,
           address: t.brand.address,
+          taxId: t.brand.taxId,
+          upi: t.brand.upi,
           footer: t.brand.footer,
           google: googleAllowance(t.plan, t.google_extras),
           limits: planLimits,
@@ -308,24 +319,55 @@ native.post("/request", async (req, res) => {
 native.post("/setup", async (req, res) => {
   const { tenant: t, user: u } = res.locals;
   if (!billingOwner(u)) throw Error("Permission denied");
-  const { field, value } = z
+  const fields = ["name", "address", "footer", "taxId", "upi"] as const;
+  const { field, value, action } = z
     .object({
-      field: z.enum(["name", "address", "footer"]),
-      value: z.string().trim().min(1).max(180),
+      field: z.enum(fields),
+      value: z.string().trim().min(1).max(180).optional(),
+      action: z.enum(["save", "skip", "defer"]).default("save"),
     })
     .strict()
     .parse(req.body);
-  if (field === "name" && value.length > 80)
-    throw Error("Use up to 80 characters");
-  await transaction(null, async (q) => {
-    await q.change(
-      "tenants",
-      { id: t.id },
-      { $set: { [field === "name" ? field : "brand." + field]: value } },
-    );
-    await audit(q, t.id, u.id, "native.setup", field);
+  if ((action === "save") !== !!value) throw Error("Choose Save, Skip or Set up later");
+  if (field === "name" && value && value.length > 80) throw Error("Use up to 80 characters");
+  if (field === "upi" && value && (value.length > 150 || !/^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+$/.test(value)))
+    throw Error("Check the merchant UPI ID");
+  const setup = await transaction(null, async (q) => {
+    const [staff] = await q.scoped(t.id).find("staff", { id: u.id }, {}, "native_setup");
+    const progress = staff.native_setup || {};
+    if (value) {
+      const [tenant] = await q.find("tenants", { id: t.id });
+      const saved = field === "taxId"
+        ? checkTaxId(z.string().max(64).parse(value), tenant.brand.taxSystem, tenant.brand)
+        : value;
+      await q.change("tenants", { id: t.id }, {
+        $set: { [field === "name" ? field : "brand." + field]: saved },
+      });
+      await audit(q, t.id, u.id, "native.setup", field);
+    }
+    if (action !== "defer") progress[field] = action;
+    const index = fields.indexOf(field);
+    progress.next = action === "defer" ? field :
+      fields.slice(index + 1).find(k => progress[k] !== "save") || "";
+    progress.deferred = action === "defer";
+    await q.scoped(t.id).change("staff", { id: u.id }, { $set: { native_setup: progress } });
+    return progress;
   });
-  res.json({ ok: true });
+  res.json({ ok: true, setup });
+});
+
+// Use the same credit-note allocation and classification as the web reports.
+native.post("/hsn", async (req, res) => {
+  const { tenant: t, user: u } = res.locals;
+  if (!packagesFor(t, u).reports) throw Error("Permission denied");
+  const { since } = z.object({ since: z.string().datetime() }).strict().parse(req.body);
+  const from = new Date(since);
+  if (+from < Date.now() - 32 * 86400000) throw Error("Choose a recent report period");
+  const sales = await transaction(t.id, q => q.sales({
+    channel: { $in: salesChannels(t) },
+    created_at: { $gte: from },
+  }));
+  res.json(hsnReport(sales));
 });
 
 native.post("/quote", async (req, res) => {

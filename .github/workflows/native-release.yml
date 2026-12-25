@@ -6,6 +6,11 @@ on:
 permissions:
   contents: read
 
+# Keep every push. Only a published release consumes a version.
+concurrency:
+  group: lenlu-native-release
+  queue: max
+
 jobs:
   version:
     if: github.ref == 'refs/heads/feature/native-workspace'
@@ -18,6 +23,8 @@ jobs:
         with:
           node-version: 24
       - id: number
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: node native/version.mjs
 
   verify:
@@ -51,6 +58,10 @@ jobs:
           npm test
           CHROME_PATH="$(which google-chrome)" npm run test:browser
           CHROME_PATH="$(which google-chrome)" node_modules/.bin/tsx tests/responsive.ts
+          npm run edge:build
+          node deploy/check-worker.mjs
+          npm run test:worker
+          npm run edge:check
 
   windows:
     runs-on: windows-2022
@@ -76,12 +87,28 @@ jobs:
           if ($LASTEXITCODE) {throw 'Configuration failed'}
           cmake --build build --parallel 3
           if ($LASTEXITCODE) {throw 'Build failed'}
-          ./native/installer/package.ps1 -Build "$PWD/build" -Ogd bundled -Output "$PWD/out"
-          ./native/installer/check.ps1 -Bundle "$PWD/out/bundle"
+      - name: Prepare Inno Setup for standalone Windows previews
+        run: |
+          $file = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.3.exe'
+          Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe' -OutFile $file
+          if ((Get-FileHash -LiteralPath $file).Hash -ne '9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732') { throw 'Inno Setup hash mismatch' }
+          $dir = Join-Path $env:RUNNER_TEMP 'Inno'
+          $p = Start-Process -FilePath $file -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`"" -WindowStyle Hidden -Wait -PassThru
+          if ($p.ExitCode -or !(Test-Path "$dir/ISCC.exe")) { throw 'Inno Setup unavailable' }
+          "BM_ISCC=$dir\ISCC.exe" >> $env:GITHUB_ENV
+      - name: Package and test Windows installation and recovery
+        env:
+          BM_WINDOWS_PFX: ${{ secrets.BM_WINDOWS_PFX }}
+          BM_WINDOWS_PASSWORD: ${{ secrets.BM_WINDOWS_PASSWORD }}
+        run: |
+          $env:PATH="C:\Qt\Tools\mingw1310_64\bin;C:\Qt\6.8.3\mingw_64\bin;$env:PATH"
+          ./native/installer/build-windows.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: native-windows
-          path: out/Lenlu-BM-Windows-x64.zip
+          path: |
+            out/Lenlu-BM-Windows-*.zip
+            out/Lenlu-BM-Windows-x64-Setup.exe
           if-no-files-found: error
 
   android:
@@ -105,17 +132,18 @@ jobs:
           log-accepted-android-sdk-licenses: false
       - name: Build Android ARM64
         run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          sdkmanager "platforms;android-35" "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018"
           export ANDROID_SDK_ROOT="$ANDROID_HOME"
           export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018"
           pip install aqtinstall==3.3.0 ninja
-          aqt install-qt linux desktop 6.8.3 linux_gcc_64 -O "$RUNNER_TEMP/Qt"
-          aqt install-qt linux android 6.8.3 android_arm64_v8a -O "$RUNNER_TEMP/Qt" -m qtmultimedia
+          aqt install-qt linux desktop 6.10.3 linux_gcc_64 -O "$RUNNER_TEMP/Qt"
+          aqt install-qt linux android 6.10.3 android_arm64_v8a -O "$RUNNER_TEMP/Qt" -m qtmultimedia
           git clone https://github.com/KDAB/android_openssl.git "$RUNNER_TEMP/openssl"
           git -C "$RUNNER_TEMP/openssl" checkout b71f1470962019bd89534a2919f5925f93bc5779
-          "$RUNNER_TEMP/Qt/6.8.3/android_arm64_v8a/bin/qt-cmake" -S native -B build -GNinja \
+          "$RUNNER_TEMP/Qt/6.10.3/android_arm64_v8a/bin/qt-cmake" -S native -B build -GNinja \
             -DCMAKE_BUILD_TYPE=Release -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 \
-            -DQT_HOST_PATH="$RUNNER_TEMP/Qt/6.8.3/gcc_64" -DANDROID_OPENSSL="$RUNNER_TEMP/openssl" -DBM_RELEASE_VERSION="$VERSION"
+            -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON -DQT_HOST_PATH="$RUNNER_TEMP/Qt/6.10.3/gcc_64" \
+            -DANDROID_OPENSSL="$RUNNER_TEMP/openssl" -DBM_RELEASE_VERSION="$VERSION"
           cmake --build build --parallel 3 --target apk
           cd build/android-build
           ./gradlew assembleRelease bundleRelease
@@ -123,10 +151,62 @@ jobs:
           cp build/outputs/apk/release/*-unsigned.apk ../../out/Lenlu-BM-arm64-unsigned.apk
           cp build/outputs/bundle/release/*.aab ../../out/Lenlu-BM-arm64-unsigned.aab
           for file in ../../out/*; do unzip -tq "$file"; done
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging ../../out/Lenlu-BM-arm64-unsigned.apk > "$RUNNER_TEMP/badging"
+          grep -F "package: name='me.lenlu.bm' versionCode='${VERSION//./}' versionName='$VERSION'" "$RUNNER_TEMP/badging"
+          grep -F "android.permission.CAMERA" "$RUNNER_TEMP/badging"
+          grep -F "native-code: 'arm64-v8a'" "$RUNNER_TEMP/badging"
+          python3 ../../native/check-android.py ../../out/Lenlu-BM-arm64-unsigned.apk
+          # Use a different app ID and provider authority for the preview key.
+          echo 'android.buildTypes.release.applicationIdSuffix = ".preview"' >> build.gradle
+          ./gradlew assembleRelease
+          cp build/outputs/apk/release/*-unsigned.apk ../../preview-unsigned.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-input
+          path: preview-unsigned.apk
+          if-no-files-found: error
+      - name: Sign Android packages when the upload key is configured
+        env:
+          BM_ANDROID_KEYSTORE: ${{ secrets.BM_ANDROID_KEYSTORE }}
+          BM_ANDROID_ALIAS: ${{ secrets.BM_ANDROID_ALIAS }}
+          BM_STORE_PASSWORD: ${{ secrets.BM_STORE_PASSWORD }}
+          BM_KEY_PASSWORD: ${{ secrets.BM_KEY_PASSWORD }}
+        run: bash native/sign-android.sh
       - uses: actions/upload-artifact@v4
         with:
           name: native-android
-          path: out/*
+          path: |
+            out/*.apk
+            out/*.aab
+          if-no-files-found: error
+
+  android-preview:
+    needs: [version, android]
+    if: github.ref == 'refs/heads/feature/native-workspace'
+    runs-on: ubuntu-24.04
+    environment: bm-android-preview
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@v4
+        with:
+          name: preview-input
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"'
+      - name: Sign and verify the installable preview
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          BM_PREVIEW_KEYSTORE: ${{ secrets.BM_PREVIEW_KEYSTORE }}
+          BM_PREVIEW_PASSWORD: ${{ secrets.BM_PREVIEW_PASSWORD }}
+        run: bash native/sign-preview.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-android-preview
+          path: Lenlu-BM-Android-arm64-Preview.apk
           if-no-files-found: error
 
   ios:
@@ -153,6 +233,12 @@ jobs:
           test -x "$app/LenluBM"
           ditto -c -k --keepParent "$app" out/Lenlu-BM-iOS-unsigned.zip
           zip -qr out/Lenlu-BM-Xcode.zip build-ios/LenluBM.xcodeproj native public/icon-192.png public/brand/lenlu-groups-lockup.svg
+      - name: Sign with matching App Store credentials when configured
+        env:
+          BM_IOS_P12: ${{ secrets.BM_IOS_P12 }}
+          BM_IOS_PASSWORD: ${{ secrets.BM_IOS_PASSWORD }}
+          BM_IOS_PROFILE: ${{ secrets.BM_IOS_PROFILE }}
+        run: bash native/sign-ios.sh
       - uses: actions/upload-artifact@v4
         with:
           name: native-ios
@@ -160,7 +246,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [version, verify, windows, android, ios]
+    needs: [version, verify, windows, android, android-preview, ios]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -171,6 +257,12 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - uses: actions/download-artifact@v4
         with:
           pattern: native-*
@@ -179,26 +271,17 @@ jobs:
       - name: Verify release files
         run: |
           cd out
-          for f in Lenlu-BM-Windows-x64.zip Lenlu-BM-arm64-unsigned.apk Lenlu-BM-arm64-unsigned.aab Lenlu-BM-iOS-unsigned.zip Lenlu-BM-Xcode.zip; do
+          for f in Lenlu-BM-Windows-x64.zip Lenlu-BM-Android-arm64-Preview.apk Lenlu-BM-arm64-unsigned.apk Lenlu-BM-arm64-unsigned.aab Lenlu-BM-iOS-unsigned.zip Lenlu-BM-Xcode.zip; do
             unzip -tq "$f"
           done
+          if [[ ! -f Lenlu-BM-Windows-runtime.zip ]]; then
+            unzip -p Lenlu-BM-Windows-x64.zip Lenlu-BM-Windows-x64-Setup.exe | cmp - Lenlu-BM-Windows-x64-Setup.exe
+          fi
+          # Keep unsigned inputs in the build artifacts only.
+          mv Lenlu-BM-arm64-unsigned.{apk,aab} "$RUNNER_TEMP/"
           sha256sum Lenlu-* > SHA256SUMS
       - uses: actions/attest-build-provenance@v3
         with:
           subject-path: out/*
-      - name: Publish the verified commit once
-        run: |
-          tag="v$VERSION"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            if [ "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true ]; then
-              test "$(gh release view "$tag" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
-              gh release upload "$tag" out/* --clobber
-              gh release edit "$tag" --draft=false --prerelease
-              exit 0
-            fi
-            test "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
-            echo "Already released $tag"
-            exit 0
-          fi
-          gh release create "$tag" out/* --target "$GITHUB_SHA" --title "Lenlu BM $VERSION" \
-            --notes "Native preview from $GITHUB_SHA. Platform packages are unsigned. Android and iOS require signing before device installation. Verify the checksums and GitHub build attestations before use." --prerelease
+      - name: Publish once and verify downloaded assets and provenance
+        run: bash native/publish.sh

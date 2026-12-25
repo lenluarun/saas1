@@ -1,7 +1,7 @@
     // A single durable request per checkout, scoped to the authenticated business
     // and operator. Never write session cookies, payment credentials or QR keys.
     bool disconnected=false;
-    QString rejected;
+    QSet<QString> rejected;
     QDir outbox() const {
 #ifdef BM_INTEGRATION_TEST
         auto here=QDir::currentPath();
@@ -11,33 +11,26 @@
         return QDir(here+"/outbox/"+hashOf(profile.toUtf8()));
     }
     QStringList pendingSales() const {
-        return outbox().entryList({"*.json"},QDir::Files|QDir::NoSymLinks,QDir::Name);
+        return outbox().entryList({"*.json","sale-*.bm"},QDir::Files|QDir::NoSymLinks,QDir::Name);
     }
-    Obj readSale(const QString &name) const {
-        QFile f(outbox().filePath(name));
-        if(!f.open(QFile::ReadOnly)||f.size()>1024*1024)return {};
-        Obj body=QJsonDocument::fromJson(f.readAll()).object();
-        if(body["tenant"]!=account["tenant"]||body["actor"]!=account["actor"]||
-           QUuid(body["id"].toString()).isNull()||!name.endsWith("-"+body["id"].toString()+".json"))return {};
-        return body;
-    }
+#include "journal.h"
     void clearSale(){
         cart={};coupon.clear();mobile.clear();customerId.clear();
     }
     void replaySale(){
         if(waiting||profile.isEmpty()||!screens().contains("sale"))return;
         auto queue=pendingSales();
+        queue.removeIf([this](const QString &file){return rejected.contains(file);});
         if(queue.isEmpty())return;
         const auto name=queue.first();
-        auto request=readSale(name);
+        auto request=readRequest(name);
         if(request.isEmpty()){notice("Unable to read a pending checkout. Check the local queue.");return;}
-        if(name==rejected)return;
         api("/action/sale",request,[=](QJsonValue answer){
-            if(!outbox().remove(name)){rejected=name;notice("Synced. Unable to remove the local copy.");return;}
+            if(!outbox().remove(name)){rejected.insert(name);notice("Synced. Unable to remove the local copy.");return;}
             feedback="Sale synchronized. "+answer["reference"].toString();
             sync();
         },false,[=](int status,QString error){
-            if(status>=400 && status<500)rejected=name;
+            if(status>=400 && status<500 && status!=408 && status!=429)rejected.insert(name);
             notice("Pending sale "+request["id"].toString().left(8)+" · "+error+" Retry with Refresh.");
         });
     }
@@ -50,7 +43,7 @@
         double percent=code.isEmpty()?0:brand["couponPercent"].toDouble();
         QMap<QString,qint64> reserved;
         for(auto name:pendingSales()){
-            auto req=readSale(name);
+            auto req=readRequest(name);
             if(req.isEmpty()){notice("Check pending sales before using offline checkout.");return {};}
             for(QJsonValue line:req.value("input")["items"].toArray())
                 reserved[line["product_id"].toString()]+=qRound64(line["qty"].toDouble()*1000);
@@ -95,13 +88,9 @@
         }
         Obj request{{"actor",str("actor")},{"tenant",str("tenant")},{"id",id},{"input",input}};
         auto folder=outbox();
-        auto name=QString::number(QDateTime::currentMSecsSinceEpoch())+"-"+id+".json";
-        auto bytes=QJsonDocument(request).toJson(QJsonDocument::Compact);
-        QSaveFile f(folder.filePath(name));
-        if(!folder.mkpath(".") || !f.open(QFile::WriteOnly) ||
-           !f.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner) ||
-           f.write(bytes)!=bytes.size() || !f.commit()){
-            notice("Could not save this sale. Check device storage.");return;
+        auto name="sale-"+QString::number(QDateTime::currentMSecsSinceEpoch())+"-"+id+".bm";
+        if(!saveRequest(name,request)){
+            notice("Cannot secure this sale. Check storage and workspace server version.");return;
         }
         auto pending=[=](QString reason){
             clearSale();showPage("sale");
@@ -112,7 +101,7 @@
             QFile::remove(folder.filePath(name));clearSale();
             feedback="Sale completed. "+result["reference"].toString();sync();
         },false,[=](int status,QString error){
-            if(status>=400 && status<500){QFile::remove(folder.filePath(name));notice(error);return;}
+            if(status>=400 && status<500 && status!=408 && status!=429){QFile::remove(folder.filePath(name));notice(error);return;}
             pending("Confirmation unavailable. Do not charge again");
         });
     }

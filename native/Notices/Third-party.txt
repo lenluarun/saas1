@@ -4,3 +4,4 @@ DM Sans is distributed under the SIL Open Font License. See DM-Sans-LICENSE.txt.
 Windows builds include MinGW-w64, GCC runtime libraries and winpthreads. See the accompanying licenses and runtime exception.
 Android builds include OpenSSL from the KDAB android_openssl project, revision b71f1470962019bd89534a2919f5925f93bc5779. See https://github.com/KDAB/android_openssl and https://www.openssl.org/ .
 ZXing-C++ v2.3.0 is distributed under the Apache License 2.0. Source: https://github.com/zxing-cpp/zxing-cpp/tree/v2.3.0 .
+Monocypher 4.0.2 (BSD-2-Clause OR CC0-1.0) protects pending transactions. See Monocypher.txt and https://monocypher.org/ .
