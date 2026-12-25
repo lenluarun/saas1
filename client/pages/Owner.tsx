@@ -1346,7 +1346,7 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                                       Revoke
                                     </button>
                                   ) : (
-                                    display(k, r[k])
+                                    tab === 'notifications' && k === 'message' ? <div style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',width:'min(62vw, 460px)',lineHeight:1.55}}>{r[k]}</div> : display(k, r[k])
                                   )}
                                 </td>
                               ))}

@@ -46,6 +46,14 @@ test("owner console, enforced quotas, support, revocation, suspension and recove
     return res.headers.get("set-cookie")!.split(";")[0];
   };
   const admin = await login(email);
+  const request={type:"quote",email:"request@example.invalid",business:"Garden",notes:"",services:["events"],
+    counts:{staff:1,branches:0,events:1,tickets:3,products:0,invoices:0},period:"monthly",price:0};
+  assert.equal((await call("contact",{...request,services:[]})).status,400);
+  assert.equal((await call("contact",{...request,counts:{...request.counts,staff:-1}})).status,400);
+  assert.equal((await call("contact",request)).status,200);
+  const lead=await db.collection("notifications").findOne({email:request.email});
+  assert.match(lead!.message,/Individual quote needed/);
+  assert.equal(lead!.price,undefined);
   const agency = (path: string, body?: object) => call(path, body, admin);
   assert.equal((await call("data?view=owner")).status, 401);
   const consoleSession = await (await agency("data?view=owner")).json();

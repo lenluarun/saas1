@@ -101,8 +101,12 @@ try {
   });
   await buyer.goto("/");
   await buyer.getByText("City evenings").waitFor();
+  await buyer.getByRole("link",{name:"Get custom pricing"}).waitFor();
+  await buyer.getByRole("button",{name:"Retail & billing"}).click();
+  assert.equal(await buyer.getByRole("link",{name:"Build my plan"}).getAttribute("href"),"/pricing/custom?service=retail");
+  await buyer.getByRole("button",{name:"Events & ticketing"}).click();
   await buyer.locator(".eventrow").waitFor();
-  for (const width of [375, 768, 1280]) {
+  for (const width of [360,390,768,1280,1440]) {
     await buyer.setViewportSize({ width, height: 900 });
     assert.ok(
       await buyer.evaluate(
@@ -160,6 +164,35 @@ try {
   await buyer.getByText("Payment confirmed", { exact: true }).waitFor();
   await buyer.getByRole("link", { name: /Open invoice/ }).waitFor();
   assert.equal(await db.collection("tickets").countDocuments(), 2);
+  await db.collection("plans").insertOne({
+    name:"Starter", monthly:120000, annual:1200000,
+    features:{events:true,retail:true,commerce:false},
+    limits:{staff:5,branches:1,tickets:200,events:3,products:50,invoices:500},
+  });
+  await buyer.goto("/");
+  await buyer.getByRole("link",{name:"Get custom pricing"}).click();
+  await buyer.waitForURL("**/pricing/custom");
+  await buyer.getByText("Lowest published match · Starter").waitFor();
+  await buyer.getByRole("button",{name:"Yearly",exact:true}).click();
+  await buyer.getByText(/You save ₹2,400 per year/).waitFor();
+  await buyer.getByLabel("Staff members",{exact:true}).fill("7");
+  await buyer.getByText("Individual quote",{exact:true}).waitFor();
+  await buyer.getByLabel("Tickets",{exact:true}).fill("250");
+  for (const width of [360,390,768,1280,1440]){
+    await buyer.setViewportSize({width,height:900});
+    assert.ok(await buyer.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"Pricing overflow "+width);
+  }
+  await buyer.getByLabel("Business or event name").fill("Garden Studio");
+  await buyer.getByLabel("Reply email").fill("garden@example.invalid");
+  await buyer.getByRole("button",{name:"Request my quote"}).click();
+  await buyer.getByText("Request received").waitFor();
+  await owner.goto("/owner/notifications");
+  await owner.getByText(/Custom pricing request · Garden Studio/).waitFor();
+  const enquiry=await db.collection("notifications").findOne({email:"garden@example.invalid"});
+  assert.match(enquiry!.message,/Yearly billing/);
+  assert.match(enquiry!.message,/Tickets 250/);
+  assert.match(enquiry!.message,/Individual quote needed/);
+  console.log("Landing page, live price selection and custom request through owner review passed");
   assert.deepEqual(errors, []);
   console.log(
     "Responsive layouts and direct bank review through pass issuance passed",
