@@ -18,7 +18,7 @@
     "edge:build": "cf build",
     "edge:check": "cf deploy --prebuilt --dry-run",
     "test:worker": "node tests/compiled-worker.mjs",
-    "test:browser": "tsx tests/browser.ts && tsx tests/platform-browser.ts"
+    "test:browser": "node tests/production-pricing.mjs && tsx tests/browser.ts && tsx tests/platform-browser.ts"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.3.1",
