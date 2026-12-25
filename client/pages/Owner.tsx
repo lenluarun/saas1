@@ -936,6 +936,7 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
             <section className="bm-box">
               <div className="bm-row">
                 <h3>Plan terms</h3>
+                <a href="/owner/notifications">Custom pricing requests ↗</a>
                 <select
                   aria-label="Plan"
                   value={plan}
@@ -1045,6 +1046,13 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
             </section>
           ) : reports[tab] ? (
             <>
+              {tab === "notifications" && (
+                <section className="bm-box">
+                  <h3>Custom pricing requests</h3>
+                  <p>Review the requested features and quantities below. To set an agreed rate, open All businesses, choose Edit and enter the contract name, monthly fee and yearly discount.</p>
+                  <a href="/owner/businesses"><b>Set business pricing ↗</b></a>
+                </section>
+              )}
               {tab === "customers" &&
                 (edit ? (
                   <form

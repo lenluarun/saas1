@@ -88,9 +88,16 @@ export async function snapshot(user: User, tenant: Tenant) {
               created_at: { $gte: dayStart() },
             })
           : [];
+    const workspace = { ...tenant };
+    if (role !== "owner" || user.event_id || (user.department || "all") !== "all" || "support" in user) {
+      delete workspace.contract;
+      delete workspace.monthly_fee;
+      delete workspace.annual_discount;
+      delete workspace.billing_cycle;
+    }
     return {
       user,
-      tenant,
+      tenant: workspace,
       products: inventory
         ? await q.find("products", { catalog_kind: "retail" }, { sku: 1 })
         : [],

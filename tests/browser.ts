@@ -742,6 +742,8 @@ try {
   await shop.getByRole("button", { name: "Save template" }).click();
   await shop.getByText("Invoice layout saved for new sales").waitFor();
   await shop.goto("/settings");
+  await shop.getByRole("button",{name:"My subscription"}).click();
+  await shop.getByRole("link",{name:"Request custom pricing"}).waitFor();
   await shop.getByText("Google Workspace", { exact: true }).click();
   await shop.getByText(/Free does not include Google Workspace/).waitFor();
   assert.equal(await shop.getByText("Generate private script").count(), 0);

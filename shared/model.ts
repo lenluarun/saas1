@@ -72,6 +72,12 @@ export type User = {
   tenant_id: string;
 };
 export type Tenant = {
+  contract?: string;
+  monthly_fee?: number;
+  annual_discount?: number;
+  billing_cycle?: "monthly" | "yearly";
+  google_extras?: number;
+  expires?: string | Date | null;
   parent_id?: string;
   id: string;
   name: string;

@@ -272,7 +272,14 @@ test("owner console, enforced quotas, support, revocation, suspension and recove
     (await (await agency("owner/overview")).json()).mrr,
     previous + 220000,
   );
-  const update = { ...tenant, plan: "Custom", expires: null };
+  const negotiated={ ...tenant, plan:"Custom", expires:null, contract:"Garden membership",
+    monthly_fee:200000, annual_discount:15, billing_cycle:"yearly" };
+  assert.equal((await agency("owner/business",negotiated)).status,200);
+  const customerPlan=(await (await call("data",undefined,staff)).json()).tenant;
+  assert.equal(customerPlan.contract,"Garden membership");
+  assert.equal(customerPlan.annual_discount,15);
+  assert.ok(!(await (await call("public/plans")).text()).includes("Garden membership"));
+  const update = { ...tenant, plan: "Custom", expires: null, contract:"", annual_discount:0, billing_cycle:"monthly" };
   assert.equal((await agency("owner/business", update)).status, 200);
   const branch = { tenant_id: tenant.id, name: "Branch", address: "India" };
   const attempts = await Promise.all(
@@ -285,6 +292,7 @@ test("owner console, enforced quotas, support, revocation, suspension and recove
   const support = await (await agency("data?view=owner")).json();
   assert.equal(support.tenant.id, tenant.id);
   assert.equal(support.ownerOnly, undefined);
+  assert.equal(support.tenant.monthly_fee,undefined);
   assert.equal((await (await agency("data")).json()).tenant.id, tenant.id);
   assert.equal((await agency("owner/overview")).status, 403);
   assert.equal(
