@@ -115,9 +115,8 @@
                 {"merchantUpi",merchant->isChecked()},{"coupon",coupon->text()},{"items",items}};
             Obj payload{{"document",saved},{"version",bill["version"].toInt()}};
             if(!bill.isEmpty())payload["id"]=bill["id"];
-            api("/studio/bills",payload,[this](QJsonValue v){
-                feedback="Saved "+v["reference"].toString();showPage("bills");
-            });
+            auto operation=uuid();payload["operation"]=operation;
+            sendEdit("/studio/bills",payload,operation,"Saved");
         },"primary");
         finishForm(box,"Cancel");
     }
@@ -131,9 +130,9 @@
         label(box,money(bill["total"].toDouble())+(bill["paid_at"].isString()?" paid":" · due "+text(doc,"due")),"brand");
         auto token=QUrl::toPercentEncoding(text(bill,"token"));
         if(!token.isEmpty()){
-            button(box,"Copy link",[=]{QApplication::clipboard()->setText(origin+"/bill/"+token);notice("Bill link copied.");});
+            if(str("storage")!="sheets")button(box,"Copy link",[=]{QApplication::clipboard()->setText(origin+"/bill/"+token);notice("Bill link copied.");});
             button(box,"Save PDF",[=]{
-                downloadDocument(origin+"/api/public/bill/"+token+"/pdf",text(bill,"reference"));
+                downloadDocument(str("storage")=="sheets"?origin+"/api/native/document/bill/"+token:origin+"/api/public/bill/"+token+"/pdf",text(bill,"reference"));
             });
         }
         for(QString channel:{"Email","WhatsApp"}){

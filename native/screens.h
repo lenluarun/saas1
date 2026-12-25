@@ -166,13 +166,30 @@
         auto limits=account["limits"].toObject();
         for(auto key:limits.keys())if(limits[key].isDouble())label(box,key+"   ·   "+number(limits[key].toDouble())+" included");
         button(box,"Account security",[this]{accountSecurity();});
-        button(box,"Check for approved packages",[this]{sync();});
+        label(box,number(pendingSales().size()+pendingEdits().size()+pendingGates().size())+" pending changes","muted");
+        button(box,"Check for updates",[this]{
+            feedback="Checked workspace access and available packages.";
+#ifndef BM_INTEGRATION_TEST
+            checkPreview(this);
+#endif
+            sync();
+        });
+        for(QJsonValue entry:readyPackages){
+            auto id=entry["id"].toString();
+            button(box,"Install "+id,[=]{
+                auto key="installed/"+profile;
+                auto accepted=settings.value(key).toStringList();
+                if(!accepted.contains(id))accepted<<id;
+                settings.setValue(key,accepted);sync();
+            },"primary");
+        }
         if(owner()){
             setupLink(box);
+            if(str("storage")=="sheets")pairWorkspace(card(body,"Workspace spreadsheet"));
             for(QJsonValue req:account["requests"].toArray())
                 label(box,req["request"].toString()+" · "+req["status"].toString(),"muted");
             auto *request=card(body,"Change your plan");
-            label(request,"Requests go to the platform owner. Approved packages install automatically after verification.","muted");
+            label(request,"Request an add-on or plan change. Check for updates after approval, then choose Install.","muted");
             auto *choice=new QComboBox;
             choice->addItems({"Renew license","Change plan","Upgrade plan","Downgrade plan","Remove add-on","Retail & billing","Online orders","Events & ticketing","Google Workspace","Other add-on"});
             request->addWidget(choice);
@@ -190,7 +207,27 @@
         });
         label(body,"Lenlu BM  " BM_VERSION "   ·   Lenlu Groups","muted");
     }
+    void pairWorkspace(QBoxLayout *box){
+        if(account["paired"].toBool()){
+            label(box,"Connected · Staff share this business spreadsheet. Changes sync after reconnecting.","muted");return;
+        }
+        if(!owner()){label(box,"Ask the owner to pair Google Sheets.");return;}
+        if(!screens().contains("google")){label(box,"Request or install Google Workspace to pair a sheet.");return;}
+        label(box,"Use a new private sheet. Run setupWorkspace in the Lenlu BM Apps Script, then deploy it as the sheet owner.","muted");
+        button(box,"Open connector instructions",[]{
+            QDesktopServices::openUrl(QUrl("https://github.com/lenluarun/saas1/blob/feature/native-workspace/native/WORKSPACE.md"));
+        });
+        auto *url=field(box,"Apps Script URL",{},"https://script.google.com/macros/s/…/exec");
+        auto *secret=field(box,"Pairing key");secret->setEchoMode(QLineEdit::Password);secret->setMaxLength(64);
+        button(box,"Pair spreadsheet",[=]{
+            auto key=secret->text().trimmed();secret->clear();
+            api("/native/sheets",{{"url",url->text().trimmed()},{"key",key}},[this](QJsonValue){
+                feedback="Spreadsheet connected.";sync();
+            });
+        },"primary");
+    }
     void google(){
+        if(str("storage")=="sheets"){pairWorkspace(card(body,"Workspace spreadsheet"));return;}
         auto *box=card(body,"Connected accounts");
         api("/workspace",{},[=](QJsonValue result){
             auto limit=result["limit"];
@@ -277,6 +314,7 @@
 #include "account.h"
 
     void action(QString kind,Obj input,QString id,QString success){
+        if(kind=="putAway"){sendEdit("/action/putAway",input,id,success);return;}
         api("/action/"+kind,{{"actor",str("actor")},{"tenant",str("tenant")},{"id",id},{"input",input}},[=](QJsonValue result){
             if(kind=="sale"||kind=="hold"){cart={};coupon.clear();mobile.clear();customerId.clear();}
             if(kind=="resume")cart=result["items"].toArray();
@@ -298,6 +336,14 @@
             }
         };
         fill({});connect(search,&QLineEdit::textChanged,picker,fill);
+        if(page=="putAway"||page=="receive")cameraButton(box,search,[=](QString raw){
+            auto p=exactProduct(raw);
+            if(p.isEmpty()){notice("Product not found.");return;}
+            search->clear();
+            for(int i=0;i<picker->count();++i)if(picker->itemData(i).value<Obj>()["id"]==p["id"]){
+                picker->setCurrentIndex(i);notice(text(p,"name")+" · "+qty(p));break;
+            }
+        });
         return picker;
     }
     QLineEdit *quantity(QBoxLayout *box){
@@ -327,29 +373,46 @@
         label(box,"Batch");
         auto *batch=new QComboBox;batch->setMinimumContentsLength(8);batch->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);box->addWidget(batch);
         auto *info=label(box,"Load batches for the selected product.","muted");
-        button(box,"Load batches",[=]{
-            auto p=picker->currentData().value<Obj>();if(p.isEmpty()){notice("Choose a product.");return;}
-            api("/lots/"+QUrl::toPercentEncoding(text(p,"id")),{},[=](QJsonValue result){
+        auto batches=[=](QJsonValue result){
                 batch->clear();QStringList history;
                 for(QJsonValue item:result.toArray()){
                     auto lot=item.toObject();double left=lot["quantity"].toDouble();
+                    if(lot["product_id"]!=picker->currentData().value<Obj>()["id"])continue;
                     for(QJsonValue b:lot["bins"].toArray()){
                         left-=b["quantity"].toDouble();
                         history<<text(lot,"batch")+" · "+b["location"].toString()+" · "+number(b["quantity"].toDouble());
                     }
                     if(left>0.0005)batch->addItem(text(lot,"batch")+" · "+number(left)+" pending",text(lot,"id"));
+                    for(QJsonValue b:lot["bins"].toArray()){
+                        batch->addItem(text(lot,"batch")+" · Move from "+b["location"].toString()+" · "+
+                            number(b["quantity"].toDouble()),text(lot,"id"));
+                        batch->setItemData(batch->count()-1,b["location"].toString(),Qt::UserRole+1);
+                    }
                 }
                 if(!batch->count())history<<"No stock awaiting put away.";
                 info->setText(history.isEmpty()?"No bins assigned yet":history.join("\n"));
+        };
+        batches(localLots());
+        button(box,"Load batches",[=]{
+            auto p=picker->currentData().value<Obj>();if(p.isEmpty()){notice("Choose a product.");return;}
+            if(disconnected||!pendingEdits().isEmpty()){batches(localLots());return;}
+            api("/lots/"+QUrl::toPercentEncoding(text(p,"id")),{},[=](QJsonValue rows){
+                Arr lots;
+                for(QJsonValue l:data["lots"].toArray())if(l["product_id"]!=p["id"])lots.append(l);
+                for(QJsonValue l:rows.toArray())lots.append(l);
+                data["lots"]=lots;batches(localLots());
             });
         });
-        connect(picker,&QComboBox::currentIndexChanged,batch,[=]{batch->clear();info->setText("Load batches for the selected product.");});
+        connect(picker,&QComboBox::currentIndexChanged,batch,[=]{batches(localLots());});
         auto *bin=field(box,"Shelf or bin",{},"Aisle 2 · B4");bin->setMaxLength(60);
         auto *count=quantity(box);
         button(box,"Put away",[=]{
             if(batch->currentIndex()<0){notice("Load and choose a batch first.");return;}
-            action("putAway",{{"product_id",picker->currentData().value<Obj>()["id"]},
-             {"lot",batch->currentData().toString()},{"location",bin->text()},{"quantity",count->text().toDouble()}},id,"Stock location saved.");
+            Obj input{{"product_id",picker->currentData().value<Obj>()["id"]},
+             {"lot",batch->currentData().toString()},{"location",bin->text()},{"quantity",count->text().toDouble()}};
+            auto from=batch->currentData(Qt::UserRole+1).toString();
+            if(!from.isEmpty())input["from"]=from;
+            action("putAway",input,id,"Stock location saved.");
         },"primary");
     }
 #include "register.h"
@@ -358,7 +421,10 @@
         auto *box=card(body);
         auto *first=field(box,pack?"Order tracking number":"Gate");
         auto *second=field(box,pack?"Product barcode or SKU":"Ticket code");
-        second->setMaxLength(3000);cameraButton(box,second);
+        second->setMaxLength(3000);cameraButton(box,second,[=](QString){
+            if(!pack&&!first->text().trimmed().isEmpty()&&!waiting)emit second->returnPressed();
+            else notice(pack?"Check the item, then confirm packing.":"Enter the gate name to continue.");
+        });
         auto *event=new QComboBox;event->setMinimumContentsLength(8);
         event->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         event->addItem("All assigned events","");
@@ -366,9 +432,17 @@
             if(!e["deleted_at"].isString())event->addItem(e["name"].toString(),e["id"].toString());
         box->addWidget(event);event->setVisible(!pack);
         if(!pack){gateControls(box,first,second,event);return;}
-        auto id=uuid();
+        auto pendingId=std::make_shared<QString>();
         auto *submit=button(box,"Verify and pack one item",[=]{
-            action("pack",{{"tracking",first->text().trimmed()},{"code",itemCode(second->text())}},id,"Item packed.");
+            if(pendingId->isEmpty())*pendingId=uuid();
+            Obj input{{"tracking",first->text().trimmed()},{"code",itemCode(second->text())}};
+            api("/action/pack",{{"actor",str("actor")},{"tenant",str("tenant")},{"id",*pendingId},{"input",input}},
+                [=](QJsonValue v){pendingId->clear();first->setReadOnly(false);second->setProperty("reviewing",false);second->clear();notice("Item packed. "+v["status"].toString());},
+                false,[=](int status,QString why){
+                    if(status>=400&&status<500)pendingId->clear();
+                    else{first->setReadOnly(true);second->setReadOnly(true);second->setProperty("reviewing",true);}
+                    notice(why);
+                });
         },"primary");
         connect(second,&QLineEdit::returnPressed,submit,&QPushButton::click);
     }

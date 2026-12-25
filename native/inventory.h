@@ -2,6 +2,64 @@
     bool lowOnly=false;
     int inventoryOffset=0;
 
+    Obj exactProduct(QString code) const {
+        code=itemCode(code);
+        if(code.isEmpty())return {};
+        Obj match;
+        for(QJsonValue item:data["products"].toArray()){
+            if(item["barcode"]==code)return item.toObject();
+            if(item["sku"].toString().compare(code,Qt::CaseInsensitive)==0)match=item.toObject();
+        }
+        return match;
+    }
+    void shelfScanner(QBoxLayout *box){
+        label(box,"Stock and shelf lookup","brand");
+        auto *entry=field(box,"Product code",{},"Scan a QR code or barcode");
+        auto *picture=new QLabel;picture->hide();box->addWidget(picture);
+        auto *detail=label(box,"","muted");
+        auto *edit=button(box,"Edit shelf or bin",[=]{
+            auto product=exactProduct(entry->text());
+            if(product.isEmpty())return;
+            productId=text(product,"id");showPage("putAway");
+        });
+        edit->hide();
+        auto lookup=[=](QString code){
+            auto p=exactProduct(code);
+            edit->setVisible(!p.isEmpty()&&screens().contains("putAway"));
+            picture->clear();picture->hide();
+            if(p.isEmpty()){detail->setText("Product not found.");return;}
+            if(!text(p,"image").isEmpty()){picture->show();photo(picture,text(p,"image"),QSize(112,80));}
+            double remaining=p["stock"].toDouble();
+            for(const auto &file:pendingSales())
+                for(QJsonValue line:readRequest(file).value("input")["items"].toArray())
+                    if(line["product_id"]==p["id"])remaining-=line["qty"].toDouble();
+            QStringList summary{text(p,"name")+" · "+money(p["price"].toDouble()),
+                "SKU "+text(p,"sku")+" · "+text(p,"barcode"),
+                (remaining<=0?QString("Out of stock"):remaining<=p["reorder"].toDouble()?QString("Low stock"):QString("Available"))+
+                 " · "+number(qMax(0.,remaining))+" "+text(p,"unit")+(disconnected?" (cached)":"")};
+            for(QJsonValue v:localLots()){
+                if(v["product_id"]!=p["id"])continue;
+                const auto lot=v.toObject();
+                auto expiry=text(lot,"expiry").left(10);
+                auto until=QDate::fromString(expiry,Qt::ISODate);
+                auto daysLeft=QDate::currentDate().daysTo(until);
+                summary<<"Batch "+text(lot,"batch")+" · "+number(lot["quantity"].toDouble())+
+                    (expiry.isEmpty()?"":daysLeft<0?" · EXPIRED "+expiry:daysLeft<=7?" · Expiring soon "+expiry:" · Expires "+expiry);
+                double pending=lot["quantity"].toDouble();
+                for(QJsonValue b:lot["bins"].toArray()){
+                    pending-=b["quantity"].toDouble();
+                    summary<<"  "+b["location"].toString()+" · "+number(b["quantity"].toDouble());
+                }
+                if(pending>0.0005)summary<<"  Unassigned · "+number(pending);
+            }
+            if(summary.size()==3 && !text(p,"batch").isEmpty())summary<<"Batch "+text(p,"batch");
+            detail->setText(summary.join("\n"));
+        };
+        cameraButton(box,entry,lookup);
+        connect(entry,&QLineEdit::returnPressed,entry,[=]{lookup(entry->text());});
+        connect(entry,&QLineEdit::textEdited,entry,[=]{edit->hide();detail->clear();});
+    }
+
     void editProduct(Obj product){
         if(str("role")=="floor"){
             auto *box=reset(true);label(box,text(product,"name"),"brand");

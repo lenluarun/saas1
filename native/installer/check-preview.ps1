@@ -32,6 +32,11 @@ try {
         throw 'Failed setup left an active installation.'
     }
     Remove-Item -LiteralPath $flag
+    '1','n' | & "$root/TestCli.exe" | Out-Null
+    if ($LASTEXITCODE -ne 2 -or (Test-Path -LiteralPath $app)) {throw 'CLI did not honor decline'}
+    '1','y' | & "$root/TestCli.exe" | Out-Null
+    if ($LASTEXITCODE -or !(Test-Path -LiteralPath $exe)) {throw 'CLI install failed'}
+    Write-Host 'OGD CLI decline and installation passed'
     $shell = New-Object -ComObject WScript.Shell
     foreach ($step in 'Install','Repair') {
         Invoke-PreviewTest $step $installer "/AcceptLicense=$terms" $true

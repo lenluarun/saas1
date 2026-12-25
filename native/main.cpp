@@ -6,6 +6,13 @@
 #include <QMediaCaptureSession>
 #include <QMediaDevices>
 #include <QVideoSink>
+#include <QtConcurrentRun>
+#if defined(Q_OS_ANDROID)
+#include <QJniObject>
+#include <QCoreApplication>
+#elif defined(Q_OS_IOS)
+void iosScanFeedback();
+#endif
 #include <ReadBarcode.h>
 #include <MultiFormatWriter.h>
 #include <BitMatrix.h>
@@ -19,6 +26,8 @@ using Action = std::function<void()>;
 
 #ifdef BM_INTEGRATION_TEST
 const QString origin = "http://127.0.0.1:37127";
+#elif defined(BM_LOCAL_STAGE)
+const QString origin = "http://127.0.0.1:37128";
 #else
 const QString origin = "https://bm.lenlu.me";
 #endif
@@ -40,12 +49,16 @@ QStringList strings(const QJsonValue &value) {
 }
 
 #include "printer.h"
+#include "vault.h"
 #include "workspace.h"
 
 int main(int argc, char **argv) {
     QApplication app(argc,argv);
     app.setOrganizationName("Lenlu Groups");
     app.setApplicationName("Lenlu BM");
+#ifdef BM_LOCAL_STAGE
+    app.setApplicationName("Lenlu BM Local Test");
+#endif
 #ifdef BM_INTEGRATION_TEST
     app.setApplicationName("Lenlu BM UI test");
     QSettings::setDefaultFormat(QSettings::IniFormat);

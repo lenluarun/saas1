@@ -34,6 +34,7 @@
     "idb": "^8.0.3",
     "jsqr": "^1.4.0",
     "lucide-react": "^0.468.0",
+    "mingo": "7.2.8",
     "mongodb": "^7.10.1",
     "nodemailer": "^7.0.0",
     "otpauth": "^9.6.0",

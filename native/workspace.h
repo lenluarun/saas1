@@ -27,6 +27,7 @@ class Workspace final : public QWidget {
     QComboBox *menu = nullptr;
     Obj account, data;
     Arr packages, cart;
+    Arr readyPackages;
     QString page, profile, feedback, renewEmail;
     bool waiting = false, checkedSetup = false;
     int step = 0, days = 7;
@@ -96,6 +97,11 @@ class Workspace final : public QWidget {
             if(status!=200 || reply->error() || result.isNull()){
                 QString error=obj["error"].toString("Unable to connect. Check your connection and try again.");
                 if(failed){failed(status,error);return;}
+                if(!status && reply->error()!=QNetworkReply::SslHandshakeFailedError &&
+                   path=="/native/manifest" && restoreOffline())return;
+                if(background && status==503 && path=="/data" && !data.isEmpty()){
+                    disconnected=true;notice(error);return;
+                }
                 if(!status && reply->error()!=QNetworkReply::SslHandshakeFailedError && !profile.isEmpty() &&
                    (path=="/native/manifest" || (background&&path=="/data")) && !data.isEmpty() && !packages.isEmpty()){
                     disconnected=true;notice("Offline · Saved transactions will sync after reconnecting.");return;
@@ -112,10 +118,12 @@ class Workspace final : public QWidget {
         });
     }
     void signedOut(QString why={}) {
+        if(!profile.isEmpty())outbox().remove(cacheFile());
+        saveSession({});rememberDevice=false;restoring=false;savedLogin={};sessionEnd={};offlineEnd={};
         forgetKey();passLists.clear();gateEvent.clear();gateName.clear();gateConflicts.clear();
         disconnected=false; rejected.clear(); refresh.stop(); deadline.stop(); checkedSetup=false; unmount();
         net.setCookieJar(new QNetworkCookieJar(&net));
-        account={}; packages={}; data={}; cart={}; page.clear(); profile.clear();
+        account={}; packages={}; readyPackages={}; data={}; cart={}; page.clear(); profile.clear();
         feedback.clear(); renewEmail.clear();coupon.clear();mobile.clear();customerId.clear();channel.clear();thumbnails.clear();productId.clear();inventoryTerm.clear();inventoryOffset=0;lowOnly=false;showDeleted=false;
         theme(); login(); notice(why);
     }
@@ -141,7 +149,7 @@ class Workspace final : public QWidget {
         QLabel#title,QLabel#brand,QLabel#wordmark{font-family:"Barlow Condensed ExtraBold";font-weight:700;letter-spacing:-0.3px}
         QLabel#title{font-size:52px;letter-spacing:-0.65px}
         QLabel#brand{font-size:24px;}
-        QLabel#wordmark{font-family:"Barlow Condensed Black";font-size:34px;font-weight:900;letter-spacing:-1.7px}
+        QLabel#wordmark{font-family:"Barlow Condensed Black";font-size:32px;font-weight:900;letter-spacing:0px}
         QLabel#muted{color:%3;font-size:12px}
         QLabel#amount{font-family:"Barlow Condensed ExtraBold";font-size:36px;font-weight:700}
         QLabel#eyebrow{font-size:10px;font-weight:700;letter-spacing:1px;padding-left:12px}
@@ -220,8 +228,12 @@ class Workspace final : public QWidget {
     void login() {
         auto *box=reset(true);
         bool expired=!renewEmail.isEmpty();
-        label(box,expired?"Renew license":"Staff sign-in","title");
+        auto *heading=label(box,expired?"Renew license":"Staff sign-in","title");
+        if(width()<500)heading->setStyleSheet("font-size:32px");
         label(box,"Your commerce workspace","muted");box->addSpacing(6);
+#ifdef BM_LOCAL_STAGE
+        label(box,"LOCAL TEST · Use test credentials only. Start the staging server on port 37128.","muted");
+#endif
         auto *email=field(box,"Email",renewEmail);
         email->setInputMethodHints(Qt::ImhEmailCharactersOnly);
         auto *pw=field(box,"Password");pw->setMaxLength(128);pw->setEchoMode(QLineEdit::Password);
@@ -237,16 +249,31 @@ class Workspace final : public QWidget {
         auto *terms=new QPlainTextEdit(QString::fromUtf8(bytes));terms->setReadOnly(true);terms->setFixedHeight(142);
         bool needs=!settings.contains(consent);
         box->addWidget(terms);box->addWidget(accept);terms->setVisible(needs);accept->setVisible(needs);
+        auto *remember=new QCheckBox("Stay signed in on this device");
+        remember->setChecked(true);remember->setVisible(!expired);box->addWidget(remember);
         auto *submit=button(box,expired?"Request renewal":needs?"Accept and continue":"Sign in",[=]{
             if(needs && !accept->isChecked()){notice("Review and accept the license to continue.");return;}
             if(email->text().trimmed().isEmpty()||pw->text().isEmpty()){notice("Enter your email and password.");return;}
             if(needs) settings.setValue(consent,QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
             Obj payload{{"email",email->text().trimmed()},{"password",pw->text()},{"code",code->text()},{"renew",expired}};
+            rememberDevice=remember->isChecked()&&!expired;
+            payload["remember"]=rememberDevice;
+            if(!rememberDevice)saveSession({});
             pw->clear();code->clear();
+            auto authenticate=[=]{
             api("/login",payload,[=](QJsonValue answer){
                 if(answer["renewal"].toBool())signedOut("Renewal requested. Sign in after the owner renews your plan.");
                 else {renewEmail.clear();sync();}
             });
+            };
+#ifdef BM_INTEGRATION_TEST
+            authenticate();
+#else
+            api("/native/ready",{},[=](QJsonValue status){
+                if(status["storage"]=="sheets"&&status["schema"]==1)authenticate();
+                else notice("This server needs the OGD workspace update.");
+            },false,[this](int,QString){notice("Workspace server unavailable. Your credentials were not sent.");});
+#endif
         },"primary");
         connect(pw,&QLineEdit::returnPressed,submit,&QPushButton::click);
         connect(code,&QLineEdit::returnPressed,submit,&QPushButton::click);
@@ -260,6 +287,7 @@ class Workspace final : public QWidget {
     }
 #include "offline.h"
 #include "gate.h"
+#include "session.h"
     void restoreSetup(Obj progress){
         if(progress.isEmpty())return;
         QStringList missed,completed;
@@ -278,10 +306,19 @@ class Workspace final : public QWidget {
         if(!automatic){rejected.clear();gateConflicts.clear();}
         api("/native/manifest",{},[=](QJsonValue answer){
             Obj next=answer.toObject();
+#ifndef BM_INTEGRATION_TEST
+            if(next["storage"]!="sheets"){
+                signedOut("This server needs the OGD and Sheets workspace update. No business data was loaded.");return;
+            }
+#endif
             if(next["schema"]!=1 || next["license"]=="expired" || !next["packages"].isArray()){
                 signedOut("Workspace license unavailable.");return;
             }
             auto identity=next["tenant"].toString()+"/"+next["actor"].toString();
+            if(!savedLogin.isEmpty() && (next["tenant"]!=savedLogin["tenant"]||next["actor"]!=savedLogin["actor"])){
+                signedOut("Sign in to verify this workspace.");return;
+            }
+            savedLogin={};
             if(!profile.isEmpty()&&profile!=identity){ signedOut("Workspace changed. Sign in again.");return; }
             auto key=QByteArray::fromHex(next.take("journalKey").toString().toLatin1());
             if(key!=journalKey){forgetKey();journalKey=key;}
@@ -296,13 +333,14 @@ class Workspace final : public QWidget {
             next.remove("now");
             if(automatic && old==next && !recovered){
                 replayPending();if(waiting)return;
-                if(page=="home"&&section)api("/data",{},[this](QJsonValue result){
+                if(section)api("/data",{},[this](QJsonValue result){
                     if(result["tenant"]["id"]!=str("tenant")||result["user"]["id"]!=str("actor")){
                         signedOut("Workspace changed. Please sign in.");return;
                     }
                     auto snapshot=result.toObject();
                     bool changed=data["sales"]!=snapshot["sales"]||data["products"]!=snapshot["products"];
                     data=snapshot;
+                    rememberWorkspace();
                     if(changed&&page=="home"&&section){
                         int at=section->verticalScrollBar()->value();
                         showPage("home");
@@ -312,6 +350,17 @@ class Workspace final : public QWidget {
                 return;
             }
             profile=identity;
+            auto keyName="installed/"+profile;
+            QStringList accepted=settings.value(keyName).toStringList();
+            QStringList keep;
+            readyPackages={};
+            for(QJsonValue p:next["packages"].toArray()){
+                auto id=p["id"].toString();
+                if(!settings.contains(keyName)||accepted.contains(id)||!owner())keep<<id;
+                else readyPackages.append(p);
+            }
+            settings.setValue(keyName,keep);
+            if(!readyPackages.isEmpty())feedback="Approved packages available in Plan & add-ons.";
             if(owner())restoreSetup(account["setup"].toObject());
             deadline.stop();
             qint64 ms=QDateTime::fromString(str("now"),Qt::ISODate).msecsTo(QDateTime::fromString(str("expires"),Qt::ISODate));
@@ -324,7 +373,8 @@ class Workspace final : public QWidget {
         },automatic);
     }
     void installNext(int index) {
-        auto list=account["packages"].toArray();
+        Arr list;
+        for(QJsonValue p:account["packages"].toArray())if(!readyPackages.contains(p))list.append(p);
 #ifdef BM_INTEGRATION_TEST
         QDir cache(QDir::currentPath()+"/test-cores");
 #else
@@ -341,12 +391,19 @@ class Workspace final : public QWidget {
                 if(!keep.contains(file))cache.remove(file);
         }
         if(index==list.size()){
+            if(restoring){
+                restoring=false;refresh.start();showPage({});
+                notice("Offline · Cached workspace · Pending changes will sync on reconnect.");return;
+            }
             api("/data",{},[this](QJsonValue result){
                 data=result.toObject();
                 if(data.value("tenant")["id"]!=str("tenant")||data.value("user")["id"]!=str("actor")){
                     signedOut("Workspace changed. Please sign in.");return;
                 }
-                refresh.start();
+                rememberWorkspace();refresh.start();
+                if(str("storage")=="sheets"&&!account["paired"].toBool()&&owner()){
+                    checkedSetup=true;page="plan";feedback="Pair your workspace spreadsheet to start.";
+                }
                 if(!checkedSetup && owner()){
                     checkedSetup=true;
                     step=settings.value("setup/"+profile,0).toInt();
@@ -397,6 +454,7 @@ class Workspace final : public QWidget {
                 auto payload=existing.readAll();existing.close();
                 if(hashOf(payload)==expected){mount(payload,false);return;}
             }
+            if(restoring){signedOut("Reconnect to download the missing resource.");return;}
             api("/native/resources/"+key,{},[mount](QJsonValue result){
                 mount(QByteArray::fromBase64(result.toString().toLatin1()),true);
             });
@@ -406,6 +464,7 @@ class Workspace final : public QWidget {
             auto bytes=local.readAll();local.close();
             if(hashOf(bytes)==sha){load(bytes,false);return;}
         }
+        if(restoring){signedOut("Reconnect to download the missing package.");return;}
         api("/native/packages/"+key,{},[load](QJsonValue v){load(v.toString().toUtf8(),true);});
     }
 
@@ -422,7 +481,7 @@ protected:
         if(searchBar)searchBar->setVisible(width()>760);
         if(breadcrumb)breadcrumb->setVisible(width()>760);
         if(body && sidebar)workspaceMargins();
-        if((page=="home"||page=="inventory"||page=="sale") && sidebar && !waiting && event->oldSize().width()!=width())
+        if((page=="home"||page=="inventory"||page=="sale") && sidebar && !waiting && !scroll->findChild<QCamera*>() && event->oldSize().width()!=width())
             QTimer::singleShot(0,this,[this,key=page]{ if(page==key&&sidebar&&!waiting)showPage(key); });
     }
 public:
@@ -441,7 +500,14 @@ public:
 #ifdef BM_INTEGRATION_TEST
         refresh.setInterval(1200);
 #endif
-        connect(&refresh,&QTimer::timeout,this,[this]{if(!waiting)sync(true);});
+        connect(&refresh,&QTimer::timeout,this,[this]{
+            if(waiting)return;
+            auto now=QDateTime::currentDateTimeUtc();
+            if((sessionEnd.isValid() && now>=sessionEnd) || (disconnected&&offlineEnd.isValid()&&now>=offlineEnd)){
+                signedOut("Reconnect and sign in to continue.");return;
+            }
+            sync(true);
+        });
         connect(&deadline,&QTimer::timeout,this,[this]{
             if(waiting){deadline.start(500);return;}
             if(QDateTime::fromString(str("expires"),Qt::ISODate)>QDateTime::currentDateTimeUtc()){
@@ -454,7 +520,10 @@ public:
         });
         theme();login();
 #ifndef BM_INTEGRATION_TEST
+        resumeLogin();
+#ifndef BM_LOCAL_STAGE
         checkUpdates(this,origin);
+#endif
 #else
         startHarness();
 #endif

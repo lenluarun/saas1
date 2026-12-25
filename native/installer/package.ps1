@@ -41,5 +41,5 @@ if ($Certificate) {
     # A downloaded, unsigned Install.ps1 is blocked on RemoteSigned machines.
     # Keep the legacy archive URL, with just one runnable entry point.
     & "$PSScriptRoot/preview.ps1" -Runtime $runtime -Output $Output
-    Compress-Archive -LiteralPath "$Output/Lenlu-BM-Windows-x64-Setup.exe" -CompressionLevel NoCompression -DestinationPath "$Output/Lenlu-BM-Windows-x64.zip"
+    Compress-Archive -LiteralPath "$Output/Lenlu-BM-Windows-x64-CLI.exe" -CompressionLevel NoCompression -DestinationPath "$Output/Lenlu-BM-Windows-x64.zip"
 }

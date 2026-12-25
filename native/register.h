@@ -28,10 +28,10 @@
             cart=next;coupon=code;
             checkout(result.toObject());
         },false,[=](int status,QString error){
-            if(!status)cached();else notice(error);
+            if(!status||status==503)cached();else notice(error);
         });
     }
-    void appendLine(Obj p,double amount){
+    void appendLine(Obj p,double amount,bool cameraScan=false){
         if(p.isEmpty()||!(amount>0)){notice("Choose a product and quantity.");return;}
         Arr next=cart;bool found=false;
         for(int i=0;i<next.size();i++){
@@ -39,7 +39,10 @@
             if(item["product_id"]==p["id"]){item["qty"]=item["qty"].toDouble()+amount;next[i]=item;found=true;break;}
         }
         if(!found)next.append(Obj{{"product_id",p["id"]},{"qty",amount}});
-        quoteCart(next,coupon);
+        if(cameraScan){
+            auto quote=localQuote(next,coupon);
+            if(!quote.isEmpty()){cart=next;checkout(quote);notice(text(p,"name")+" · Added to cart");}
+        }else quoteCart(next,coupon);
     }
     QPointer<QComboBox> registerCustomer;
     static QString itemCode(QString term){
@@ -67,7 +70,14 @@
         auto *query=new QLineEdit;query->setPlaceholderText("Scan barcode or search products");query->setAccessibleName("Find product");
         query->addAction(glyph("scanner"),QLineEdit::LeadingPosition);left->addWidget(query);
         auto *focus=new QShortcut(QKeySequence("F2"),query);connect(focus,&QShortcut::activated,query,[=]{query->setFocus();query->selectAll();});
-        cameraButton(left,query);
+        auto *count=new QLineEdit("1");count->setAccessibleName("Quantity");count->setMaximumWidth(65);
+        query->setMaxLength(3000);
+        cameraButton(left,query,[=](QString raw){
+            if(raw.startsWith("tm1.")){emit query->returnPressed();return;}
+            auto p=exactProduct(raw);
+            if(p.isEmpty()){notice("No exact product match. Review the code.");return;}
+            appendLine(p,count->text().toDouble(),true);
+        });
         if(str("role")!="floor")button(left,"Find receipt",[this]{findReceipt();});
         auto *filters=row(left);auto *category=new QComboBox;category->addItem("All items");
         category->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);category->setMinimumContentsLength(6);
@@ -76,7 +86,7 @@
             auto c=p["category"].toString();
             if(!c.isEmpty()&&category->findText(c)<0)category->addItem(c);
         }
-        auto *count=new QLineEdit("1");count->setAccessibleName("Quantity");count->setMaximumWidth(65);filters->addWidget(count);
+        filters->addWidget(count);
         auto *list=new QListWidget;list->setViewMode(QListView::IconMode);list->setMovement(QListView::Static);
         list->setResizeMode(QListView::Adjust);list->setWrapping(true);list->setWordWrap(true);
         list->setSpacing(5);

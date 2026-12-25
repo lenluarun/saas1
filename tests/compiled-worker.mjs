@@ -9,6 +9,7 @@ const id = randomUUID(),
   uri = "mongodb://127.0.0.1:27017/?replicaSet=rs0";
 const client = new MongoClient(uri);
 const db = client.db(name);
+const control = client.db("lenlu_bm_control_"+id.replaceAll("-",""));
 const mf = new Miniflare(
   convertV4MiniflareOptions({
     workers: [
@@ -23,6 +24,8 @@ const mf = new Miniflare(
           EDGE_LOCAL: "1",
           MONGODB_URI: uri,
           MONGODB_DB: name,
+          BM_CONTROL_DB: control.databaseName,
+          BM_CONTROL_URI: uri,
           PUBLIC_BASE_URL: "https://example.invalid",
           QR_SECRET: randomBytes(48).toString("hex"),
         },
@@ -124,6 +127,8 @@ try {
     password: hash,
   });
   assert.equal((await call("/health/ready")).status, 200);
+  await control.collection("tenants").insertOne({...tenant,name:"Native shop"});
+  await control.collection("staff").insertMany(await db.collection("staff").find({}).toArray());
   assert.equal((await (await call("/api/mode")).json()).available, undefined);
   for (const [email, admin] of [
     ["primaryowner", true],
@@ -138,12 +143,20 @@ try {
     assert.equal(data.tenant.id, admin ? "platform" : id);
     const records = await get("/api/owner/records/staff");
     assert.equal(records.status, admin ? 200 : 403);
-    const manifest = await call("/api/native/manifest", {
+    const mixed = await call("/api/native/manifest", {
       headers: { cookie, "X-BM-Client": "native" },
     });
-    assert.equal(manifest.status, admin ? 403 : 200);
+    assert.equal(mixed.status,401);
+    const nativeLogin=await call("/api/login",{method:"POST",body:JSON.stringify({email,password}),
+      headers:{"content-type":"application/json","X-BM-Client":"native"}});
+    assert.equal(nativeLogin.status,admin?403:200);
     if (!admin) {
+      const headers={cookie:nativeLogin.headers.get("set-cookie").split(";")[0],"X-BM-Client":"native"};
+      const manifest=await call("/api/native/manifest",{headers});
+      assert.equal(manifest.status,200);
       const access = await manifest.json();
+      assert.equal(access.storage,"sheets");
+      assert.equal(access.name,"Native shop");
       assert.equal(access.tenant, id);
       assert.equal(access.actor, "qa");
       assert.equal(access.license, "active");
@@ -153,7 +166,7 @@ try {
       assert.ok(access.packages.some(pkg => pkg.id === "retail"));
       for (const pkg of access.packages) {
         for (const [route, hash] of [["packages", pkg.sha256], ["resources", pkg.resourceSha256]]) {
-          const file = await get("/api/native/" + route + "/" + pkg.id);
+          const file = await call("/api/native/" + route + "/" + pkg.id,{headers});
           assert.equal(file.status, 200);
           const bytes = Buffer.from(await file.arrayBuffer());
           assert.equal(createHash("sha256").update(bytes).digest("hex"), hash);
@@ -338,6 +351,7 @@ try {
   );
 } finally {
   await mf.dispose();
+  await control.dropDatabase();
   await db.dropDatabase();
   await client.close();
 }

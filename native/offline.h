@@ -14,6 +14,69 @@
         return outbox().entryList({"*.json","sale-*.bm"},QDir::Files|QDir::NoSymLinks,QDir::Name);
     }
 #include "journal.h"
+    QStringList pendingEdits() const {
+        return outbox().entryList({"edit-*.bm"},QDir::Files|QDir::NoSymLinks,QDir::Name);
+    }
+    bool adjustBins(Arr &lots,Obj input) {
+        auto from=text(input,"from"),to=text(input,"location").trimmed().toUpper();
+        double n=input["quantity"].toDouble();
+        if(to.isEmpty()||to==from||!(n>0)||n>1000000||qRound64(n*1000)/1000.0!=n)return false;
+        for(QJsonValue p:data["products"].toArray())
+            if(p["id"]==input["product_id"]&&p["unit"]=="ea"&&std::floor(n)!=n)return false;
+        for(int i=0;i<lots.size();++i){
+            auto lot=lots[i].toObject();
+            if(lot["id"]!=input["lot"]||lot["product_id"]!=input["product_id"])continue;
+            QMap<QString,qint64> bins;
+            auto left=qRound64(lot["quantity"].toDouble()*1000),units=qRound64(n*1000);
+            for(QJsonValue b:lot["bins"].toArray()){
+                auto v=qRound64(b["quantity"].toDouble()*1000);
+                bins[b["location"].toString()]+=v;left-=v;
+            }
+            if((from.isEmpty()?left:bins[from])<units)return false;
+            if(!from.isEmpty())bins[from]-=units;
+            bins[to]+=units;Arr next;
+            for(auto loc:bins.keys())if(bins[loc]>0)next.append(Obj{{"location",loc},{"quantity",bins[loc]/1000.}});
+            if(next.size()>200)return false;
+            lot["bins"]=next;lots[i]=lot;return true;
+        }
+        return false;
+    }
+    Arr localLots(){
+        Arr lots=data["lots"].toArray();
+        for(auto file:pendingEdits()){
+            auto r=readRequest(file);
+            if(r["path"]=="/action/putAway"&&!rejected.contains(file))adjustBins(lots,r["input"].toObject());
+        }
+        return lots;
+    }
+    void dispatchEdit(QString name,Obj request,QString title,bool replay){
+        auto path=text(request,"path");
+        if(path!="/studio/bills"&&path!="/action/putAway")return;
+        auto queued=[=]{feedback="Saved on device · Pending sync · "+text(request,"id").left(8);showPage(page);};
+        if(disconnected){queued();return;}
+        api(path,path=="/studio/bills"?request["input"].toObject():request,[=](QJsonValue result){
+            if(!outbox().remove(name))rejected.insert(name);
+            feedback=title+" "+result["reference"].toString();
+            if(!replay&&path=="/studio/bills")showPage(page);else sync();
+        },replay,[=](int status,QString error){
+            if(status>=400 && status<500 && status!=408 && status!=429){
+                if(replay)rejected.insert(name);else outbox().remove(name);
+                notice(error);return;
+            }
+            disconnected=true;
+            if(!replay)queued();else notice("Pending synchronization · "+error);
+        });
+    }
+    void sendEdit(QString path,Obj input,QString id,QString title){
+        if(path=="/action/putAway"){
+            auto lots=localLots();
+            if(!adjustBins(lots,input)){notice("Check batch, source shelf, destination and quantity available.");return;}
+        }
+        Obj request{{"actor",str("actor")},{"tenant",str("tenant")},{"id",id},{"input",input},{"path",path}};
+        auto name="edit-"+QString::number(QDateTime::currentMSecsSinceEpoch())+"-"+id+".bm";
+        if(!saveRequest(name,request)){notice("Unable to save locally. Check storage and workspace access.");return;}
+        dispatchEdit(name,request,title,false);
+    }
     void clearSale(){
         cart={};coupon.clear();mobile.clear();customerId.clear();
     }
@@ -94,6 +157,15 @@
         }
         auto pending=[=](QString reason){
             clearSale();showPage("sale");
+            auto *receipt=card(body,"Local receipt · "+id.left(8).toUpper());
+            label(receipt,str("name")+" · "+str("operator")+" · "+QDateTime::currentDateTime().toString("dd MMM HH:mm"));
+            for(QJsonValue line:input["items"].toArray()){
+                for(QJsonValue p:data["products"].toArray())if(p["id"]==line["product_id"])
+                    label(receipt,p["name"].toString()+" × "+number(line["qty"].toDouble()));
+            }
+            for(QJsonValue pay:input["payments"].toArray())
+                label(receipt,pay["method"].toString()+" · "+money(pay["amount"].toDouble()));
+            label(receipt,"Pending confirmation · Keep this reference until sync completes.","muted");
             notice(reason+" · LOCAL-"+id.left(8).toUpper()+" · Pending synchronization");
         };
         if(disconnected){pending("Cash sale saved");return;}

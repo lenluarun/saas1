@@ -5,6 +5,8 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  BM_LOCAL_STAGE: ${{ contains(github.event.head_commit.message, '[verify only]') && '1' || '0' }}
 
 # Keep every push. Only a published release consumes a version.
 concurrency:
@@ -109,6 +111,7 @@ jobs:
           path: |
             out/Lenlu-BM-Windows-*.zip
             out/Lenlu-BM-Windows-x64-Setup.exe
+            out/Lenlu-BM-Windows-x64-CLI.exe
           if-no-files-found: error
 
   android:
@@ -246,6 +249,9 @@ jobs:
           if-no-files-found: error
 
   release:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      !contains(github.event.head_commit.message, '[verify only]')
     needs: [version, verify, windows, android, android-preview, ios]
     runs-on: ubuntu-latest
     permissions:
@@ -275,7 +281,7 @@ jobs:
             unzip -tq "$f"
           done
           if [[ ! -f Lenlu-BM-Windows-runtime.zip ]]; then
-            unzip -p Lenlu-BM-Windows-x64.zip Lenlu-BM-Windows-x64-Setup.exe | cmp - Lenlu-BM-Windows-x64-Setup.exe
+            unzip -p Lenlu-BM-Windows-x64.zip Lenlu-BM-Windows-x64-CLI.exe | cmp - Lenlu-BM-Windows-x64-CLI.exe
           fi
           # Keep unsigned inputs in the build artifacts only.
           mv Lenlu-BM-arm64-unsigned.{apk,aab} "$RUNNER_TEMP/"

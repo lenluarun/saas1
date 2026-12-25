@@ -1,4 +1,31 @@
 #pragma once
+inline void checkPreview(QWidget *parent){
+    auto *manager=new QNetworkAccessManager(parent);
+    QNetworkRequest request{QUrl("https://api.github.com/repos/lenluarun/saas1/releases?per_page=10")};
+    request.setTransferTimeout(10000);
+    request.setRawHeader("User-Agent","LenluBM/" BM_VERSION);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
+    auto *reply=manager->get(request);
+    QObject::connect(reply,&QNetworkReply::finished,parent,[=]{
+        manager->deleteLater();
+        auto releases=QJsonDocument::fromJson(reply->readAll()).array();
+        QVersionNumber latest;
+        for(QJsonValue release:releases){
+            auto tag=release["tag_name"].toString();
+            if(release["draft"].toBool()||!QRegularExpression(R"(^v[1-9][0-9]*[.][0-9][.][0-9]$)").match(tag).hasMatch())continue;
+            auto version=QVersionNumber::fromString(tag.mid(1));
+            if(version>latest)latest=version;
+        }
+        if(reply->error()||latest.isNull()){
+            QMessageBox::information(parent,"App updates","Could not check the release list. Try again later.");return;
+        }
+        if(latest<=QVersionNumber::fromString(BM_VERSION)){
+            QMessageBox::information(parent,"App updates","Lenlu BM " BM_VERSION " is up to date.");return;
+        }
+        if(QMessageBox::question(parent,"App updates","Lenlu BM "+latest.toString()+" is available. Open the download page?")==QMessageBox::Yes)
+            QDesktopServices::openUrl(QUrl("https://github.com/lenluarun/saas1/releases/tag/v"+latest.toString()));
+    });
+}
 // Only the installed Windows copy has a versioned launcher and an update helper.
 // Mobile application binaries remain under their platform's package manager.
 inline void checkUpdates(QWidget *parent, const QString &base) {

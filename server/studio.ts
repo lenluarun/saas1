@@ -140,6 +140,7 @@ export function studioRoutes() {
       a = z
         .object({
           id: z.string().uuid().optional(),
+          operation: z.string().uuid().optional(),
           version: z.number().int().nonnegative(),
           document,
         })
@@ -159,6 +160,17 @@ export function studioRoutes() {
     if (total > 2147483647)
       throw Error("Bill total exceeds the supported limit");
     const row = await transaction(tenant.id, async (q) => {
+      if (a.operation) {
+        const inserted = await q.insertOnce("operations", {tenant_id:tenant.id,id:a.operation},
+          {kind:"saveBill",actor:user.id,result:{}});
+        if (!inserted.length) {
+          const [old] = await q.find("operations",{id:a.operation,kind:"saveBill",actor:user.id});
+          if (!old?.result?.id) throw Error("Operation conflict");
+          const [saved] = await q.find("bills",{id:old.result.id,...((user.department||"all")==="all"?{}:{department:user.department})});
+          if (!saved) throw Error("Bill unavailable");
+          return saved;
+        }
+      }
       let bill;
       if (a.id) {
         [bill] = await q.change(
@@ -198,6 +210,7 @@ export function studioRoutes() {
         a.id ? "bill.edited" : "bill.created",
         bill.id,
       );
+      if (a.operation) await q.change("operations",{id:a.operation},{$set:{result:{id:bill.id}}});
       return bill;
     });
     res.json({ ...row, token: billToken(tenant.id, row.id) });

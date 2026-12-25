@@ -4,12 +4,21 @@
   #define InstallRoot TestRoot + "\program"
   #define Shortcut TestRoot + "\Lenlu BM (Preview)"
 #else
+ #ifdef LocalStage
+  #define InstallRoot "{localappdata}\Programs\Lenlu Groups\Lenlu BM Local Test"
+  #define Shortcut "{userprograms}\Lenlu BM (Local Test)"
+ #else
   #define InstallRoot "{localappdata}\Programs\Lenlu Groups\Lenlu BM Preview"
   #define Shortcut "{userprograms}\Lenlu BM (Preview)"
+ #endif
 #endif
 
 [Setup]
+#ifdef LocalStage
+AppName=Lenlu BM (Local Test)
+#else
 AppName=Lenlu BM (Preview)
+#endif
 AppVersion={#Version}
 VersionInfoVersion={#Version}.0
 AppPublisher=Lenlu Groups
@@ -22,7 +31,11 @@ PrivilegesRequired=lowest
 AppId=LenluBMPreviewTest
 CreateUninstallRegKey=no
 #else
+ #ifdef LocalStage
+AppId=LenluBMLocalTest
+ #else
 AppId=LenluBMPreview
+ #endif
 #endif
 DefaultDirName={#InstallRoot}
 UsePreviousAppDir=no

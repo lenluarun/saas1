@@ -2,6 +2,34 @@
         auto *input=field(box,title);input->setEchoMode(QLineEdit::Password);
         input->setMaxLength(128);return input;
     }
+    void editStaff(Obj member){
+        auto *box=reset(true);label(box,"Edit staff","brand");label(box,text(member,"email"));
+        auto *name=field(box,"Name",text(member,"name"));
+        auto choose=[=](QString title,QStringList list,QString value){
+            label(box,title);
+            auto *picker=new QComboBox;picker->addItems(list);picker->setCurrentText(value);box->addWidget(picker);
+            return picker;
+        };
+        auto *role=choose("Role",{"manager","cashier","floor","packer","gate"},text(member,"role"));
+        auto *scope=choose("Workspace",{"all","grocery","events","business"},member["department"].toString("all"));
+        button(box,"Save changes",[=]{
+            api("/team/member",{{"action","edit"},{"id",member["id"]},{"name",name->text()},
+                {"role",role->currentText()},{"department",scope->currentText()}},[this](QJsonValue){
+                feedback="Staff access updated.";sync();
+            });
+        },"primary");
+        button(box,"Remove staff access",[=]{
+            auto *confirm=reset(true);
+            label(confirm,"Remove "+text(member,"name")+"?","brand");
+            label(confirm,"This ends their sessions. Their sales and audit history will be retained.");
+            button(confirm,"Confirm removal",[=]{
+                api("/team/member",{{"id",member["id"]},{"action","remove"},{"confirm",true}},
+                    [this](QJsonValue){feedback="Staff access removed.";sync();});
+            });
+            finishForm(confirm,"Cancel");
+        });
+        finishForm(box,"Cancel");
+    }
     void staffForm(){
         auto *box=reset(true);label(box,"Add staff","brand");
         auto *name=field(box,"Name"),*email=field(box,"Email");

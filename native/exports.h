@@ -22,11 +22,14 @@
             if(token.isEmpty()){notice("Receipt unavailable.");return;}
             auto url=origin+"/api/public/receipt/"+QUrl::toPercentEncoding(token)+
                 (printer?"?format=escpos&width=":"/pdf?width=")+paper;
+            if(str("storage")=="sheets")url=origin+"/api/native/document/receipt/"+QUrl::toPercentEncoding(token)+
+                (printer?"?format=escpos&width=":"?width=")+paper;
             downloadDocument(url,text(sale,"reference")+"-"+paper,printer,queue);
         });
     }
     void downloadDocument(QString url,QString name,bool printer=false,QString queue={}){
         QNetworkRequest request{QUrl(url)};
+        if(url.startsWith(origin+"/api/native/document/"))request.setRawHeader("X-BM-Client","native");
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
         request.setTransferTimeout(30000);
         auto *reply=net.get(request);busy(true);notice("Preparing document…");
@@ -91,11 +94,21 @@
         });
         if(reportTab==0)return false;
         QMap<QString,double> staff,payments;
+        QMap<QString,QString> namesById;
+        QMap<QString,QMap<int,double>> hours;
+        QMap<QString,int> receipts;
+        QMap<int,double> byHour;
+        double overall=0;
         int count=0;
         for(QJsonValue sale:data["sales"].toArray()){
             auto date=QDateTime::fromString(sale["created_at"].toString(),Qt::ISODate).toLocalTime().date();
             if(sale["status"]=="Refunded"||date<QDate::currentDate().addDays(1-reportDays))continue;
-            staff[sale["cashier"].toString()]+=netTotal(sale);
+            auto name=sale["cashier"].toString("Unassigned");
+            auto id=sale["cashier_id"].toString(name);
+            const int hour=QDateTime::fromString(sale["created_at"].toString(),Qt::ISODate).toLocalTime().time().hour();
+            namesById[id]=name;
+            staff[id]+=netTotal(sale);receipts[id]++;
+            hours[id][hour]+=netTotal(sale);byHour[hour]+=netTotal(sale);overall+=netTotal(sale);
             if(date!=QDate::currentDate())continue;
             count++;
             for(QJsonValue part:sale["payments"].toArray())payments[part["method"].toString()]+=part["amount"].toDouble();
@@ -107,7 +120,15 @@
             if(staff.isEmpty())label(box,"No transactions in this period.");
             auto names=staff.keys();
             std::sort(names.begin(),names.end(),[&](auto a,auto b){return staff[a]>staff[b];});
-            for(auto name:names)label(box,name+" · "+money(staff[name]));
+            auto hourly=[=](const QMap<int,double> &values){
+                for(auto h:values.keys())label(box,QString("%1:00   ·   ").arg(h,2,10,QChar('0'))+money(values[h]),"muted");
+            };
+            label(box,"Overall · "+money(overall),"brand");
+            label(box,"Hourly totals in device time","muted");hourly(byHour);
+            for(auto id:names){
+                label(box,namesById[id]+" · "+number(receipts[id])+" receipts · "+money(staff[id]),"brand");
+                hourly(hours[id]);
+            }
         }else{
             auto *box=card(body,"End-of-day reconciliation");
             auto day=QDate::currentDate().toString(Qt::ISODate);

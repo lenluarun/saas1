@@ -141,6 +141,7 @@
     void toolsPage(){
         if(page=="scanner"){
             auto *box=card(body);
+            if(screens().contains("sale"))shelfScanner(box);
             if(screens().contains("sale"))button(box,"Scan barcode or search products",[this]{showPage("sale");});
             if(screens().contains("checkin"))button(box,"Event entry",[this]{showPage("checkin");});
             if(screens().contains("pack"))button(box,"Pack an order",[this]{showPage("pack");});
@@ -149,6 +150,15 @@
         if(page=="bookings"||page=="bills"){
             auto *box=card(body,page=="bills"?"Saved bills":"Bookings");
             if(page=="bills")button(actions,"New bill",[this]{billForm();},"primary");
+            if(page=="bills"){
+                for(auto file:pendingEdits()){
+                    auto queued=readRequest(file);
+                    if(queued["path"]=="/studio/bills")
+                        label(box,queued.value("input")["document"]["customer"].toString()+
+                            " · "+text(queued,"id").left(8)+" · Pending sync","muted");
+                }
+                if(disconnected){label(box,"Offline · New bills will sync after reconnecting.");return;}
+            }
             api("/studio/"+page,{},[=](QJsonValue rows){
                 if(rows.toArray().isEmpty())label(box,"No records yet.","muted");
                 for(QJsonValue v:rows.toArray()){
@@ -228,7 +238,12 @@
         }
         if(str("role")=="owner")branding(brand);
         auto *team=card(body,"Team");
-        for(QJsonValue member:data["staff"].toArray())label(team,member["name"].toString()+" · "+member["role"].toString());
+        for(QJsonValue member:data["staff"].toArray()){
+            label(team,member["name"].toString()+" · "+member["role"].toString());
+            if(owner()&&member["role"]!="owner"&&!member["agency"].toBool()&&
+               member["id"]!=account["actor"]&&!member["event_id"].isString())
+                button(team,"Edit staff",[=]{editStaff(member.toObject());});
+        }
         button(team,"Add staff",[this]{staffForm();});
         auto *options=card(body,"Workspace settings");
         button(options,"Account security",[this]{accountSecurity();});
