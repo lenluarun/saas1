@@ -42,7 +42,7 @@ function createConnection(control = false) {
   const address = control ? process.env.BM_CONTROL_URI : uri;
   if (!address || (control && (!/^lenlu_bm_control(?:_[a-z0-9]+)?$/.test(process.env.BM_CONTROL_DB || "") ||
       process.env.BM_CONTROL_DB === (process.env.MONGODB_DB || "lenlu_bm") ||
-      (!test && (!address.startsWith("mongodb+srv://") ||
+      (!test && !(process.env.EDGE_LOCAL==="1" && !production && address===uri && uri==="mongodb://127.0.0.1:27017/?replicaSet=rs0") && (!address.startsWith("mongodb+srv://") ||
         /tls=false|ssl=false|invalidcertificates=true|invalidhostnames=true|insecure=true/i.test(address))))))
     throw Error("Configure the separate OGD control database");
   const client = new MongoClient(address, {

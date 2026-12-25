@@ -22,11 +22,14 @@
             if(token.isEmpty()){notice("Receipt unavailable.");return;}
             auto url=origin+"/api/public/receipt/"+QUrl::toPercentEncoding(token)+
                 (printer?"?format=escpos&width=":"/pdf?width=")+paper;
+            if(str("storage")=="sheets")url=origin+"/api/native/document/receipt/"+QUrl::toPercentEncoding(token)+
+                (printer?"?format=escpos&width=":"?width=")+paper;
             downloadDocument(url,text(sale,"reference")+"-"+paper,printer,queue);
         });
     }
     void downloadDocument(QString url,QString name,bool printer=false,QString queue={}){
         QNetworkRequest request{QUrl(url)};
+        if(url.startsWith(origin+"/api/native/document/"))request.setRawHeader("X-BM-Client","native");
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
         request.setTransferTimeout(30000);
         auto *reply=net.get(request);busy(true);notice("Preparing document…");

@@ -231,6 +231,9 @@ class Workspace final : public QWidget {
         auto *heading=label(box,expired?"Renew license":"Staff sign-in","title");
         if(width()<500)heading->setStyleSheet("font-size:32px");
         label(box,"Your commerce workspace","muted");box->addSpacing(6);
+#ifdef BM_LOCAL_STAGE
+        label(box,"LOCAL TEST · Use test credentials only. Start the staging server on port 37128.","muted");
+#endif
         auto *email=field(box,"Email",renewEmail);
         email->setInputMethodHints(Qt::ImhEmailCharactersOnly);
         auto *pw=field(box,"Password");pw->setMaxLength(128);pw->setEchoMode(QLineEdit::Password);
@@ -257,10 +260,20 @@ class Workspace final : public QWidget {
             payload["remember"]=rememberDevice;
             if(!rememberDevice)saveSession({});
             pw->clear();code->clear();
+            auto authenticate=[=]{
             api("/login",payload,[=](QJsonValue answer){
                 if(answer["renewal"].toBool())signedOut("Renewal requested. Sign in after the owner renews your plan.");
                 else {renewEmail.clear();sync();}
             });
+            };
+#ifdef BM_INTEGRATION_TEST
+            authenticate();
+#else
+            api("/native/ready",{},[=](QJsonValue status){
+                if(status["storage"]=="sheets"&&status["schema"]==1)authenticate();
+                else notice("This server needs the OGD workspace update.");
+            },false,[this](int,QString){notice("Workspace server unavailable. Your credentials were not sent.");});
+#endif
         },"primary");
         connect(pw,&QLineEdit::returnPressed,submit,&QPushButton::click);
         connect(code,&QLineEdit::returnPressed,submit,&QPushButton::click);
@@ -468,7 +481,7 @@ protected:
         if(searchBar)searchBar->setVisible(width()>760);
         if(breadcrumb)breadcrumb->setVisible(width()>760);
         if(body && sidebar)workspaceMargins();
-        if((page=="home"||page=="inventory"||page=="sale") && sidebar && !waiting && event->oldSize().width()!=width())
+        if((page=="home"||page=="inventory"||page=="sale") && sidebar && !waiting && !scroll->findChild<QCamera*>() && event->oldSize().width()!=width())
             QTimer::singleShot(0,this,[this,key=page]{ if(page==key&&sidebar&&!waiting)showPage(key); });
     }
 public:
@@ -508,7 +521,9 @@ public:
         theme();login();
 #ifndef BM_INTEGRATION_TEST
         resumeLogin();
+#ifndef BM_LOCAL_STAGE
         checkUpdates(this,origin);
+#endif
 #else
         startHarness();
 #endif

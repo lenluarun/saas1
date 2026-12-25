@@ -28,7 +28,7 @@
             cart=next;coupon=code;
             checkout(result.toObject());
         },false,[=](int status,QString error){
-            if(!status)cached();else notice(error);
+            if(!status||status==503)cached();else notice(error);
         });
     }
     void appendLine(Obj p,double amount,bool cameraScan=false){
@@ -71,7 +71,9 @@
         query->addAction(glyph("scanner"),QLineEdit::LeadingPosition);left->addWidget(query);
         auto *focus=new QShortcut(QKeySequence("F2"),query);connect(focus,&QShortcut::activated,query,[=]{query->setFocus();query->selectAll();});
         auto *count=new QLineEdit("1");count->setAccessibleName("Quantity");count->setMaximumWidth(65);
+        query->setMaxLength(3000);
         cameraButton(left,query,[=](QString raw){
+            if(raw.startsWith("tm1.")){emit query->returnPressed();return;}
             auto p=exactProduct(raw);
             if(p.isEmpty()){notice("No exact product match. Review the code.");return;}
             appendLine(p,count->text().toDouble(),true);

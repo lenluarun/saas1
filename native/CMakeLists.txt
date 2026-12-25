@@ -49,6 +49,8 @@ endif()
 option(BM_INTEGRATION_TEST "Local-only UI harness" OFF)
 if(BM_INTEGRATION_TEST)
   target_compile_definitions(LenluBM PRIVATE BM_INTEGRATION_TEST)
+elseif("$ENV{BM_LOCAL_STAGE}" STREQUAL "1")
+  target_compile_definitions(LenluBM PRIVATE BM_LOCAL_STAGE)
 endif()
 # Feature artwork and integration templates are mounted from authenticated Qt resources.
 set(ICONS icons/alerts.svg icons/logout.svg icons/menu.svg icons/panel.svg icons/refresh.svg

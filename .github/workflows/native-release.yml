@@ -5,6 +5,8 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  BM_LOCAL_STAGE: ${{ contains(github.event.head_commit.message, '[verify only]') && '1' || '0' }}
 
 # Keep every push. Only a published release consumes a version.
 concurrency:
@@ -247,6 +249,9 @@ jobs:
           if-no-files-found: error
 
   release:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      !contains(github.event.head_commit.message, '[verify only]')
     needs: [version, verify, windows, android, android-preview, ios]
     runs-on: ubuntu-latest
     permissions:

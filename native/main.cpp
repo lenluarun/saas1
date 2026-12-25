@@ -26,6 +26,8 @@ using Action = std::function<void()>;
 
 #ifdef BM_INTEGRATION_TEST
 const QString origin = "http://127.0.0.1:37127";
+#elif defined(BM_LOCAL_STAGE)
+const QString origin = "http://127.0.0.1:37128";
 #else
 const QString origin = "https://bm.lenlu.me";
 #endif
@@ -54,6 +56,9 @@ int main(int argc, char **argv) {
     QApplication app(argc,argv);
     app.setOrganizationName("Lenlu Groups");
     app.setApplicationName("Lenlu BM");
+#ifdef BM_LOCAL_STAGE
+    app.setApplicationName("Lenlu BM Local Test");
+#endif
 #ifdef BM_INTEGRATION_TEST
     app.setApplicationName("Lenlu BM UI test");
     QSettings::setDefaultFormat(QSettings::IniFormat);

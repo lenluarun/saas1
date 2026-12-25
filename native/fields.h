@@ -130,9 +130,9 @@
         label(box,money(bill["total"].toDouble())+(bill["paid_at"].isString()?" paid":" · due "+text(doc,"due")),"brand");
         auto token=QUrl::toPercentEncoding(text(bill,"token"));
         if(!token.isEmpty()){
-            button(box,"Copy link",[=]{QApplication::clipboard()->setText(origin+"/bill/"+token);notice("Bill link copied.");});
+            if(str("storage")!="sheets")button(box,"Copy link",[=]{QApplication::clipboard()->setText(origin+"/bill/"+token);notice("Bill link copied.");});
             button(box,"Save PDF",[=]{
-                downloadDocument(origin+"/api/public/bill/"+token+"/pdf",text(bill,"reference"));
+                downloadDocument(str("storage")=="sheets"?origin+"/api/native/document/bill/"+token:origin+"/api/public/bill/"+token+"/pdf",text(bill,"reference"));
             });
         }
         for(QString channel:{"Email","WhatsApp"}){

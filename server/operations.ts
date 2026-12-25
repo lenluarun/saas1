@@ -129,7 +129,7 @@ export async function snapshot(user: User, tenant: Tenant) {
                   ],
                 },
             { name: 1 },
-            "id name email role agency tenant_id department event_id",
+            "id name email role agency tenant_id department event_id last_login last_seen",
           )
         : [],
       holds:
@@ -650,6 +650,9 @@ export async function perform(
           ? moveStock(lot.quantity, lot.bins || [], a.from, a.location, a.quantity)
           : allocate(lot.quantity, lot.bins, a.location, a.quantity);
         await q.change("lots", { id: lot.id }, { $set: { bins } });
+        await q.insert("stock_movements",{tenant_id:t.id,id:randomUUID(),source:"putAway/"+requestId,
+          actor:user.id,product_id:a.product_id,lot_id:lot.id,quantity:a.quantity,
+          from:a.from||"",to:a.location.toUpperCase(),created_at:new Date()});
         result = { ...a, id: lot.id, bins };
         break;
       }

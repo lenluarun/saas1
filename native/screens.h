@@ -336,6 +336,14 @@
             }
         };
         fill({});connect(search,&QLineEdit::textChanged,picker,fill);
+        if(page=="putAway"||page=="receive")cameraButton(box,search,[=](QString raw){
+            auto p=exactProduct(raw);
+            if(p.isEmpty()){notice("Product not found.");return;}
+            search->clear();
+            for(int i=0;i<picker->count();++i)if(picker->itemData(i).value<Obj>()["id"]==p["id"]){
+                picker->setCurrentIndex(i);notice(text(p,"name")+" · "+qty(p));break;
+            }
+        });
         return picker;
     }
     QLineEdit *quantity(QBoxLayout *box){
@@ -384,13 +392,18 @@
                 if(!batch->count())history<<"No stock awaiting put away.";
                 info->setText(history.isEmpty()?"No bins assigned yet":history.join("\n"));
         };
-        batches(data["lots"]);
+        batches(localLots());
         button(box,"Load batches",[=]{
             auto p=picker->currentData().value<Obj>();if(p.isEmpty()){notice("Choose a product.");return;}
-            if(disconnected){batches(data["lots"]);return;}
-            api("/lots/"+QUrl::toPercentEncoding(text(p,"id")),{},batches);
+            if(disconnected||!pendingEdits().isEmpty()){batches(localLots());return;}
+            api("/lots/"+QUrl::toPercentEncoding(text(p,"id")),{},[=](QJsonValue rows){
+                Arr lots;
+                for(QJsonValue l:data["lots"].toArray())if(l["product_id"]!=p["id"])lots.append(l);
+                for(QJsonValue l:rows.toArray())lots.append(l);
+                data["lots"]=lots;batches(localLots());
+            });
         });
-        connect(picker,&QComboBox::currentIndexChanged,batch,[=]{batch->clear();info->setText("Load batches for the selected product.");});
+        connect(picker,&QComboBox::currentIndexChanged,batch,[=]{batches(localLots());});
         auto *bin=field(box,"Shelf or bin",{},"Aisle 2 · B4");bin->setMaxLength(60);
         auto *count=quantity(box);
         button(box,"Put away",[=]{
@@ -408,7 +421,10 @@
         auto *box=card(body);
         auto *first=field(box,pack?"Order tracking number":"Gate");
         auto *second=field(box,pack?"Product barcode or SKU":"Ticket code");
-        second->setMaxLength(3000);cameraButton(box,second);
+        second->setMaxLength(3000);cameraButton(box,second,[=](QString){
+            if(!pack&&!first->text().trimmed().isEmpty()&&!waiting)emit second->returnPressed();
+            else notice(pack?"Check the item, then confirm packing.":"Enter the gate name to continue.");
+        });
         auto *event=new QComboBox;event->setMinimumContentsLength(8);
         event->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         event->addItem("All assigned events","");
@@ -416,9 +432,17 @@
             if(!e["deleted_at"].isString())event->addItem(e["name"].toString(),e["id"].toString());
         box->addWidget(event);event->setVisible(!pack);
         if(!pack){gateControls(box,first,second,event);return;}
-        auto id=uuid();
+        auto pendingId=std::make_shared<QString>();
         auto *submit=button(box,"Verify and pack one item",[=]{
-            action("pack",{{"tracking",first->text().trimmed()},{"code",itemCode(second->text())}},id,"Item packed.");
+            if(pendingId->isEmpty())*pendingId=uuid();
+            Obj input{{"tracking",first->text().trimmed()},{"code",itemCode(second->text())}};
+            api("/action/pack",{{"actor",str("actor")},{"tenant",str("tenant")},{"id",*pendingId},{"input",input}},
+                [=](QJsonValue v){pendingId->clear();first->setReadOnly(false);second->setProperty("reviewing",false);second->clear();notice("Item packed. "+v["status"].toString());},
+                false,[=](int status,QString why){
+                    if(status>=400&&status<500)pendingId->clear();
+                    else{first->setReadOnly(true);second->setReadOnly(true);second->setProperty("reviewing",true);}
+                    notice(why);
+                });
         },"primary");
         connect(second,&QLineEdit::returnPressed,submit,&QPushButton::click);
     }

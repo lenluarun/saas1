@@ -6,7 +6,10 @@ bool rememberDevice=false, restoring=false;
     void rememberWorkspace(){
         if(!rememberDevice || disconnected || profile.isEmpty())return;
         for(const auto &cookie:net.cookieJar()->cookiesForUrl(QUrl(origin+"/api/"))){
-            if(cookie.name()!="tm_session"||!cookie.isSecure()||!cookie.isHttpOnly())continue;
+            if(cookie.name()!="tm_session"||!cookie.isHttpOnly())continue;
+#ifndef BM_LOCAL_STAGE
+            if(!cookie.isSecure())continue;
+#endif
             sessionEnd=cookie.expirationDate().toUTC();
             if(!sessionEnd.isValid() || sessionEnd<=QDateTime::currentDateTimeUtc())return;
             Obj login{{"origin",origin},{"token",QString::fromLatin1(cookie.value())},
@@ -43,7 +46,7 @@ bool rememberDevice=false, restoring=false;
             saveSession({});return;
         }
         QNetworkCookie cookie("tm_session",token.toLatin1());
-        cookie.setHttpOnly(true);cookie.setSecure(true);cookie.setPath("/");cookie.setExpirationDate(sessionEnd);
+        cookie.setHttpOnly(true);cookie.setSecure(origin.startsWith("https://"));cookie.setPath("/");cookie.setExpirationDate(sessionEnd);
         if(!net.cookieJar()->setCookiesFromUrl({cookie},QUrl(origin+"/api/")))return;
         savedLogin=saved;rememberDevice=true;sync();
     }

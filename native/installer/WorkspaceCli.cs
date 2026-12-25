@@ -7,10 +7,17 @@ using System.Security.Cryptography;
 using System.Text;
 
 class WorkspaceCli {
+#if LOCAL_STAGE
+    const string Product = "Lenlu BM Local Test";
+    const string Shortcut = "Lenlu BM (Local Test)";
+#else
+    const string Product = "Lenlu BM Preview";
+    const string Shortcut = "Lenlu BM (Preview)";
+#endif
     static readonly Assembly Bundle = Assembly.GetExecutingAssembly();
     static readonly string Home = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "Programs", "Lenlu Groups", "Lenlu BM Preview");
+        "Programs", "Lenlu Groups", Product);
     static readonly string[] Items = {
         "Install or update Lenlu BM", "Repair this version", "Open workspace",
         "Uninstall preview", "Exit"
@@ -27,6 +34,7 @@ class WorkspaceCli {
         Console.ForegroundColor = ConsoleColor.Cyan;
         Console.WriteLine("\n   OGD   /   LENLU GROUPS\n");
         Console.WriteLine(Read("Logo"));
+        Console.WriteLine("   " + Shortcut);
         Console.ForegroundColor = ConsoleColor.White;
         Console.WriteLine("\n   LENLU BM   /   Windows x64   /   " + Read("Version") + "\n");
         Console.ResetColor();
@@ -94,7 +102,7 @@ class WorkspaceCli {
                         if(child.ExitCode!=0)throw new IOException("Setup failed ("+child.ExitCode+"). Close Lenlu BM and check the release version.");
                     }
                 }
-                Console.WriteLine("   Installed. Open Lenlu BM (Preview) from Start to sign in.");
+                Console.WriteLine("   Installed. Open " + Shortcut + " from Start to sign in.");
             } finally {File.Delete(setup); Directory.Delete(dir);}
         }
         return 0;

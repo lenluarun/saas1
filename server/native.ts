@@ -251,7 +251,7 @@ native.get("/manifest", async (req, res) => {
     actor: u.id,
     storage: connection().control ? "sheets" : "site",
     ...(connection().control ? {paired: !!(await query.find("integrations",{tenant_id:t.id},{},"nativeSheet"))[0]?.nativeSheet} : {}),
-    ...(req.get("X-BM-Client") === "native" && (cores.retail || cores.events || cores.studio)
+    ...(req.get("X-BM-Client") === "native" && (cores.retail || cores.events || (connection().control && (cores.studio || cores.commerce)))
       ? { journalKey: journalKey(t.id, u.id) }
       : {}),
     ...(cores.events ? { assignedEvent: u.event_id || "" } : {}),

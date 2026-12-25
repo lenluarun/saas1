@@ -3,21 +3,21 @@
 #include <string>
 
 static NSDictionary *sessionQuery() {
-    return @{(id)kSecClass:(id)kSecClassGenericPassword,
-        (id)kSecAttrService:@"me.lenlu.bm.session", (id)kSecAttrAccount:@"staff"};
+    return @{(__bridge id)kSecClass:(__bridge id)kSecClassGenericPassword,
+        (__bridge id)kSecAttrService:@"me.lenlu.bm.session", (__bridge id)kSecAttrAccount:@"staff"};
 }
 bool saveIOSSession(const char *value) {
     NSMutableDictionary *query = [NSMutableDictionary dictionaryWithDictionary:sessionQuery()];
     OSStatus status = SecItemDelete((__bridge CFDictionaryRef)query);
     if (status != errSecSuccess && status != errSecItemNotFound) return false;
     if (!*value) return true;
-    query[(id)kSecAttrAccessible] = (id)kSecAttrAccessibleWhenUnlockedThisDeviceOnly;
-    query[(id)kSecValueData] = [NSData dataWithBytes:value length:strlen(value)];
+    query[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleWhenUnlockedThisDeviceOnly;
+    query[(__bridge id)kSecValueData] = [NSData dataWithBytes:value length:strlen(value)];
     return SecItemAdd((__bridge CFDictionaryRef)query, nullptr) == errSecSuccess;
 }
 std::string loadIOSSession() {
     NSMutableDictionary *query = [NSMutableDictionary dictionaryWithDictionary:sessionQuery()];
-    query[(id)kSecReturnData] = @YES;
+    query[(__bridge id)kSecReturnData] = @YES;
     CFTypeRef result = nullptr;
     if (SecItemCopyMatching((__bridge CFDictionaryRef)query,&result) != errSecSuccess) return {};
     NSData *bytes = (__bridge NSData *)result;

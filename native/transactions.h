@@ -3,6 +3,7 @@
         scroll->setWidget(shell->parentWidget());
     }
     void copyLink(QBoxLayout *box,QString caption,QString kind,QString id,QString prefix){
+        if(str("storage")=="sheets")return;
         button(box,caption,[=]{
             api("/tokens/"+kind+"/"+QUrl::toPercentEncoding(id),{},[=](QJsonValue v){
                 QApplication::clipboard()->setText(origin+prefix+v["token"].toString());

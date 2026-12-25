@@ -56,7 +56,7 @@ import { notify, stream, notifyProgramme } from "./live";
 import { orderPayment, gatewayWebhook } from "./gateways";
 import { bookingRoutes, bookingWebhook, seedProgramme } from "./bookings";
 import { studioRoutes } from "./studio";
-import { digitalRoutes } from "./digital";
+import { digitalRoutes, digitalPdf } from "./digital";
 if (process.env.NODE_ENV === "test") {
   await seed();
   await seedProgramme();
@@ -307,6 +307,12 @@ app.post("/api/contact", async (req, res) => {
   res.json({ ok: true });
 });
 app.use("/api", nativeControl);
+app.get("/api/native/ready",async (req,res)=>{
+  if(req.get("X-BM-Client")!=="native" || !process.env.BM_CONTROL_DB || !process.env.BM_CONTROL_URI ||
+     !await database().collection("staff").findOne({disabled:{$ne:true}},{projection:{_id:1}}))
+    return res.status(503).json({error:"Directory unavailable"});
+  res.json({storage:"sheets",schema:1});
+});
 app.use("/api/auth", resets);
 app.use("/api", enrollment(session), phone);
 app.post("/api/login", async (req, res) => {
@@ -607,6 +613,30 @@ app.use("/api", async (req, res, next) => {
 });
 app.post("/api/native/sheets", pairSheet);
 app.use("/api", nativeBusiness);
+app.get("/api/native/document/:kind/:token",async(req,res)=>{
+  const {user,tenant}=ctx(res);
+  if (!res.locals.sheetStore) throw Error("Private workspace required");
+  const kind=z.enum(["receipt","bill"]).parse(req.params.kind);
+  const claim=open(req.params.token,kind);
+  if(claim.t!==tenant.id)throw Error("Document unavailable");
+  if(kind==="bill"){
+    allow(user,["owner","manager"]);
+    const [bill]=await transaction(tenant.id,q=>q.find("bills",{id:claim.id,
+      ...((user.department||"all")==="all"?{}:{department:user.department})}));
+    if(!bill)throw Error("Document unavailable");
+    return res.type("application/pdf").send(await digitalPdf(bill,tenant));
+  }
+  allow(user,["owner","manager","cashier"]);
+  const [sale]=await transaction(tenant.id,q=>q.sales({id:claim.id,
+    ...(user.role==="cashier"?{cashier_id:user.id}:{}),channel:{$in:salesChannels(tenant)}}));
+  if(!sale)throw Error("Receipt unavailable");
+  if(req.query.format==="escpos"){
+    const job=printerJob(sale,sale.seller||tenant,req.params.token,z.enum(["58mm","80mm"]).parse(req.query.width));
+    return res.type("application/octet-stream").send(Buffer.from(job));
+  }
+  res.type("application/pdf").send(await receiptPdf(sale,sale.seller||tenant,req.params.token,
+    z.enum(["58mm","80mm","A4"]).parse(req.query.width)));
+});
 app.use("/api/native", native);
 app.use("/api/workspace", workspace);
 app.use("/api/delivery", delivery);

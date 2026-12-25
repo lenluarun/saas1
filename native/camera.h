@@ -45,15 +45,23 @@ void cameraButton(QBoxLayout *box,QLineEdit *input,std::function<void(QString)> 
     auto *toggle=button(buttons,"Camera",[]{});toggle->setIcon(glyph("scanner"));
     auto *manual=button(buttons,"Enter code",[]{});
     auto latch=std::make_shared<ScanLatch>();
+    auto paused=std::make_shared<bool>(false);
     auto pulse=std::make_shared<QElapsedTimer>();
 #if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
     input->setReadOnly(true);
     input->setFocusPolicy(Qt::NoFocus);
 #endif
     connect(manual,&QPushButton::clicked,input,[=]{
+        *paused=true;
         input->setReadOnly(false);input->setFocusPolicy(Qt::StrongFocus);
         input->setFocus(Qt::OtherFocusReason);input->selectAll();
         QGuiApplication::inputMethod()->show();
+    });
+    connect(input,&QLineEdit::editingFinished,input,[=]{
+        *paused=false;
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+        input->setReadOnly(true);input->setFocusPolicy(Qt::NoFocus);
+#endif
     });
     auto *session=new QMediaCaptureSession(preview);
     auto *sink=new QVideoSink(session);
@@ -66,7 +74,17 @@ void cameraButton(QBoxLayout *box,QLineEdit *input,std::function<void(QString)> 
         *latch={};
     };
     connect(qApp,&QGuiApplication::applicationStateChanged,preview,[=](Qt::ApplicationState state){
-        if(state!=Qt::ApplicationActive && session->camera())stop();
+        if(state!=Qt::ApplicationActive && session->camera()){
+            preview->setProperty("resumeCamera",true);stop();
+        }else if(state==Qt::ApplicationActive&&preview->property("resumeCamera").toBool()){
+            preview->setProperty("resumeCamera",false);
+            auto *resume=new QTimer(toggle);resume->setInterval(100);
+            connect(resume,&QTimer::timeout,toggle,[=]{
+                if(waiting)return;
+                resume->stop();resume->deleteLater();
+                if(toggle->isVisible()&&!session->camera())toggle->click();
+            });resume->start();
+        }
     });
     connect(toggle,&QPushButton::clicked,preview,[=]{
         if(waiting)return;
@@ -92,6 +110,7 @@ void cameraButton(QBoxLayout *box,QLineEdit *input,std::function<void(QString)> 
             stop();notice(error);
         });
         session->setCamera(camera);
+        *paused=false;
         input->clearFocus();toggle->setFocus(Qt::OtherFocusReason);
         QGuiApplication::inputMethod()->hide();
         preview->show();toggle->setText("Stop camera");camera->start();
@@ -99,6 +118,7 @@ void cameraButton(QBoxLayout *box,QLineEdit *input,std::function<void(QString)> 
     auto *reader=new QFutureWatcher<QString>(preview);
     connect(reader,&QFutureWatcher<QString>::finished,preview,[=]{
         if(!session->camera()||!preview->isVisible()||reader->property("device").value<QPointer<QCamera>>()!=session->camera())return;
+        if(*paused||input->property("reviewing").toBool())return;
         auto code=reader->result().trimmed();
         if(code.size()>input->maxLength()||!latch->accept(code))return;
         pulse->start();scanFeedback();
@@ -111,7 +131,7 @@ void cameraButton(QBoxLayout *box,QLineEdit *input,std::function<void(QString)> 
         if(!session->camera()||!preview->isVisible())return;
         auto image=frame.toImage();
         if(image.isNull())return;
-        if(!reader->property("reading").toBool()){
+        if(!*paused && !input->property("reviewing").toBool() && !reader->property("reading").toBool()){
             reader->setProperty("reading",true);
             reader->setProperty("device",QVariant::fromValue(QPointer<QCamera>(session->camera())));
             reader->setFuture(QtConcurrent::run([image]{

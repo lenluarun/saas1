@@ -98,7 +98,7 @@ export const pairSheet: RequestHandler = async (req,res) => {
   res.json({ok:true});
 };
 export const nativeBusiness: RequestHandler = async (req,res,next) => {
-  if (!connection().control || !/^\/(?:data|action|lots|native\/(?:quote|hsn|return-quote)|studio|register|passlist|tokens|verify-ticket|loyalty|barcode)(?:\/|$)/.test(req.path) ||
+  if (!connection().control || !/^\/(?:data|action|lots|native\/(?:quote|hsn|return-quote|document)|studio|register|passlist|tokens|verify-ticket|loyalty|barcode)(?:\/|$)/.test(req.path) ||
       req.path.toLowerCase() === "/action/staff") return next();
   const {tenant:t,user:u} = res.locals;
   const binding = (await database().collection("integrations").findOne({tenant_id:t.id}))?.nativeSheet;

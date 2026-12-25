@@ -77,8 +77,14 @@
         }
         return pass;
     }
-    void reviewPass(Obj pass,QString event,QString code,bool offline){
-        auto *box=reset(true);
+    void reviewPass(Obj pass,QString event,QString code,bool offline,QBoxLayout *host,QLineEdit *entry){
+        if(entry->property("reviewing").toBool())return;
+        entry->setProperty("reviewing",true);
+        auto *box=card(host);
+        auto *panel=box->parentWidget();
+        auto dismiss=[=]{
+            entry->setProperty("reviewing",false);entry->clear();panel->hide();panel->deleteLater();
+        };
         label(box,offline?"Offline admission":"Review ticket","brand");
         label(box,text(pass,"holder"));
         label(box,text(pass,"tier")+" · Admit "+number(pass["admit"].toInt()));
@@ -97,19 +103,20 @@
             if(!saveRequest(name,request)){notice("Unable to save admission. Do not admit.");return;}
             if(offline){
                 markAdmitted(event,code,gateName);
-                feedback="Admitted offline · Pending synchronization";showPage("checkin");return;
+                dismiss();notice("Admitted offline · Pending synchronization");return;
             }
             api("/action/checkin",request,[=](QJsonValue result){
                 auto status=result["status"].toString();
                 if(status=="valid"||status=="duplicate")markAdmitted(event,code,gateName);
                 outbox().remove(name);
-                feedback=status=="valid"?"Admitted · "+gateName:"Do not admit · "+status+" "+result["gate"].toString();
-                showPage("checkin");
+                dismiss();notice(status=="valid"?"Admitted · "+gateName:"Do not admit · "+status+" "+result["gate"].toString());
+                rememberWorkspace();
             },false,[=](int,QString){
-                feedback="Admission unconfirmed. Do not rescan. Refresh to reconcile.";showPage("checkin");
+                dismiss();notice("Admission unconfirmed. Do not rescan. Refresh to reconcile.");
             });
         },"primary");
-        finishForm(box,"Cancel");
+        button(box,"Cancel",dismiss);
+        QTimer::singleShot(0,panel,[=]{if(section)section->ensureWidgetVisible(panel);});
     }
     void gateControls(QBoxLayout *box,QLineEdit *first,QLineEdit *second,QComboBox *event){
         first->setText(gateName);
@@ -134,14 +141,14 @@
             if(code.isEmpty()||gateName.isEmpty()){notice("Enter a gate and ticket code.");return;}
             auto local=[=]{
                 auto pass=offlinePass(key,code);
-                if(!pass.isEmpty())reviewPass(pass,key,code,true);
+                if(!pass.isEmpty())reviewPass(pass,key,code,true,box,second);
             };
             if(disconnected){local();return;}
             api("/verify-ticket",{{"token",code},{"event_id",key}},[=](QJsonValue result){
                 if(result["status"]!="review"){
                     notice("Do not admit · "+result["status"].toString()+" "+result["gate"].toString());return;
                 }
-                reviewPass(result.toObject(),key,code,false);
+                reviewPass(result.toObject(),key,code,false,box,second);
             },false,[=](int status,QString error){
                 if(!status){disconnected=true;local();}else notice(error);
             });
