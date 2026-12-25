@@ -61,6 +61,9 @@ set_target_properties(LenluBM PROPERTIES
   XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
   XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "me.lenlu.bm")
 if(ANDROID)
+  # Scanning uses Android's camera directly. Exclude the optional FFmpeg
+  # backend and its libavformat dependency from the deployed plugin set.
+  qt_import_plugins(LenluBM INCLUDE_BY_TYPE multimedia Qt6::QAndroidMediaPlugin)
   set_target_properties(LenluBM PROPERTIES
     QT_ANDROID_PACKAGE_NAME "me.lenlu.bm"
     QT_ANDROID_APP_NAME "Lenlu BM"

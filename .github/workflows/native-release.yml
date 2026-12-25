@@ -155,6 +155,7 @@ jobs:
           grep -F "package: name='me.lenlu.bm' versionCode='${VERSION//./}' versionName='$VERSION'" "$RUNNER_TEMP/badging"
           grep -F "android.permission.CAMERA" "$RUNNER_TEMP/badging"
           grep -F "native-code: 'arm64-v8a'" "$RUNNER_TEMP/badging"
+          python3 ../../native/check-android.py ../../out/Lenlu-BM-arm64-unsigned.apk
           # Use a different app ID and provider authority for the preview key.
           echo 'android.buildTypes.release.applicationIdSuffix = ".preview"' >> build.gradle
           ./gradlew assembleRelease

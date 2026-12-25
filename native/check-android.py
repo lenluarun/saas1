@@ -17,7 +17,8 @@ def check_library(data, name):
         if kind == 1:  # PT_LOAD
             loads += 1
             if alignment < 16384 or (offset - address) % 16384:
-                raise ValueError(f"{name} needs 16 KB page alignment")
+                raise ValueError(f"{name} segment {index} needs 16 KB alignment "
+                                 f"(offset {offset:#x}, address {address:#x}, align {alignment:#x})")
     if not loads:
         raise ValueError(f"No loadable segments in {name}")
 
@@ -25,8 +26,10 @@ def check_library(data, name):
 if __name__ == "__main__":
     with zipfile.ZipFile(sys.argv[1]) as package:
         libs = [name for name in package.namelist() if name.endswith(".so")]
-        if "lib/arm64-v8a/libLenluBM_arm64-v8a.so" not in libs:
-            raise ValueError("Missing Lenlu BM library")
+        for required in ("LenluBM", "plugins_multimedia_androidmediaplugin",
+                         "plugins_platforms_qtforandroid", "plugins_tls_qopensslbackend"):
+            if f"lib/arm64-v8a/lib{required}_arm64-v8a.so" not in libs:
+                raise ValueError(f"Missing required Android library {required}")
         for library in libs:
             check_library(package.read(library), library)
         print(f"Verified {len(libs)} ARM64 libraries for 16 KB pages")

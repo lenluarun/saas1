@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ -z "${BM_ANDROID_KEYSTORE:-}${BM_ANDROID_ALIAS:-}${BM_STORE_PASSWORD:-}${BM_KEY_PASSWORD:-}" ]]; then
-  echo 'Android signing is not configured. Only unsigned packages will be published.'
+  echo 'No store upload key configured. The preview is signed in a separate job.'
   exit 0
 fi
 : "${BM_ANDROID_KEYSTORE:?}" "${BM_ANDROID_ALIAS:?}" "${BM_STORE_PASSWORD:?}" "${BM_KEY_PASSWORD:?}"
