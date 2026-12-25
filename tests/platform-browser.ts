@@ -164,20 +164,47 @@ try {
   await buyer.getByText("Payment confirmed", { exact: true }).waitFor();
   await buyer.getByRole("link", { name: /Open invoice/ }).waitFor();
   assert.equal(await db.collection("tickets").countDocuments(), 2);
-  await db.collection("plans").insertOne({
-    name:"Starter", monthly:120000, annual:1200000,
-    features:{events:true,retail:true,commerce:false},
-    limits:{staff:5,branches:1,tickets:200,events:3,products:50,invoices:500},
-  });
   await buyer.goto("/");
   await buyer.getByRole("link",{name:"Get custom pricing"}).click();
   await buyer.waitForURL("**/pricing/custom");
-  await buyer.getByText("Lowest published match · Starter").waitFor();
-  await buyer.getByRole("button",{name:"Yearly",exact:true}).click();
-  await buyer.getByText(/You save ₹2,400 per year/).waitFor();
+  await buyer.getByText("Price on request",{exact:true}).waitFor();
+  assert.equal(await buyer.getByText(/Lowest published match/).count(),0);
+  await owner.goto("/owner/subscriptions");
+  await owner.getByRole("link",{name:"Set feature and quantity prices"}).click();
+  const editor=owner.locator("#edit-prices");
+  const field=(name:string)=>editor.getByLabel(name,{exact:true});
+  await field("Base fee per month (₹)").fill("100");
+  await field("Events & ticketing (₹)").fill("200");
+  await field("Yearly discount (%)").fill("10");
+  await field("Staff members included").fill("2");
+  await field("Staff members rate (₹)").fill("30");
+  await field("Tickets included").fill("50");
+  await field("Tickets rate (₹)").fill("2.50");
+  await editor.getByRole("button",{name:"Add feature"}).click();
+  await field("Feature name").fill("Gate scanners");
+  await field("Unit (optional)").fill("device");
+  await field("Feature rate (₹)").fill("40");
+  await owner.locator(".finder-result").getByText(/₹300/).waitFor();
+  await editor.getByRole("button",{name:"Save draft"}).click();
+  await owner.getByText(/Private draft saved/).waitFor();
+  await buyer.reload();
+  await buyer.getByText("Price on request",{exact:true}).waitFor();
+  await owner.reload();
+  await field("Feature name").waitFor();
+  assert.equal(await field("Feature name").inputValue(),"Gate scanners");
+  owner.once("dialog",d=>d.accept());
+  await editor.getByRole("button",{name:"Publish prices"}).click();
+  await owner.getByText(/Rates published/).waitFor();
+  await buyer.reload();
+  await buyer.locator(".finder-result strong").filter({hasText:"₹300"}).waitFor();
   await buyer.getByLabel("Staff members",{exact:true}).fill("7");
-  await buyer.getByText("Individual quote",{exact:true}).waitFor();
   await buyer.getByLabel("Tickets",{exact:true}).fill("250");
+  await buyer.getByLabel("Gate scanners",{exact:true}).check();
+  await buyer.getByLabel("Gate scanners quantity",{exact:true}).fill("3");
+  await buyer.locator(".finder-result strong").filter({hasText:"₹1,070"}).waitFor();
+  await buyer.getByRole("button",{name:"Yearly",exact:true}).click();
+  await buyer.getByText(/You save ₹1,284 per year/).waitFor();
+  await buyer.locator(".finder-result strong").filter({hasText:"₹11,556"}).waitFor();
   for (const width of [360,390,768,1280,1440]){
     await buyer.setViewportSize({width,height:900});
     assert.ok(await buyer.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"Pricing overflow "+width);
@@ -190,9 +217,16 @@ try {
   await owner.getByText(/Custom pricing request · Garden Studio/).waitFor();
   const enquiry=await db.collection("notifications").findOne({email:"garden@example.invalid"});
   assert.match(enquiry!.message,/Yearly billing/);
-  assert.match(enquiry!.message,/Tickets 250/);
-  assert.match(enquiry!.message,/Individual quote needed/);
-  console.log("Landing page, live price selection and custom request through owner review passed");
+  assert.match(enquiry!.message,/Tickets · 250/);
+  assert.equal(enquiry!.quote.breakdown.total,1155600);
+  assert.match(enquiry!.message,/Estimate ₹11,556 per year/);
+  await owner.goto("/owner/feature-pricing");
+  owner.once("dialog",d=>d.accept());
+  await owner.getByRole("button",{name:"Pause prices"}).click();
+  await owner.getByText(/Prices paused/).waitFor();
+  await buyer.reload();
+  await buyer.getByText("Price on request",{exact:true}).waitFor();
+  console.log("Private draft, publish, per-unit estimates, annual discount, enquiry and pause passed");
   assert.deepEqual(errors, []);
   console.log(
     "Responsive layouts and direct bank review through pass issuance passed",

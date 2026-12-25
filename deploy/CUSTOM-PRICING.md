@@ -1,20 +1,20 @@
-# Public website and custom pricing
+# Custom feature pricing
 
-| Who | Where | What to expect |
-|---|---|---|
-| Visitor | [Home](https://bm.lenlu.me/) | Compare events, retail and online order features. Choose Get custom pricing, or go straight to Events for tickets. |
-| Visitor | [Build my plan](https://bm.lenlu.me/pricing/custom) | Select tools, capacity and billing period. The lowest priced eligible published plan appears immediately. Request different terms using your business name, email and notes. |
-| Platform owner | [Owner → Enquiries](https://bm.lenlu.me/owner/notifications) | Review the requested features, quantities, period, published match and special requirements. Reply privately to the requester. |
-| Platform owner | [Owner → All businesses](https://bm.lenlu.me/owner/businesses) | Edit the confirmed business. Select the underlying plan and permissions. Set the contract name, base fee in rupees, monthly or yearly billing and yearly discount. Save and check the business row. |
-| Business owner | [Settings → My subscription](https://bm.lenlu.me/settings) | Check the assigned contract, price, yearly savings and any recurring extras. |
-| Platform owner | [Subscription plans](https://bm.lenlu.me/owner/subscriptions) | Update published rates, features, discounts and limits. Changes apply to the public comparison. Check existing business terms separately. |
+The public [calculator](https://bm.lenlu.me/pricing/custom) opens from **Get custom pricing** on the home page. Visitors can request a quote even before you publish any prices.
 
-## Calculations and privacy
+## Publish your rates
 
-Prices are stored in paise. The finder uses the published price for the requested billing period. It checks every selected feature and all nonzero capacity requirements. A null limit means unlimited. Missing pricing or incomplete limits do not qualify a plan for an automatic recommendation. Custom is handled by request. An unpriced custom contract is shown as “By quote”. The public request never sets a price, issues a subscription, charges a card or changes an existing contract.
+1. Sign in as the platform owner. Open [Feature pricing](https://bm.lenlu.me/owner/feature-pricing) in the owner dashboard.
+2. Enter your monthly base fee, yearly discount and monthly fees for the features a customer selects. All amounts are in Indian rupees. A zero rate includes that item free of charge.
+3. For staff, branches, events, tickets, products and invoices, set the included quantity and price per additional unit.
+4. Choose **Add feature** to offer optional services. Leave the unit blank for a fixed monthly fee. Enter a unit name to let customers select a quantity.
+5. Choose **Save draft**. Try different combinations in the private preview. Confirm all rates, including zeros, then choose **Publish prices** and confirm. Only the published rates are visible to visitors.
+6. To revise prices, save a new draft while the previous rates remain public. **Pause prices** returns the calculator to quote requests and keeps your draft. **Load published prices** copies the public rates into the editor. If another owner saves changes, reload the latest version before editing again.
 
-Business-specific annual pricing uses twelve times the agreed monthly base less that business’s annual discount. Growth account extras remain monthly. Use an individual contract for negotiated terms. Plan-wide feature and capacity limits are shared by businesses on that plan.
+## Check a quote
 
-## Verification
+The monthly amount includes the base fee, selected features, any extra units above each allowance and optional services. The yearly price applies the yearly discount to twelve months, rounded once to the nearest paisa. Visitors with an older rate version must review updated prices before submitting.
 
-Use an isolated test replica to exercise submissions. The browser suite checks the public entry point, responsive layouts, quote delivery and the subscription screen. The API tests cover incorrect quantities, forged prices, contract privacy and existing user roles. Check live pages without submitting new enquiries or changing customer records.
+The server calculates the estimate from the published rates. [Owner enquiries](https://bm.lenlu.me/owner/notifications) show the selected features, quantities, breakdown, billing period and customer notes. With public rates paused, enquiries contain the requested configuration for individual review.
+
+Submitting a quote sends no payment and makes no subscription change. After confirming terms privately, use [All businesses](https://bm.lenlu.me/owner/businesses) to manage the agreed business contract and permissions. Standard plans remain under [Subscription plans](https://bm.lenlu.me/owner/subscriptions).

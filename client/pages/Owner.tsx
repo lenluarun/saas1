@@ -1,3 +1,4 @@
+import { FeaturePricing } from "./FeaturePricing";
 import {
   googleAllowance,
   googleExtraPrice,
@@ -65,6 +66,7 @@ const groups: [string, [string, string, any][]][] = [
       ["businesses", "All businesses", Building2],
       ["branches", "Branches", Store],
       ["subscriptions", "Subscription plans", CreditCard],
+      ["feature-pricing", "Feature pricing", CreditCard],
       ["branding", "Branding & access", Settings],
     ],
   ],
@@ -323,7 +325,7 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
     [plan, L] = useState("Free"),
     [tick, U] = useState(0);
   useEffect(() => {
-    if (tab === "branding" || tab === "security") return;
+    if (tab === "branding" || tab === "security" || tab === "feature-pricing") return;
     const section =
       tab === "settings" || tab === "businesses"
         ? tab
@@ -526,6 +528,8 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
             legacy
           ) : tab === "security" ? (
             <Security />
+          ) : tab === "feature-pricing" ? (
+            <FeaturePricing />
           ) : !data && !(tab === "users" && record) ? (
             !overviewError && <p role="status">Loading platform records…</p>
           ) : tab === "homepage" ? (
@@ -936,6 +940,7 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
             <section className="bm-box">
               <div className="bm-row">
                 <h3>Plan terms</h3>
+                <a href="/owner/feature-pricing">Set feature and quantity prices ↗</a>
                 <a href="/owner/notifications">Custom pricing requests ↗</a>
                 <select
                   aria-label="Plan"
@@ -1049,7 +1054,7 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
               {tab === "notifications" && (
                 <section className="bm-box">
                   <h3>Custom pricing requests</h3>
-                  <p>Review the requested features and quantities below. To set an agreed rate, open All businesses, choose Edit and enter the contract name, monthly fee and yearly discount.</p>
+                  <p>Review the pricing breakdown and requested quantities below. To set an agreed rate, open All businesses, choose Edit and enter the contract name, monthly fee and yearly discount.</p>
                   <a href="/owner/businesses"><b>Set business pricing ↗</b></a>
                 </section>
               )}

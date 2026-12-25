@@ -60,6 +60,7 @@ export function Pricing() {
     [failed, setFailed] = useState(false),
     [attempt, retry] = useState(0);
   useEffect(() => {
+    if (custom) return;
     let version = 0;
     async function refresh() {
       const request = ++version;
@@ -90,7 +91,7 @@ export function Pricing() {
       window.removeEventListener("online", refreshVisible);
       window.removeEventListener("storage", onStorage);
     };
-  }, [attempt]);
+  }, [attempt, custom]);
   const warning = failed && (
     <section role="alert">
       {plans ? "Prices may be out of date." : "Prices could not load."}{" "}
@@ -121,7 +122,7 @@ export function Pricing() {
           {custom && <>
             <a className="finder-back" href="/pricing">← Compare all plans</a>
             <h1 className="finder-title">Pricing for your business</h1>
-            <PlanFinder plans={plans} failed={failed} yearly={yearly}/>
+            <PlanFinder yearly={yearly}/>
           </>}
           {!custom && <>
           <header className="plans-heading">
@@ -152,7 +153,7 @@ export function Pricing() {
             </nav>
           </header>
           <a className="finder-banner" href={"/pricing/custom?period="+(yearly?"yearly":"monthly")}>
-            <div><strong>Need custom pricing?</strong><span>Choose your tools, staff and capacity for a personalised plan.</span></div>
+            <div><strong>Need custom pricing?</strong><span>Choose features and quantities to build your own price.</span></div>
             <b>Build my plan <ArrowRight size={18}/></b>
           </a>
           </>}
