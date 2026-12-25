@@ -686,10 +686,30 @@ app.get("/api/data", async (req, res) => {
     return res.json({ ownerOnly: true, user, tenant });
   const view = await snapshot(user, tenant);
   if (req.get("X-BM-Client") === "native" && tenant.features.retail &&
-      ["owner", "manager", "floor"].includes(user.role)) {
+      ["owner", "manager", "floor", "cashier", "packer"].includes(user.role)) {
+    const detail = ["owner", "manager", "floor"].includes(user.role);
     const lots = await transaction(tenant.id, (q) =>
-      q.find("lots", {quantity: {$gt: 0}}, {expiry: 1}, "id product_id batch expiry quantity bins"));
-    return res.json({...view, lots});
+      q.find("lots", {quantity: {$gt: 0}}, {expiry: 1},
+        detail ? "id product_id batch expiry quantity bins" : "product_id expiry quantity"));
+    // The 12-hour offline window can cross one business midnight. Give the
+    // register totals for both days without exposing shelf or batch details.
+    const day = new Date(Date.now()+19800000).toISOString().slice(0,10);
+    const units = new Map<string, {today:number; tomorrow:number}>();
+    for (const lot of lots) {
+      const expiry = lot.expiry?.slice(0,10);
+      if (expiry != null && expiry < day) continue;
+      const counts = units.get(lot.product_id) ?? {today:0,tomorrow:0};
+      const amount = Math.round(lot.quantity*1000);
+      counts.today += amount;
+      if (expiry == null || expiry > day) counts.tomorrow += amount;
+      units.set(lot.product_id,counts);
+    }
+    const products = view.products.map(product=>{
+      const counts = units.get(product.id);
+      return {...product,stockDay:day,availableToday:(counts?.today??0)/1000,
+        availableTomorrow:(counts?.tomorrow??0)/1000};
+    });
+    return res.json({...view,products,...(detail ? {lots} : {})});
   }
   res.json(view);
 });

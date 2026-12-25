@@ -18,7 +18,8 @@
         return outbox().entryList({"edit-*.bm"},QDir::Files|QDir::NoSymLinks,QDir::Name);
     }
     bool adjustBins(Arr &lots,Obj input) {
-        auto from=text(input,"from"),to=text(input,"location").trimmed().toUpper();
+        auto from=text(input,"from").trimmed().toUpper(),to=text(input,"location").trimmed().toUpper();
+        if(to.size()>60||to.contains(QRegularExpression("[\\x00-\\x1f]")))return false;
         double n=input["quantity"].toDouble();
         if(to.isEmpty()||to==from||!(n>0)||n>1000000||qRound64(n*1000)/1000.0!=n)return false;
         for(QJsonValue p:data["products"].toArray())
@@ -59,6 +60,7 @@
             feedback=title+" "+result["reference"].toString();
             if(!replay&&path=="/studio/bills")showPage(page);else sync();
         },replay,[=](int status,QString error){
+            if(status==401||status==403)return; // Sign-in will resume the same encrypted request.
             if(status>=400 && status<500 && status!=408 && status!=429){
                 if(replay)rejected.insert(name);else outbox().remove(name);
                 notice(error);return;
@@ -122,9 +124,13 @@
                (product["unit"]!="kg"&&std::floor(n)!=n)){
                 notice("Invalid item or quantity");return {};
             }
-            if(qRound64(product["stock"].toDouble()*1000)-reserved[id]<qRound64(n*1000)){
-                notice("Insufficient cached stock for "+text(product,"name"));return {};
+            if(!product.contains("stockDay")){
+                notice("Reconnect to check batch expiry before selling from this cache.");return {};
             }
+            if(qRound64(availableStock(product)*1000)-reserved[id]<qRound64(n*1000)){
+                notice("Insufficient unexpired stock for "+text(product,"name"));return {};
+            }
+            reserved[id]+=qRound64(n*1000);
             auto promo=product["promo"].toObject();
             double price=product["price"].toDouble(),gross=std::round(price*n);
             double saving=promo["type"]=="bogo"?std::floor(n/2)*price:0;
@@ -173,6 +179,7 @@
             QFile::remove(folder.filePath(name));clearSale();
             feedback="Sale completed. "+result["reference"].toString();sync();
         },false,[=](int status,QString error){
+            if(status==401||status==403)return; // Keep the operation until this operator is authorized again.
             if(status>=400 && status<500 && status!=408 && status!=429){QFile::remove(folder.filePath(name));notice(error);return;}
             pending("Confirmation unavailable. Do not charge again");
         });

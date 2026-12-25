@@ -39,7 +39,7 @@ bool rememberDevice=false, restoring=false;
         if(saved.isEmpty())return;
         auto token=text(saved,"token");
         sessionEnd=QDateTime::fromString(text(saved,"until"),Qt::ISODate);
-        QFile license(":/terms.txt");license.open(QFile::ReadOnly);
+        QFile license(":/terms.txt");if(!license.open(QFile::ReadOnly))return;
         if(saved["origin"]!=origin || !settings.contains("terms/"+hashOf(license.readAll())) ||
            !sessionEnd.isValid() || sessionEnd<=QDateTime::currentDateTimeUtc() ||
            !QRegularExpression("^[a-f0-9]{64}$").match(token).hasMatch()){

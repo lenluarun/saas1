@@ -239,7 +239,17 @@
         if(str("role")=="owner")branding(brand);
         auto *team=card(body,"Team");
         for(QJsonValue member:data["staff"].toArray()){
-            label(team,member["name"].toString()+" · "+member["role"].toString());
+            label(team,member["name"].toString()+" · "+member["role"].toString()+" · "+member["department"].toString("all"));
+            if(owner()){
+                auto activity=[=](QString key){
+                    auto value=member[key].toString();return value.isEmpty()?QString("No record"):date(value);
+                };
+                label(team,"Last login · "+activity("last_login")+"\nLast active · "+activity("last_seen"),"muted");
+                if(screens().contains("receipts"))button(team,"View sales",[=]{
+                    reportStaff=member["id"].toString();reportChannel.clear();reportMethod.clear();
+                    reportDept.clear();reportTab=1;showPage("receipts");
+                });
+            }
             if(owner()&&member["role"]!="owner"&&!member["agency"].toBool()&&
                member["id"]!=account["actor"]&&!member["event_id"].isString())
                 button(team,"Edit staff",[=]{editStaff(member.toObject());});

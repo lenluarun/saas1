@@ -79,6 +79,7 @@
     }
     void reviewPass(Obj pass,QString event,QString code,bool offline,QBoxLayout *host,QLineEdit *entry){
         if(entry->property("reviewing").toBool())return;
+        const auto reviewedGate=gateName;
         entry->setProperty("reviewing",true);
         auto *box=card(host);
         auto *panel=box->parentWidget();
@@ -93,7 +94,8 @@
         if(offline)label(box,"Other gates and transfers may have changed since the last sync.","muted");
         auto id=uuid();
         button(box,"Confirm admission",[=]{
-            Obj input{{"gate",gateName},{"token",code},{"event_id",event}};
+            if(!panel->isVisible()||!entry->property("reviewing").toBool())return;
+            Obj input{{"gate",reviewedGate},{"token",code},{"event_id",event}};
             if(offline){
                 if(offlinePass(event,code).isEmpty())return;
                 input["offlineAt"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
@@ -102,14 +104,14 @@
             auto name="entry-"+QString::number(QDateTime::currentMSecsSinceEpoch())+"-"+id+".bm";
             if(!saveRequest(name,request)){notice("Unable to save admission. Do not admit.");return;}
             if(offline){
-                markAdmitted(event,code,gateName);
+                markAdmitted(event,code,reviewedGate);
                 dismiss();notice("Admitted offline · Pending synchronization");return;
             }
             api("/action/checkin",request,[=](QJsonValue result){
                 auto status=result["status"].toString();
-                if(status=="valid"||status=="duplicate")markAdmitted(event,code,gateName);
+                if(status=="valid"||status=="duplicate")markAdmitted(event,code,reviewedGate);
                 outbox().remove(name);
-                dismiss();notice(status=="valid"?"Admitted · "+gateName:"Do not admit · "+status+" "+result["gate"].toString());
+                dismiss();notice(status=="valid"?"Admitted · "+reviewedGate:"Do not admit · "+status+" "+result["gate"].toString());
                 rememberWorkspace();
             },false,[=](int,QString){
                 dismiss();notice("Admission unconfirmed. Do not rescan. Refresh to reconcile.");
@@ -134,6 +136,7 @@
             });
         });
         auto *review=button(box,"Review ticket",[=]{
+            if(second->property("reviewing").toBool())return;
             auto code=second->text().trimmed();
             if(code.startsWith(origin+"/pass/"))code=code.mid(origin.size()+6);
             auto key=event->currentData().toString();

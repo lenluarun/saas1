@@ -25,7 +25,7 @@ class Workspace final : public QWidget {
     QBoxLayout *actions = nullptr;
     QWidget *sidebar = nullptr;
     QComboBox *menu = nullptr;
-    Obj account, data;
+    Obj account, data, packingRequest;
     Arr packages, cart;
     Arr readyPackages;
     QString page, profile, feedback, renewEmail;
@@ -51,7 +51,15 @@ class Workspace final : public QWidget {
         return QDateTime::fromString(iso, Qt::ISODate).toLocalTime().toString("dd MMM yyyy · HH:mm");
     }
     static QString number(double value) { return QString::number(value,'g',10); }
-    static QString qty(Obj p) {return number(p["stock"].toDouble())+" "+text(p,"unit");}
+    static QDate stockDate(){return QDateTime::currentDateTimeUtc().toOffsetFromUtc(19800).date();}
+    static double availableStock(const Obj &p){
+        auto day=QDate::fromString(text(p,"stockDay"),Qt::ISODate);
+        if(!day.isValid())return p["stock"].toDouble();
+        auto age=day.daysTo(stockDate());
+        if(age<0||age>1)return 0;
+        return qBound(0.,p[age?"availableTomorrow":"availableToday"].toDouble(),qMax(0.,p["stock"].toDouble()));
+    }
+    static QString qty(Obj p) {return number(availableStock(p))+" "+text(p,"unit");}
     void notice(QString s) {
         message->setText(s);
         message->setVisible(!s.isEmpty());
@@ -123,8 +131,10 @@ class Workspace final : public QWidget {
         forgetKey();passLists.clear();gateEvent.clear();gateName.clear();gateConflicts.clear();
         disconnected=false; rejected.clear(); refresh.stop(); deadline.stop(); checkedSetup=false; unmount();
         net.setCookieJar(new QNetworkCookieJar(&net));
-        account={}; packages={}; readyPackages={}; data={}; cart={}; page.clear(); profile.clear();
+        account={}; packages={}; readyPackages={}; data={}; cart={}; packingRequest={}; page.clear(); profile.clear();
         feedback.clear(); renewEmail.clear();coupon.clear();mobile.clear();customerId.clear();channel.clear();thumbnails.clear();productId.clear();inventoryTerm.clear();inventoryOffset=0;lowOnly=false;showDeleted=false;
+        reportStaff.clear();reportChannel.clear();reportMethod.clear();reportDept.clear();
+        reportDays=7;reportTab=0;reportFrom={};reportTo={};
         theme(); login(); notice(why);
     }
 
@@ -243,7 +253,9 @@ class Workspace final : public QWidget {
             if(email->text().isEmpty()){notice("Enter your email first.");return;}
             api("/auth/forgot",{{"email",email->text().trimmed()}},[this](QJsonValue){notice("Check your email for reset instructions.");});
         },"flat");
-        QFile file(":/terms.txt");file.open(QFile::ReadOnly);auto bytes=file.readAll();
+        QFile file(":/terms.txt");
+        if(!file.open(QFile::ReadOnly)){notice("License unavailable. Repair this installation.");return;}
+        auto bytes=file.readAll();
         auto consent="terms/"+hashOf(bytes);
         auto *accept=new QCheckBox("I accept the workspace license");
         auto *terms=new QPlainTextEdit(QString::fromUtf8(bytes));terms->setReadOnly(true);terms->setFixedHeight(142);
@@ -340,6 +352,7 @@ class Workspace final : public QWidget {
                     auto snapshot=result.toObject();
                     bool changed=data["sales"]!=snapshot["sales"]||data["products"]!=snapshot["products"];
                     data=snapshot;
+                    data["syncedAt"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
                     rememberWorkspace();
                     if(changed&&page=="home"&&section){
                         int at=section->verticalScrollBar()->value();
@@ -397,6 +410,7 @@ class Workspace final : public QWidget {
             }
             api("/data",{},[this](QJsonValue result){
                 data=result.toObject();
+                data["syncedAt"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
                 if(data.value("tenant")["id"]!=str("tenant")||data.value("user")["id"]!=str("actor")){
                     signedOut("Workspace changed. Please sign in.");return;
                 }

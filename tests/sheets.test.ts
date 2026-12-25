@@ -97,7 +97,51 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
     assert.equal(result.lots[0].quantity,4);
     assert.equal(result.sales.length,1);
     assert.equal(result.sales[0].cashier_id,"cashier");
+    assert.equal(result.sales[0].cashier_role,"cashier");
+    assert.equal(result.sales[0].cashier_department,"all");
     assert.equal(result.sales[0].items[0].qty,1);
+    const receipt=(await request("/tokens/receipt/"+result.sales[0].id,undefined,staff)).value;
+    const document=async(width:string,format="pdf",cookie=staff)=>{
+      const url=endpoint+"/native/document/receipt/"+encodeURIComponent(receipt.token)+"?width="+width+"&format="+format;
+      return fetchLocal(url,{headers:{"X-BM-Client":"native",cookie}});
+    };
+    assert.equal((await document("A4","pdf","")).status,401);
+    for(const width of ["58mm","80mm","A4"]){
+      const pdf=await document(width,"pdf",width==="A4"?owner:staff);
+      assert.equal(pdf.status,200);
+      assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0,5).toString(),"%PDF-");
+      if(width==="A4")continue;
+      const thermal=await document(width,"escpos");
+      assert.equal(thermal.status,200);
+      const bytes=Buffer.from(await thermal.arrayBuffer());
+      assert.deepEqual([...bytes.subarray(0,2)],[27,64]);
+      assert.deepEqual([...bytes.subarray(-3)],[29,86,0]);
+    }
+    // No register records should be written to either MongoDB, even on retry.
+    const move={id:randomUUID(),tenant:"shop",actor:"owner",input:{
+      product_id:view.products[0].id,lot:result.lots[0].id,location:"A2",quantity:3}};
+    await request("/action/putAway",move,owner);
+    await request("/action/putAway",move,owner);
+    const changed=(await request("/data",undefined,owner)).value;
+    assert.equal(changed.lots[0].bins.length,1);
+    assert.equal(changed.lots[0].bins[0].quantity,3);
+    const today=changed.products[0].stockDay;
+    assert.match(today,/^\d{4}-\d\d-\d\d$/);
+    const receive=async(batch:string,expiry:string,quantity:number)=>
+      request("/action/receive",{id:randomUUID(),tenant:"shop",actor:"owner",
+        input:{product_id:view.products[0].id,batch,expiry,quantity}},owner);
+    await receive("Expired","2000-01-01",3);
+    await receive("Use today",today,2);
+    const register=(await request("/data",undefined,staff)).value;
+    assert.equal(register.lots,undefined);
+    assert.equal(register.products[0].stock,9);
+    assert.equal(register.products[0].availableToday,6);
+    assert.equal(register.products[0].availableTomorrow,4);
+    const transfer={...move,id:randomUUID(),input:{...move.input,from:"A2",location:"B3",quantity:1}};
+    await request("/action/putAway",transfer,owner);
+    await request("/action/putAway",{...transfer,id:randomUUID(),input:{...transfer.input,quantity:3}},owner,400);
+    const moved=(await request("/data",undefined,owner)).value.lots.find((l:any)=>l.id===move.input.lot);
+    assert.deepEqual(moved.bins,[{location:"A2",quantity:2},{location:"B3",quantity:1}]);
     for (const db of [site.db,control.db])
       for (const name of ["sales","products","lots","payments","sale_lines"])
         assert.equal(await db.collection(name).countDocuments(),0);

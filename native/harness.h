@@ -20,6 +20,13 @@
             switch(stage++){
             case 0:
                 {
+                    Obj stock{{"stock",10},{"availableToday",6},{"availableTomorrow",2},
+                              {"stockDay",stockDate().toString(Qt::ISODate)}};
+                    if(availableStock(stock)!=6){ok=false;break;}
+                    stock["stockDay"]=stockDate().addDays(-1).toString(Qt::ISODate);
+                    if(availableStock(stock)!=2){ok=false;break;}
+                    stock["stockDay"]=stockDate().addDays(-2).toString(Qt::ISODate);
+                    if(availableStock(stock)!=0){ok=false;break;}
                     ScanLatch scans;
                     if(!scans.accept("A")||scans.accept("A")||!scans.accept("B")||
                        scans.accept("")||scans.accept("B")||scans.accept("")||
@@ -131,7 +138,8 @@
                 break;
             }
             case 45:{
-                ok=disconnected&&click("Confirm admission")&&pendingGates().size()==1;
+                ok=disconnected&&entry("Gate","Changed")&&entry("Ticket code","wrong")&&click("Review ticket")
+                   &&click("Confirm admission")&&pendingGates().size()==1;
                 if(ok){
                     auto req=readRequest(pendingGates().first());
                     ok=!req.isEmpty()&&offlinePass(gateEvent,req.value("input")["token"].toString()).isEmpty();
@@ -140,8 +148,18 @@
                 if(ok)sync();break;
             }
             case 46:ok=pendingGates().isEmpty()&&click("Reports")&&click("HSN summary CSV");break;
-            case 47:ok=QDir().entryList({"Lenlu-hsn-summary*.csv"}).size()==1&&click("Z-report")&&
-                entry("Counted cash (₹)","10.00")&&click("Export CSV");break;
+            case 47:{
+                ok=QDir().entryList({"Lenlu-hsn-summary*.csv"}).size()==1&&click("Performance")&&
+                    click("Overall sales CSV")&&click("Staff CSV")&&click("Hourly CSV")&&click("Payments CSV");
+                if(!ok)break;
+                grab().save("performance.png");
+                reportDays=-1;showPage("receipts");
+                ok=!click("Staff CSV");
+                reportDays=0;reportFrom=reportTo=reportEnd();reportMethod="Cash";showPage("receipts");
+                ok=ok&&click("View transactions")&&click("Export CSV")&&click("Clear filters")&&click("Z-report")&&
+                    entry("Counted cash (₹)","10.00")&&click("Export CSV");
+                break;
+            }
             case 48:
                 ok=QDir().entryList({"Lenlu-z-report*.csv"}).size()==1&&click("Inventory")&&click("Edit")&&
                     entry("HSN / SAC","1905")&&click("Save product");break;
@@ -166,6 +184,15 @@
                     click("Verify and pack one item");break;
             }
             case 56:
+                ok=message->text().contains("Packing unconfirmed")&&!packingRequest.isEmpty();
+                if(ok){
+                    showPage("pack");
+                    ok=entry("Order tracking number","wrong-order")&&entry("Product barcode or SKU","wrong-item")
+                        &&click("Verify and pack one item");
+                }
+                stage=70;break;
+            case 70:
+                stage=57;
                 ok=message->text().contains("Item packed")&&click("Events")&&click("Create private event")&&
                     entry("Event name","Native event")&&entry("Venue","New hall")&&entry("Capacity","8")&&
                     entry("People per pass","2")&&click("Add question")&&entry("Question","Team")&&

@@ -17,7 +17,7 @@ import {
 } from "./dispatch";
 import { installCatalog } from "./catalog";
 import { mobile } from "../shared/model";
-import { dayStart } from "./db";
+import { connection, dayStart } from "./db";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { audit, transaction, type Query } from "./db";
@@ -397,6 +397,7 @@ export async function perform(
           total: amount.total,
           cashier: user.name,
           cashier_id: user.id,
+          ...(connection().control ? {cashier_role:user.role,cashier_department:user.department || "all"} : {}),
           coupon: a.coupon.toUpperCase(),
           points: customer ? Math.floor(amount.total / 100) : 0,
           loyalty_claimed: !!customer,
@@ -1016,8 +1017,9 @@ export async function perform(
             discount: 0,
             tax: 0,
             total: tier.price,
-            cashier: user.name,
-            seller: { name: t.name, brand: t.brand },
+          cashier: user.name,
+          ...(connection().control ? {cashier_id:user.id,cashier_role:user.role,cashier_department:user.department || "all"} : {}),
+          seller: { name: t.name, brand: t.brand },
           });
           await q.insert("sale_lines", {
             tenant_id: t.id,
@@ -1181,6 +1183,7 @@ export async function perform(
         } else if (wallet) throw Error("Store credit requires a customer");
         const note = {
           ...credit,
+          ...(connection().control ? {processed_by:user.id,processed_name:user.name} : {}),
           reference: "CN-" + s.reference + "-" + (prior.length + 1),
           created_at: new Date().toISOString(),
         };

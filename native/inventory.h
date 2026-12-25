@@ -29,7 +29,7 @@
             picture->clear();picture->hide();
             if(p.isEmpty()){detail->setText("Product not found.");return;}
             if(!text(p,"image").isEmpty()){picture->show();photo(picture,text(p,"image"),QSize(112,80));}
-            double remaining=p["stock"].toDouble();
+            double remaining=availableStock(p);
             for(const auto &file:pendingSales())
                 for(QJsonValue line:readRequest(file).value("input")["items"].toArray())
                     if(line["product_id"]==p["id"])remaining-=line["qty"].toDouble();
@@ -42,7 +42,7 @@
                 const auto lot=v.toObject();
                 auto expiry=text(lot,"expiry").left(10);
                 auto until=QDate::fromString(expiry,Qt::ISODate);
-                auto daysLeft=QDate::currentDate().daysTo(until);
+                auto daysLeft=stockDate().daysTo(until);
                 summary<<"Batch "+text(lot,"batch")+" · "+number(lot["quantity"].toDouble())+
                     (expiry.isEmpty()?"":daysLeft<0?" · EXPIRED "+expiry:daysLeft<=7?" · Expiring soon "+expiry:" · Expires "+expiry);
                 double pending=lot["quantity"].toDouble();
@@ -77,7 +77,7 @@
     }
     void inventory(){
         auto products=data["products"].toArray();
-        auto low=[](QJsonValue p){return p["stock"].toDouble()<=p["reorder"].toDouble();};
+        auto low=[](QJsonValue p){return availableStock(p.toObject())<=p["reorder"].toDouble();};
         int count=0;
         for(auto p:products)if(low(p))++count;
         auto open=[this](QString id,QString screen){productId=id;showPage(screen);};

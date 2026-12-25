@@ -72,18 +72,76 @@
         return sale["status"]=="Refunded"?0:sale["total"].toDouble()-sale["refundTotal"].toDouble();
     }
     static QString rupees(double paise){return QString::number(paise/100,'f',2);}
+    QString reportStaff,reportChannel,reportMethod,reportDept;
     int reportDays=7,reportTab=0;
-    bool reportHeader(){
-        auto *period=new QComboBox;
+#include "performance.h"
+    void reportFilters(const QMap<QString,Obj> &staff){
+        auto today=reportEnd();
+        auto earliest=today.addDays(-61);
+        if(reportDays>0){reportFrom=today.addDays(1-reportDays);reportTo=today;}
+        else if(reportDays==-1){reportFrom=reportTo=today.addDays(-1);}
+        else {
+            reportFrom=qBound(earliest,reportFrom,today);
+            reportTo=qBound(reportFrom,reportTo,today);
+        }
+        auto *box=card(body,"Report filters");
+        auto *period=new QComboBox;period->setAccessibleName("Sales period");
+        period->addItem("Today",1);period->addItem("Yesterday",-1);
         for(int n:{7,14,30})period->addItem("Last "+number(n)+" days",n);
-        period->setCurrentIndex(period->findData(reportDays));actions->addWidget(period);
+        period->addItem("Custom dates",0);period->setCurrentIndex(period->findData(reportDays));
+        box->addWidget(period);
         connect(period,&QComboBox::activated,this,[=]{reportDays=period->currentData().toInt();showPage("receipts");});
+        if(reportDays==0){
+            auto *dates=width()<620?static_cast<QBoxLayout*>(box):row(box);
+            auto picker=[=](QDate d,QString name){
+                auto *edit=new QDateEdit(d);edit->setCalendarPopup(true);edit->setAccessibleName(name);
+                edit->setDateRange(earliest,today);edit->setDisplayFormat("dd MMM yyyy");dates->addWidget(edit);return edit;
+            };
+            auto *from=picker(reportFrom,"From"),*to=picker(reportTo,"Through");
+            button(dates,"Apply dates",[=]{
+                if(from->date()>to->date()){notice("Choose an end date on or after the start date.");return;}
+                reportFrom=from->date();reportTo=to->date();showPage("receipts");
+            });
+        }
+        QMap<QString,QString> people,departments,channels,methods;
+        for(auto id:staff.keys())people[id]=text(staff.value(id),"name")+" · "+id;
+        for(QJsonValue sale:data["sales"].toArray()){
+            auto id=sellerId(sale),dept=saleDepartment(sale,staff),channel=sale["channel"].toString();
+            if(!people.contains(id))people[id]=sale["cashier"].toString("Historical")+" · "+id;
+            departments[dept]=dept;channels[channel]=channel;
+            for(QJsonValue p:sale["payments"].toArray()){
+                auto method=p["method"].toString();methods[method]=method;
+            }
+        }
+        auto *line=width()<780?static_cast<QBoxLayout*>(box):row(box);
+        auto filter=[=](QString name,const QMap<QString,QString> &options,QString *value){
+            auto *pick=new QComboBox;pick->setAccessibleName(name);pick->addItem(name,"");
+            pick->setMinimumContentsLength(7);pick->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+            for(auto key:options.keys())if(!key.isEmpty())pick->addItem(options.value(key),key);
+            if(!value->isEmpty()&&pick->findData(*value)<0)pick->addItem(*value,*value);
+            pick->setCurrentIndex(qMax(0,pick->findData(*value)));line->addWidget(pick);
+            connect(pick,&QComboBox::activated,this,[=]{*value=pick->currentData().toString();showPage("receipts");});
+        };
+        filter("All staff",people,&reportStaff);filter("All departments",departments,&reportDept);
+        filter("All payments",methods,&reportMethod);filter("All channels",channels,&reportChannel);
+        label(box,reportFrom.toString("dd MMM yyyy")+" – "+reportTo.toString("dd MMM yyyy")+" IST · History starts "+earliest.toString("dd MMM yyyy"),"muted");
+        if(!reportMethod.isEmpty())label(box,"Includes the entire bill when a split payment uses "+reportMethod+".","muted");
+        if(!reportStaff.isEmpty()||!reportChannel.isEmpty()||!reportDept.isEmpty()||!reportMethod.isEmpty())
+            button(box,"Clear filters",[this]{reportStaff.clear();reportChannel.clear();reportDept.clear();reportMethod.clear();showPage("receipts");});
+    }
+    bool reportHeader(){
         auto *tabs=width()<560?static_cast<QBoxLayout*>(body):row(body);
         QStringList names{"Transactions","Performance","Z-report"};
         for(int i=0;i<names.size();++i)
             button(tabs,names[i],[=]{reportTab=i;showPage("receipts");},reportTab==i?"primary":"");
+        auto staff=teamIndex();
+        if(reportTab!=2)reportFilters(staff);
+        if(!text(data,"syncedAt").isEmpty())
+            label(body,(disconnected?QString("Offline · Last sync "):QString("Last sync "))+businessTime(text(data,"syncedAt")).toString("dd MMM yyyy HH:mm")+" IST","muted");
+        if(!pendingSales().isEmpty())label(body,number(pendingSales().size())+" local sales pending · Excluded from confirmed totals.","muted");
+        if(reportTab!=2&&reportDays>0&&reportStaff.isEmpty()&&reportDept.isEmpty()&&reportChannel.isEmpty()&&reportMethod.isEmpty()&&!disconnected)
         button(body,"HSN summary CSV",[this]{
-            auto from=QDate::currentDate().addDays(1-reportDays).startOfDay().toUTC();
+            auto from=QDateTime(reportFrom,QTime(0,0),QTimeZone::fromSecondsAheadOfUtc(19800)).toUTC();
             api("/native/hsn",{{"since",from.toString(Qt::ISODate)}},[this](QJsonValue result){
                 QList<QStringList> rows{{"HSN / SAC","Tax rate (%)","Taxable (INR)","Tax (INR)","Total (INR)"}};
                 for(QJsonValue line:result.toArray())
@@ -93,47 +151,27 @@
             });
         });
         if(reportTab==0)return false;
-        QMap<QString,double> staff,payments;
-        QMap<QString,QString> namesById;
-        QMap<QString,QMap<int,double>> hours;
-        QMap<QString,int> receipts;
-        QMap<int,double> byHour;
-        double overall=0;
+        if(reportTab==1){performance(staff);return true;}
+        // Reconcile payments and returns on the day they actually happened.
+        QMap<QString,qint64> payments;
         int count=0;
         for(QJsonValue sale:data["sales"].toArray()){
-            auto date=QDateTime::fromString(sale["created_at"].toString(),Qt::ISODate).toLocalTime().date();
-            if(sale["status"]=="Refunded"||date<QDate::currentDate().addDays(1-reportDays))continue;
-            auto name=sale["cashier"].toString("Unassigned");
-            auto id=sale["cashier_id"].toString(name);
-            const int hour=QDateTime::fromString(sale["created_at"].toString(),Qt::ISODate).toLocalTime().time().hour();
-            namesById[id]=name;
-            staff[id]+=netTotal(sale);receipts[id]++;
-            hours[id][hour]+=netTotal(sale);byHour[hour]+=netTotal(sale);overall+=netTotal(sale);
-            if(date!=QDate::currentDate())continue;
-            count++;
-            for(QJsonValue part:sale["payments"].toArray())payments[part["method"].toString()]+=part["amount"].toDouble();
-            for(QJsonValue credit:sale["credits"].toArray())for(QJsonValue part:credit["payments"].toArray())
-                payments[part["method"].toString()]-=part["amount"].toDouble();
-        }
-        if(reportTab==1){
-            auto *box=card(body,"Cashier performance");
-            if(staff.isEmpty())label(box,"No transactions in this period.");
-            auto names=staff.keys();
-            std::sort(names.begin(),names.end(),[&](auto a,auto b){return staff[a]>staff[b];});
-            auto hourly=[=](const QMap<int,double> &values){
-                for(auto h:values.keys())label(box,QString("%1:00   ·   ").arg(h,2,10,QChar('0'))+money(values[h]),"muted");
-            };
-            label(box,"Overall · "+money(overall),"brand");
-            label(box,"Hourly totals in device time","muted");hourly(byHour);
-            for(auto id:names){
-                label(box,namesById[id]+" · "+number(receipts[id])+" receipts · "+money(staff[id]),"brand");
-                hourly(hours[id]);
+            if(businessTime(sale["created_at"].toString()).date()==reportEnd()&&
+               !(sale["status"]=="Refunded"&&sale["credits"].toArray().isEmpty())){
+                ++count;
+                for(QJsonValue part:sale["payments"].toArray())payments[part["method"].toString()]+=part["amount"].toInteger();
             }
-        }else{
+            for(QJsonValue credit:sale["credits"].toArray()){
+                if(businessTime(credit["created_at"].toString()).date()!=reportEnd())continue;
+                for(QJsonValue part:credit["payments"].toArray())payments[part["method"].toString()]-=part["amount"].toInteger();
+            }
+        }
+        {
             auto *box=card(body,"End-of-day reconciliation");
-            auto day=QDate::currentDate().toString(Qt::ISODate);
-            label(box,day,"muted");
-            for(QString method:{"Cash","Card","UPI","Wallet","Store credit"})label(box,method+" · "+money(payments[method]));
+            auto day=reportEnd().toString(Qt::ISODate);
+            label(box,day+" IST · All staff · Based on the available receipt history","muted");
+            if(!payments.contains("Cash"))payments["Cash"]=0;
+            for(auto method:payments.keys())label(box,method+" · "+money(payments[method]));
             auto expected=payments["Cash"];
             auto *input=field(box,"Counted cash (₹)");
             auto *variance=label(box,"");
@@ -156,13 +194,15 @@
         return true;
     }
     void exportSales(QListWidget *list){
-        QList<QStringList> rows{{"Transaction","Date","Channel","Customer","Status","Original (INR)","Returned (INR)","Net (INR)"}};
+        QList<QStringList> rows{{"Transaction","Date (IST)","Staff ID","Staff","Department","Channel","Customer","Status","Original (INR)","Returned (INR)","Net (INR)"}};
+        auto staff=teamIndex();
         for(int i=0;i<list->count();i++){
             if(list->item(i)->isHidden())continue;
             auto sale=list->item(i)->data(Qt::UserRole).value<Obj>();
             if(sale.isEmpty())continue;
             double due=netTotal(sale),amount=sale["total"].toDouble();
-            rows.append({text(sale,"reference"),text(sale,"created_at"),text(sale,"channel"),
+            rows.append({text(sale,"reference"),businessTime(text(sale,"created_at")).toString("yyyy-MM-dd HH:mm:ss"),sellerId(sale),
+                         text(sale,"cashier"),saleDepartment(sale,staff),text(sale,"channel"),
                          text(sale,"customer"),text(sale,"status"),rupees(amount),rupees(amount-due),rupees(due)});
         }
         csvFile("sales-report",rows);

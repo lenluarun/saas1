@@ -22,6 +22,18 @@ gateway.use((req,_res,next)=>{
   if (existsSync(resolve(cwd,"offline"))) req.socket.destroy();
   else next();
 });
+// Commit the first pack, then lose its response. The device must retry the
+// original operation, even if a subsequent scan or navigation changes input.
+const packAttempts:string[]=[];
+gateway.post("/api/action/pack", (req,res,next)=>{
+  const json=res.json.bind(res);
+  res.json=body=>{
+    packAttempts.push(JSON.stringify(req.body));
+    // An explicit 502 keeps Qt from transparently retrying a closed socket.
+    return packAttempts.length===1 ? res.status(502).end() : json(body);
+  };
+  next();
+});
 gateway.use(app);
 const server = gateway.listen(37127, "127.0.0.1");
 await once(server, "listening");
@@ -165,12 +177,20 @@ try {
   assert.equal(await db.collection("tenants").countDocuments({"brand.invoice.fields.key":"custom"}),1);
   assert.equal(await db.collection("tickets").countDocuments({ gate: "North", reported_at: { $type: "date" } }),1);
   assert.equal(await db.collection("operations").countDocuments({kind:"checkin"}),1);
+  assert.equal(packAttempts.length,2);
+  assert.equal(packAttempts[0],packAttempts[1]);
+  assert.equal(await db.collection("operations").countDocuments({kind:"pack"}),1);
   const exported = readdirSync(cwd);
   const getFile = (part:string) => readFileSync(resolve(cwd,exported.find(x => x.includes(part))!));
   assert.ok(getFile(".pdf").subarray(0,5).equals(Buffer.from("%PDF-")));
   assert.deepEqual([...getFile(".bin").subarray(-3)],[29,86,0]);
   assert.match(getFile("z-report").toString(), /"10.00","10.00","0.00"/);
   assert.match(getFile("hsn-summary").toString(), /"10.00"/);
+  assert.match(getFile("Lenlu-overall-").toString(), /"Overall","2","20.00","10.00","10.00","5.00"/);
+  assert.match(getFile("Lenlu-staff-").toString(), /"Staff ID","Name","Role","Department"/);
+  assert.match(getFile("Lenlu-payments-").toString(), /"All","Cash","10.00"/);
+  assert.match(getFile("Lenlu-hourly-").toString(), /"Hour \(IST\)"/);
+  assert.match(getFile("Lenlu-sales-report-").toString(), /"Date \(IST\)","Staff ID"/);
   assert.equal(await db.collection("sales").countDocuments(), 3);
   const replacement = await db.collection("sales").findOne({replacementFor:{$type:"string"}});
   assert.ok(replacement);

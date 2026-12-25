@@ -37,8 +37,10 @@ try {
     '1','y' | & "$root/TestCli.exe" | Out-Null
     if ($LASTEXITCODE -or !(Test-Path -LiteralPath $exe)) {throw 'CLI install failed'}
     Write-Host 'OGD CLI decline and installation passed'
+    # Simulate an earlier version marker in this private installation only.
+    Set-Content -LiteralPath "$app/version.txt" -Value '1.0.4' -Encoding ASCII
     $shell = New-Object -ComObject WScript.Shell
-    foreach ($step in 'Install','Repair') {
+    foreach ($step in 'Upgrade','Repair') {
         Invoke-PreviewTest $step $installer "/AcceptLicense=$terms" $true
         if (!(Select-String -LiteralPath "$root/$step.log" -SimpleMatch 'Lenlu BM passed the startup check.')) {
             throw 'Setup did not test the installed runtime.'
@@ -51,8 +53,15 @@ try {
                 throw "Installed file differs from the build: $dest"
             }
         }
-        if ($step -eq 'Install') { Remove-Item -LiteralPath "$app/platforms/qwindows.dll" }
+        if ($step -eq 'Upgrade') { Remove-Item -LiteralPath "$app/platforms/qwindows.dll" }
     }
+    Remove-Item -LiteralPath "$app/platforms/qwindows.dll"
+    '2','y' | & "$root/TestCli.exe" | Out-Null
+    if ($LASTEXITCODE -or !(Test-Path -LiteralPath "$app/platforms/qwindows.dll") -or
+        (Get-FileHash -LiteralPath "$app/platforms/qwindows.dll").Hash -ne (Get-FileHash -LiteralPath "$Runtime/platforms/qwindows.dll").Hash) {
+        throw 'CLI repair failed'
+    }
+    Write-Host 'OGD CLI repair passed'
     Set-Content -LiteralPath "$app/version.txt" -Value '65000.9.9' -Encoding ASCII
     Invoke-PreviewTest 'Downgrade' $installer "/AcceptLicense=$terms" $false
     if ((Get-Content -LiteralPath "$app/version.txt") -ne '65000.9.9') { throw 'Previous version overwritten' }

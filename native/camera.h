@@ -25,9 +25,11 @@ struct ScanLatch {
 static void scanFeedback(){
 #if defined(Q_OS_ANDROID)
     QNativeInterface::QAndroidApplication::runOnAndroidMainThread([]{
-        auto activity=QNativeInterface::QAndroidApplication::context();
+        // Qt 6.10 returns a typed Context. Use the JNI wrapper for Activity methods.
+        QJniObject activity=QNativeInterface::QAndroidApplication::context();
         if(!activity.isValid()||!QNativeInterface::QAndroidApplication::isActivityContext())return;
         auto window=activity.callObjectMethod("getWindow","()Landroid/view/Window;");
+        if(!window.isValid())return;
         auto view=window.callObjectMethod("getDecorView","()Landroid/view/View;");
         if(view.isValid())view.callMethod<jboolean>("performHapticFeedback","(I)Z",jint(3));
     });
@@ -52,6 +54,7 @@ void cameraButton(QBoxLayout *box,QLineEdit *input,std::function<void(QString)> 
     input->setFocusPolicy(Qt::NoFocus);
 #endif
     connect(manual,&QPushButton::clicked,input,[=]{
+        if(input->property("reviewing").toBool()||waiting)return;
         *paused=true;
         input->setReadOnly(false);input->setFocusPolicy(Qt::StrongFocus);
         input->setFocus(Qt::OtherFocusReason);input->selectAll();
@@ -118,7 +121,7 @@ void cameraButton(QBoxLayout *box,QLineEdit *input,std::function<void(QString)> 
     auto *reader=new QFutureWatcher<QString>(preview);
     connect(reader,&QFutureWatcher<QString>::finished,preview,[=]{
         if(!session->camera()||!preview->isVisible()||reader->property("device").value<QPointer<QCamera>>()!=session->camera())return;
-        if(*paused||input->property("reviewing").toBool())return;
+        if(waiting||*paused||input->property("reviewing").toBool())return;
         auto code=reader->result().trimmed();
         if(code.size()>input->maxLength()||!latch->accept(code))return;
         pulse->start();scanFeedback();
@@ -131,7 +134,7 @@ void cameraButton(QBoxLayout *box,QLineEdit *input,std::function<void(QString)> 
         if(!session->camera()||!preview->isVisible())return;
         auto image=frame.toImage();
         if(image.isNull())return;
-        if(!*paused && !input->property("reviewing").toBool() && !reader->property("reading").toBool()){
+        if(!waiting && !*paused && !input->property("reviewing").toBool() && !reader->property("reading").toBool()){
             reader->setProperty("reading",true);
             reader->setProperty("device",QVariant::fromValue(QPointer<QCamera>(session->camera())));
             reader->setFuture(QtConcurrent::run([image]{
