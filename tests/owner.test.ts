@@ -101,6 +101,36 @@ test("owner console, enforced quotas, support, revocation, suspension and recove
   const { tenants } = await (await agency("owner/overview")).json();
   const tenant = tenants.find((v: any) => v.slug === "counter");
   const staff = await login(shop);
+  const endpoint="owner/feature-pricing";
+  const publicRates=async()=> (await (await call("public/feature-pricing")).json()).published;
+  const zeroRate={price:0,included:0};
+  const rates={base:10000,discountBps:1250,fees:{events:25000,commerce:0,retail:0},
+    units:{staff:zeroRate,branches:zeroRate,events:zeroRate,tickets:{price:50,included:1},products:zeroRate,invoices:zeroRate},
+    extras:[]};
+  const draft={action:"draft",revision:0,rates};
+  assert.equal((await call(endpoint)).status,401);
+  assert.equal((await call(endpoint,undefined,staff)).status,403);
+  assert.equal((await call(endpoint,draft,staff)).status,403);
+  assert.equal((await agency(endpoint,{...draft,rates:{...rates,base:-1}})).status,400);
+  assert.equal((await agency(endpoint,{...draft,rates:{...rates,discountBps:10001}})).status,400);
+  assert.equal((await agency(endpoint,draft)).status,200);
+  assert.equal(await publicRates(),null);
+  assert.equal((await agency(endpoint,draft)).status,409);
+  const published=await agency(endpoint,{...draft,action:"publish",revision:1});
+  assert.equal(published.status,200);
+  assert.deepEqual(await publicRates(),{version:2,rates});
+  assert.equal((await agency(endpoint,{...draft,revision:2,rates:{...rates,base:77777}})).status,200);
+  assert.deepEqual(await publicRates(),{version:2,rates});
+  assert.equal((await call("contact",{...request,version:1})).status,409);
+  const estimate=await call("contact",{...request,version:2,price:1,total:10});
+  assert.equal(estimate.status,200);
+  assert.equal((await estimate.json()).estimate.monthly,35100);
+  const snapshot=await db.collection("notifications").findOne({"quote.version":2});
+  assert.equal(snapshot!.quote.breakdown.total,35100);
+  assert.equal((await agency(endpoint,{action:"pause",revision:3})).status,200);
+  assert.equal(await publicRates(),null);
+  assert.equal((await (await agency(endpoint)).json()).draft.base,77777);
+  assert.equal(await db.collection("audit").countDocuments({action:/^pricing\./}),4);
   const directory = await (
     await agency("owner/overview?section=directory")
   ).json();

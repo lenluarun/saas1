@@ -1,3 +1,4 @@
+import { rateEditor } from "./featurePricing";
 import { mobile } from "../shared/model";
 import { notify } from "./live";
 import { agreements } from "./agreements";
@@ -56,6 +57,7 @@ owner.use((_req, res, next) => {
   next();
 });
 owner.use(editor);
+owner.use(rateEditor);
 owner.use("/organizers/:tenant", async (req, res, next) => {
   const [tenant] = await query.find("tenants", { id: req.params.tenant });
   if (!tenant) throw Error("Business unavailable");
@@ -149,7 +151,7 @@ owner.get("/overview", async (req, res) => {
       section === "businesses"
         ? query.businesses()
         : query.find("tenants", {}, { name: 1 }, "id name"),
-      query.find("plans"),
+      query.find("plans", { name: { $in: [...plans] } }),
       section === "settings" ? connections(res.locals.tenant.id) : {},
     ]);
     return res.json({
@@ -164,7 +166,7 @@ owner.get("/overview", async (req, res) => {
   }
   const [tenants, configured, integrations] = await Promise.all([
     query.businesses(),
-    query.find("plans"),
+    query.find("plans", { name: { $in: [...plans] } }),
     connections(res.locals.tenant.id),
   ]);
   const active = tenants.filter(

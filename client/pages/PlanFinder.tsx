@@ -1,71 +1,154 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Check, SlidersHorizontal } from "lucide-react";
-import { matchPlan, quantities, work, type Need, type Plan } from "../../shared/planFinder";
-import { api } from "../offline";
-import { money } from "../../shared/model";
+import {
+  amount, applicable, calculate, fields, maxUnits, quantities, services, work,
+  type Field, type Need, type Publication, type Rates, type Service,
+} from "../../shared/planFinder";
+import { api, loadApi } from "../offline";
 import "./finder.css";
 
-const inr = (n:number) => money(n, n%100 ? 2 : 0, "INR");
-type Field = keyof Need["counts"];
-const fields = Object.keys(quantities) as Field[];
-const services = Object.keys(work) as Need["services"];
-const defaults = {staff:1, branches:1, products:0, invoices:0, events:1, tickets:0};
+function Breakdown({rates,need}:{rates:Rates;need:Need}) {
+  const quote=calculate(rates,need);
+  const yearly=need.period==="yearly";
+  return <>
+    <div className="finder-result" aria-live="polite">
+      <span>Your {yearly?"yearly":"monthly"} estimate</span>
+      <strong>{amount(quote.total)} <small>/ {yearly?"year":"month"}</small></strong>
+      {quote.saving>0 && <p>{yearly?"You save ":"Switch to yearly to save "}{amount(quote.saving)} per year.</p>}
+    </div>
+    <div className="price-lines">
+      <h3>Monthly breakdown</h3>
+      {quote.lines.map((l,i)=><div className="price-row" key={i}>
+        <div><b>{l.name}</b>
+          <small>{l.included>0 && <>{l.quantity} selected · {l.included} included<br/></>}
+            {Math.max(0,l.quantity-l.included)} × {amount(l.price)}</small>
+        </div>
+        <b>{amount(l.total)}</b>
+      </div>)}
+      <div className="price-row"><b>Monthly subtotal</b><b>{amount(quote.monthly)}</b></div>
+      {yearly && <>
+        <div className="price-row"><span>12 months</span><b>{amount(quote.monthly*12)}</b></div>
+        {rates.discountBps>0 && <div className="price-row"><span>Yearly discount ({rates.discountBps/100}%)</span><b>−{amount(quote.saving)}</b></div>}
+        <div className="price-row"><b>Yearly total</b><b>{amount(quote.yearly)}</b></div>
+      </>}
+    </div>
+  </>;
+}
 
-export function PlanFinder({plans, failed, yearly}: {plans?:Plan[], failed:boolean, yearly:boolean}) {
-  const [period, setPeriod]=useState<Need["period"]>(yearly?"yearly":"monthly");
-  const [selected,setSelected]=useState<Need["services"]>(() => {
+export function PlanFinder({yearly,preview}:{yearly:boolean;preview?:Rates}) {
+  const [live,setLive]=useState<Publication|null>();
+  const [failed,setFailed]=useState(false);
+  const [reload,retry]=useState(0);
+  const [period,setPeriod]=useState<Need["period"]>(yearly?"yearly":"monthly");
+  const [selected,setSelected]=useState<Service[]>(()=>{
     const service=new URLSearchParams(location.search).get("service");
     return [service==="commerce"||service==="retail"?service:"events"];
   });
-  const [values,setValues]=useState<Record<Field,string>>(
-    () => Object.fromEntries(fields.map(key=>[key,String(defaults[key])])) as Record<Field,string>
-  );
+  const [values,setValues]=useState<Record<Field,string>>({
+    staff:"1",branches:"0",products:"0",invoices:"0",events:"1",tickets:"0",
+  });
+  const [added,add]=useState<Record<string,string>>({});
   const [busy,setBusy]=useState(false);
   const [sent,setSent]=useState(false);
   const [error,setError]=useState("");
-  const active=fields.filter(k=>k==="staff" || k==="branches" || k==="invoices" ||
-    (k==="products"?selected.includes("retail")||selected.includes("commerce"):selected.includes("events")));
-  const counts={...defaults};
-  for(const k of fields)counts[k]=active.includes(k)?Number(values[k]):0;
-  const ready=selected.length>0 && active.every(k=>values[k]!=="" && Number.isInteger(counts[k]) &&
-    counts[k]>=(k==="staff"?1:0) && counts[k]<=1000000000);
-  const need={services:selected,period,counts};
-  const match=ready && plans && !failed ? matchPlan(plans,need):undefined;
-  const annual=period==="yearly";
-  const fee=annual?match?.annual:match?.monthly;
-  const saving=match?.monthly && match.annual!=null?match.monthly*12-match.annual:0;
-  return <section className="finder" aria-label="Custom pricing">
+  const [changed,setChanged]=useState(false);
+  const prior=useRef<number | undefined>(undefined);
+  useEffect(()=>{
+    if (preview || sent || busy) return;
+    let current=true, seq=0;
+    async function load(){
+      const mine=++seq;
+      try{
+        const {published}=await loadApi("/public/feature-pricing",10000);
+        if (!current || mine!==seq) return;
+        const version=published?.version??0;
+        if (prior.current!=null && prior.current!==version) {
+          setChanged(true);
+          add({});
+        }
+        prior.current=version;
+        setLive(published);
+        setFailed(false);
+      }catch{if(current && mine===seq)setFailed(true)}
+    }
+    const refresh=()=>{if(!document.hidden)void load()};
+    void load();
+    const timer=setInterval(refresh,15000);
+    window.addEventListener("online",refresh);
+    document.addEventListener("visibilitychange",refresh);
+    return ()=>{
+      current=false;
+      clearInterval(timer);
+      window.removeEventListener("online",refresh);
+      document.removeEventListener("visibilitychange",refresh);
+    }
+  },[preview,sent,busy,reload]);
+  const rates=preview||live?.rates;
+  const active=fields.filter(k=>applicable(k,selected));
+  const counts=Object.fromEntries(fields.map(k=>[k,active.includes(k)?Number(values[k]):0])) as Need["counts"];
+  const extras=(rates?.extras||[]).filter(x=>added[x.id]!=null).map(x=>({id:x.id,count:Number(added[x.id])}));
+  const need={services:selected,period,counts,extras};
+  let validation="";
+  if(!selected.length) validation="Select at least one service.";
+  else if(active.some(k=>values[k]===""||!Number.isInteger(counts[k])||counts[k]<(k==="staff"?1:0)||counts[k]>maxUnits)
+       || extras.some(x=>!Number.isInteger(x.count)||x.count<1||x.count>maxUnits))
+    validation="Check your quantities. Use whole numbers and at least one staff member.";
+  else if (rates) {
+    try{calculate(rates,need)}catch(e:any){validation=e.message}
+  }
+  const disabled=!!validation || busy || sent || (!preview && (live===undefined||failed||changed));
+  return <section className="finder" aria-label={preview?"Pricing preview":"Custom pricing"}>
     <div className="finder-left">
-      <div className="finder-kicker"><SlidersHorizontal size={16}/> Custom pricing</div>
+      <div className="finder-kicker"><SlidersHorizontal size={16}/>{preview?"Private preview":"Custom pricing"}</div>
       <h2>Build your plan</h2>
-      <p>Choose what you need. We’ll compare your requirements with the current plans in rupees.</p>
+      <p>Choose features and enter the capacity you need. Each rate is monthly unless you select yearly billing.</p>
       <form id="quote-request" onSubmit={async e=>{
         e.preventDefault();
-        if(!ready || busy || sent) return;
+        if(disabled || preview) return;
         const form=new FormData(e.currentTarget);
         setError("");setBusy(true);
         try{
-          await api("/contact",{type:"quote",...need,business:form.get("business"),email:form.get("email"),notes:form.get("notes")});
+          await api("/contact",{type:"quote",...need,version:live?.version??0,
+            business:form.get("business"),email:form.get("email"),notes:form.get("notes")});
           setSent(true);
-        }catch(e:any){setError(e.message)}
-        finally{setBusy(false)}
+        }catch(e:any){
+          setError(e.message);
+          if(e.status===409){setFailed(true);retry(x=>x+1)}
+        }finally{setBusy(false)}
       }}>
         <fieldset disabled={busy || sent}>
-          <legend>What do you run?</legend>
+          <legend>Select features</legend>
           <div className="finder-services">
             {services.map(k=><label key={k} className={selected.includes(k)?"chosen":""}>
-              <input type="checkbox" checked={selected.includes(k)} onChange={e=>setSelected(e.target.checked?[...selected,k]:selected.filter(x=>x!==k))}/>
-              {work[k]}
+              <input type="checkbox" aria-label={work[k]} checked={selected.includes(k)}
+                onChange={e=>setSelected(e.target.checked?[...selected,k]:selected.filter(x=>x!==k))}/>
+              {work[k]}{rates && <b>{amount(rates.fees[k])}</b>}
             </label>)}
           </div>
+          <h3>Capacity</h3>
           <div className="finder-fields">
             {active.map(k=><label key={k}>{quantities[k]}
-              <input name={k} type="number" inputMode="numeric" min={k==="staff"?1:0} max={1000000000} step="1" required
+              <input aria-label={quantities[k]} name={k} type="number" inputMode="numeric" min={k==="staff"?1:0} max={maxUnits} step="1" required
                 value={values[k]} onFocus={e=>e.currentTarget.select()}
                 onChange={e=>setValues({...values,[k]:e.target.value})}/>
+              {rates && <small>{rates.units[k].included>0 && <>{rates.units[k].included} included · </>}
+                {rates.units[k].price===0?"No extra charge":amount(rates.units[k].price)+" each"}</small>}
             </label>)}
           </div>
-          <p>Use total capacity. Include invoices for any ticket sales and online orders. Enter zero for anything you don’t need.</p>
+          <p>Enter the total quantity, including any allowance. Use zero for anything you don’t need.</p>
+          {!!rates?.extras.length && <><h3>Optional features</h3>
+            {rates.extras.map(x=><div key={x.id} className="extra-row">
+              <label><input type="checkbox" aria-label={x.name} checked={added[x.id]!=null}
+                onChange={e=>{
+                  const next={...added};
+                  if(e.target.checked)next[x.id]="1";else delete next[x.id];
+                  add(next);
+                }}/>
+                {x.name} · {amount(x.price)}{x.unit?" / "+x.unit:""}
+              </label>
+              {x.unit && added[x.id]!=null && <input type="number" aria-label={x.name+" quantity"} required min={1} max={maxUnits}
+                step="1" value={added[x.id]} onChange={e=>add({...added,[x.id]:e.target.value})}/>}
+            </div>)}</>}
           <div className="finder-cycle" role="group" aria-label="Quote billing cycle">
             {(["monthly","yearly"] as const).map(p=><button type="button" key={p} aria-pressed={period===p} onClick={()=>setPeriod(p)}>
               {p==="monthly"?"Monthly":"Yearly"}
@@ -75,25 +158,26 @@ export function PlanFinder({plans, failed, yearly}: {plans?:Plan[], failed:boole
       </form>
     </div>
     <div className="finder-right">
-      <div className="finder-result" aria-live="polite">
-        {!ready?<p>Select at least one service and check your quantities.</p>:failed?
-          <p>Live prices are unavailable. You can still request a quote.</p>:!plans?<p>Checking current plans…</p>:
-          match && fee!=null?<><span>Lowest published match · {match.name}</span>
-          <strong>{inr(fee)} <small>/ {annual?"year":"month"}</small></strong>
-          {saving>0 && <p>{annual?"You save ":"Switch to yearly to save "}{inr(saving)} per year.</p>}
-          {match.name==="Free" && fee===0 && <a href="/signup">Start with Free →</a>}
-          </>:<><span>Outside standard plans</span><strong>Individual quote</strong><p>We’ll review your capacity and features before setting a price.</p></>}
-      </div>
-      {sent?<div role="status" className="finder-success"><Check size={24}/><h3>Request received</h3><p>Your requirements are saved for the LENLU team. No payment was taken.</p><a href="/pricing">Compare all plans →</a></div>:
+      {failed?<div role="alert"><p>Could not load current rates.</p>
+        <button type="button" onClick={()=>retry(x=>x+1)}>Try again</button></div>:
+        !preview && live===undefined?<p>Loading feature prices…</p>:
+        validation?<p role="status">{validation}</p>:
+        rates?<Breakdown rates={rates} need={need}/>:
+        <div className="finder-result"><span>Custom pricing</span><strong>Price on request</strong>
+          <p>Send your selection for a detailed quote. Online rates are not yet available.</p></div>}
+      {changed && <div className="rates-warning" role="alert">Rates changed. Review the updated prices and reselect any add-ons.
+        <button type="button" onClick={()=>{setChanged(false);setError("")}}>Use updated rates</button></div>}
+      {!preview && (sent?<div role="status" className="finder-success"><Check size={24}/><h3>Request received</h3>
+        <p>Your requirements are saved for the LENLU team. No payment was taken.</p><a href="/pricing">Compare all plans →</a></div>:
       <div className="finder-contact">
         <h3>Request a custom quote</h3>
-        <p>Get a price for your business, including any requirements beyond the published plans.</p>
-        <label>Business or event name<input required maxLength={100} form="quote-request" name="business" autoComplete="organization"/></label>
-        <label>Reply email<input required type="email" maxLength={250} form="quote-request" name="email" autoComplete="email"/></label>
-        <label>Other requirements (optional)<textarea form="quote-request" name="notes" rows={2} maxLength={600} placeholder="Seasonal events, budget or integrations"/></label>
-        <button form="quote-request" type="submit" disabled={busy||!ready}>{busy?"Sending…":"Request my quote"} <ArrowRight size={17}/></button>
+        <p>Send your selection for confirmation. No payment or subscription change is made here.</p>
+        <label>Business or event name<input disabled={busy} required maxLength={100} form="quote-request" name="business" autoComplete="organization"/></label>
+        <label>Reply email<input disabled={busy} required type="email" maxLength={250} form="quote-request" name="email" autoComplete="email"/></label>
+        <label>Other requirements (optional)<textarea disabled={busy} form="quote-request" name="notes" rows={2} maxLength={600} placeholder="Seasonal events, budget or integrations"/></label>
+        <button form="quote-request" type="submit" disabled={disabled}>{busy?"Sending…":"Request my quote"} <ArrowRight size={17}/></button>
         {error && <p role="alert">{error}</p>}
-      </div>}
+      </div>)}
     </div>
   </section>
 }

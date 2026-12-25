@@ -58,7 +58,7 @@ export function Landing({content,feature}:Props){
     </section>
     <section className="launch-pricing">
       <div><div className="launch-kicker"><i/>Custom pricing</div><h2>What does your business need?</h2>
-        <p>Choose your tools, team size and capacity. See the lowest matching plan or request a quote for your business.</p>
+        <p>Choose your tools, team size and capacity. Build an itemized quote for just the features and quantities you select.</p>
       </div>
       <div><a href={"/pricing/custom?service="+w.service} className="launch-button">Build my plan <ArrowRight size={18}/></a>
         <a href="/pricing">Compare monthly and yearly pricing →</a></div>
