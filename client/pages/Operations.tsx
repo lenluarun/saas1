@@ -26,6 +26,7 @@ import {
   Users,
 } from "lucide-react";
 import { api } from "../offline";
+import { pending, type Bin } from "../../shared/putAway";
 import {
   CardHead,
   dateLabel,
@@ -257,36 +258,58 @@ export function BarcodeLabel({ p }: { p: Product }) {
     </>
   );
 }
-function StockLots({ p }: { p: Product }) {
+function StockLots({ p, put = false }: { p: Product; put?: boolean }) {
   const { act, notice } = useWS(),
     [rows, R] = useState<any[]>([]),
+    [loading, setLoading] = useState(true),
     [err, E] = useState(""),
     [busy, B] = useState(false);
   const load = () =>
-    api("/lots/" + p.id)
+    api("/lots/" + encodeURIComponent(p.id))
       .then(R)
-      .catch((e) => E(e.message));
+      .catch((e) => { R([]); E(e.message) })
+      .finally(() => setLoading(false));
   useEffect(() => {
     load();
   }, [p.id]);
   return (
     <>
-      <h2>Stock batches</h2>
+      <h2>{put ? "Put away" : "Stock batches"}</h2>
       <p className="muted">
         {p.name} · {p.sku}
       </p>
-      {rows.map((r) => (
+      {put && <p>Assign received stock to a shelf or bin. Stock on hand stays the same.</p>}
+      {rows.map((r) => <div className="stock-lot" key={r.id}>
         <div className="listrow" key={r.batch}>
           <div>
             <b>{r.batch}</b>
             <small>{r.expiry?.slice(0, 10) || "No expiry"}</small>
+            {r.bins?.map((b: Bin) => <small key={b.location}>{b.location} · {b.quantity} {p.unit}</small>)}
+            <small>{pending(r.quantity,r.bins)} {p.unit} awaiting put away</small>
           </div>
           <span>
             {Number(r.quantity)} {p.unit}
           </span>
         </div>
-      ))}
-      <form
+        {put && pending(r.quantity,r.bins)>0 && <form className="form mt" onSubmit={async e=>{
+          e.preventDefault();
+          if (busy) return;
+          const form=e.currentTarget, values=new FormData(form);
+          B(true); E("");
+          try {
+            await act("putAway",{product_id:p.id,lot:r.id,quantity:Number(values.get("quantity")),location:values.get("location")});
+            form.reset(); notice("Location saved");
+          } catch (e) { E((e as Error).message) }
+          finally { await load(); B(false) }
+        }}>
+          <label>Shelf or bin<input name="location" required maxLength={60} placeholder="Aisle 2 · B4"/></label>
+          <label>Quantity<input type="number" name="quantity" required min={p.unit==="kg"?0.001:1} step={p.unit==="kg"?0.001:1} max={pending(r.quantity,r.bins)}/></label>
+          <button className="btn primary" disabled={busy}>Put away · {r.batch}</button>
+        </form>}
+      </div>)}
+      {put && !loading && !rows.length && !err && <p>No batches available.</p>}
+      {put && err && <p className="error" role="alert">{err}</p>}
+      {!put && <form
         className="form mt"
         onSubmit={async (e) => {
           e.preventDefault();
@@ -295,6 +318,7 @@ function StockLots({ p }: { p: Product }) {
             f = Object.fromEntries(new FormData(form));
           B(true);
           try {
+            E("");
             await act("receive", {
               product_id: p.id,
               batch: f.batch,
@@ -304,7 +328,6 @@ function StockLots({ p }: { p: Product }) {
             await load();
             form.reset();
             notice("Stock received");
-            E("");
           } catch (e) {
             E((e as Error).message);
           } finally {
@@ -334,7 +357,7 @@ function StockLots({ p }: { p: Product }) {
         <button className="btn primary" disabled={busy}>
           Receive stock
         </button>
-      </form>
+      </form>}
     </>
   );
 }
@@ -571,6 +594,9 @@ export function Inventory() {
                       >
                         <Barcode size={16} />
                       </button>
+                      {d.tenant.features.retail && (edit || d.user.role === "floor") && <button className="btn mini" onClick={() => modal(<StockLots p={p} put />)}>
+                        Put away
+                      </button>}
                       {edit && (
                         <>
                           <button

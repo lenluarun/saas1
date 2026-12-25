@@ -59,3 +59,11 @@
 }
 @media(min-width:550px) and (max-width:780px){.launch-pass{width:80%;transform:scale(.78) rotate(-9deg);transform-origin:0 100%}}
 @media(max-width:460px){.launch-actions a.launch-button{width:100%;min-height:45px;font-size:15px}.launch-kicker{font-size:10px}}
+.launch-calculator{padding:var(--pad);background:var(--brand-tone);--yellow:var(--brand-tone);scroll-margin-top:78px;border-bottom:2px solid}
+.launch-calculator>a{display:inline-block;margin-top:20px;font-size:16px;font-weight:750;text-decoration:underline;text-underline-offset:4px}
+.launch-calculator .compact-total{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px;background:var(--ink);color:white;padding:14px;margin-top:14px;font-size:15px}
+.launch-calculator .compact-total b{min-width:0;overflow-wrap:anywhere}
+@media(max-width:800px){
+ .launch-calculator{padding:24px 14px}
+ .launch-calculator .compact-total{margin:16px 0}
+}

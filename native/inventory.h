@@ -1,0 +1,85 @@
+    QString inventoryTerm;
+    bool lowOnly=false;
+    int inventoryOffset=0;
+
+    void inventory(){
+        auto products=data["products"].toArray();
+        auto low=[](QJsonValue p){return p["stock"].toDouble()<=p["reorder"].toDouble();};
+        int count=0;
+        for(auto p:products)if(low(p))++count;
+        auto open=[this](QString id,QString screen){productId=id;showPage(screen);};
+        if(screens().contains("receive"))button(actions,"Receive stock",[=]{open({},"receive");});
+        for(QJsonValue core:packages)
+            for(QJsonValue form:core["forms"].toArray())if(form["parent"]=="inventory")
+                button(actions,form["title"].toString(),[=]{packageForm(form.toObject());},"primary");
+        auto *box=card(body);
+        bool wide=width()>=1060;
+        auto *head=wide?static_cast<QBoxLayout*>(row(box)):box;
+        auto *tabs=row(head);
+        auto filter=[this](bool flag){lowOnly=flag;inventoryOffset=0;showPage("inventory");};
+        button(tabs,"All products  "+number(products.size()),[=]{filter(false);},lowOnly?"flat":"primary");
+        button(tabs,"Low stock  "+number(count),[=]{filter(true);},lowOnly?"primary":"flat");
+        if(wide)head->addStretch();
+        auto *search=new QLineEdit(inventoryTerm);search->setPlaceholderText("Search inventory");
+        search->setAccessibleName("Search inventory");search->addAction(glyph("search"),QLineEdit::LeadingPosition);
+        head->addWidget(search);
+        auto *area=new QVBoxLayout;area->setSpacing(9);box->addLayout(area);
+        auto update=[=](QString input){
+            inventoryTerm=input;
+            Arr filtered;
+            for(QJsonValue p:products){
+                if(lowOnly&&!low(p))continue;
+                auto index=p["name"].toString()+" "+p["category"].toString()+" "+p["sku"].toString()+" "+p["barcode"].toString();
+                if(index.contains(input.trimmed(),Qt::CaseInsensitive))filtered.append(p);
+            }
+            if(inventoryOffset>=filtered.size())inventoryOffset=0;
+            if(auto *old=area->takeAt(0)){
+                old->widget()->hide();old->widget()->deleteLater();delete old;
+            }
+            auto *pagePanel=new QWidget;
+            auto *stack=new QVBoxLayout(pagePanel);stack->setContentsMargins(0,0,0,0);stack->setSpacing(10);area->addWidget(pagePanel);
+            auto divider=[=]{
+                auto *bar=new QFrame;bar->setFixedHeight(1);
+                bar->setStyleSheet(dark()?"background:#5c6054":"background:#dcdcd1");stack->addWidget(bar);
+            };
+            if(wide){
+                auto *h=row(stack);
+                label(h,"Product","muted");label(h,"SKU / barcode","muted");
+                label(h,"Price","muted");label(h,"Stock","muted");label(h,"Actions","muted")->setFixedWidth(95);
+                h->setStretch(0,4);h->setStretch(1,3);h->setStretch(2,2);h->setStretch(3,2);
+            }
+            if(filtered.isEmpty())label(stack,"No products found.","muted");
+            const int chunk=20;
+            int end=qMin<int>(inventoryOffset+chunk,filtered.size());
+            for(int i=inventoryOffset;i<end;++i){
+                auto p=filtered.at(i).toObject();
+                divider();
+                auto *line=wide?static_cast<QBoxLayout*>(row(stack)):static_cast<QBoxLayout*>(new QVBoxLayout);
+                if(!wide)stack->addLayout(line);
+                auto *item=row(line);
+                auto *pic=new QLabel;pic->setFixedWidth(42);item->addWidget(pic);photo(pic,text(p,"image"),{40,40});
+                auto *details=new QVBoxLayout;item->addLayout(details,1);
+                label(details,text(p,"name"))->setStyleSheet("font-weight:700");
+                label(details,text(p,"category"),"muted");
+                auto *sku=new QVBoxLayout;line->addLayout(sku);
+                label(sku,text(p,"sku"));auto *barcode=label(sku,text(p,"barcode"),"muted");
+                barcode->setTextInteractionFlags(Qt::TextSelectableByMouse);
+                auto *price=wide?line:row(line);
+                label(price,money(p["price"].toDouble())+" / "+text(p,"unit"))->setStyleSheet("font-weight:700");
+                label(price,qty(p))->setStyleSheet(low(p)?"color:#d86d37":dark()?"color:#afdeb1":"color:#296348");
+                auto *put=button(line,"Put away",[=]{open(text(p,"id"),"putAway");});
+                if(wide){
+                    put->setFixedWidth(95);line->setStretch(0,4);line->setStretch(1,3);line->setStretch(2,2);line->setStretch(3,2);
+                }
+            }
+            if(filtered.size()>chunk){
+                divider();
+                auto *pages=row(stack);
+                button(pages,"Previous",[=]{inventoryOffset=qMax(0,inventoryOffset-chunk);showPage("inventory");})->setEnabled(inventoryOffset>0);
+                label(pages,number(inventoryOffset+1)+"–"+number(end)+" / "+number(filtered.size()),"muted");
+                button(pages,"Next",[=]{inventoryOffset=end;showPage("inventory");})->setEnabled(end<filtered.size());
+            }
+        };
+        update(inventoryTerm);
+        connect(search,&QLineEdit::textChanged,search,[=](QString term){inventoryOffset=0;update(term);});
+    }

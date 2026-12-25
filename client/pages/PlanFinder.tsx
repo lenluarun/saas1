@@ -7,8 +7,7 @@ import {
 import { api, loadApi } from "../offline";
 import "./finder.css";
 
-function Breakdown({rates,need}:{rates:Rates;need:Need}) {
-  const quote=calculate(rates,need);
+function Breakdown({rates,need,quote}:{rates:Rates;need:Need;quote:ReturnType<typeof calculate>}) {
   const yearly=need.period==="yearly";
   return <>
     <div className="finder-result" aria-live="polite">
@@ -35,12 +34,12 @@ function Breakdown({rates,need}:{rates:Rates;need:Need}) {
   </>;
 }
 
-export function PlanFinder({yearly,preview}:{yearly:boolean;preview?:Rates}) {
+export function PlanFinder({yearly,preview,suggested}:{yearly:boolean;preview?:Rates;suggested?:string}) {
   const [live,setLive]=useState<Publication|null>();
   const [failed,setFailed]=useState(false);
   const [reload,retry]=useState(0);
   const [period,setPeriod]=useState<Need["period"]>(yearly?"yearly":"monthly");
-  const [selected,setSelected]=useState<Service[]>(()=>{
+  const [initial]=useState<Service[]>(()=>{
     const service=new URLSearchParams(location.search).get("service");
     return [service==="commerce"||service==="retail"?service:"events"];
   });
@@ -48,6 +47,10 @@ export function PlanFinder({yearly,preview}:{yearly:boolean;preview?:Rates}) {
     staff:"1",branches:"0",products:"0",invoices:"0",events:"1",tickets:"0",
   });
   const [added,add]=useState<Record<string,string>>({});
+  // Follow the landing page's workflow until the visitor edits their quote.
+  const [custom,setSelected]=useState<Service[]|null>(null);
+  const selected:Service[]=custom??(suggested==="events"||suggested==="retail"||suggested==="commerce"?[suggested]:initial);
+  const keepSelection=()=>{if(!custom)setSelected(selected)};
   const [busy,setBusy]=useState(false);
   const [sent,setSent]=useState(false);
   const [error,setError]=useState("");
@@ -89,22 +92,27 @@ export function PlanFinder({yearly,preview}:{yearly:boolean;preview?:Rates}) {
   const extras=(rates?.extras||[]).filter(x=>added[x.id]!=null).map(x=>({id:x.id,count:Number(added[x.id])}));
   const need={services:selected,period,counts,extras};
   let validation="";
+  let quote:ReturnType<typeof calculate>|undefined;
   if(!selected.length) validation="Select at least one service.";
   else if(active.some(k=>values[k]===""||!Number.isInteger(counts[k])||counts[k]<(k==="staff"?1:0)||counts[k]>maxUnits)
        || extras.some(x=>!Number.isInteger(x.count)||x.count<1||x.count>maxUnits))
     validation="Check your quantities. Use whole numbers and at least one staff member.";
   else if (rates) {
-    try{calculate(rates,need)}catch(e:any){validation=e.message}
+    try{quote=calculate(rates,need)}catch(e:any){validation=e.message}
   }
   const disabled=!!validation || busy || sent || (!preview && (live===undefined||failed||changed));
+  const estimate=suggested && quote && !failed && <div className="compact-total">
+    {period==="yearly"?"Yearly":"Monthly"} estimate <b>{amount(quote.total)}</b>
+  </div>;
   return <section className="finder" aria-label={preview?"Pricing preview":"Custom pricing"}>
     <div className="finder-left">
       <div className="finder-kicker"><SlidersHorizontal size={16}/>{preview?"Private preview":"Custom pricing"}</div>
       <h2>Build your plan</h2>
       <p>Choose features and enter the capacity you need. Each rate is monthly unless you select yearly billing.</p>
-      <form id="quote-request" onSubmit={async e=>{
+      <form id="quote-request" onChangeCapture={keepSelection} onSubmit={async e=>{
         e.preventDefault();
         if(disabled || preview) return;
+        keepSelection();
         const form=new FormData(e.currentTarget);
         setError("");setBusy(true);
         try{
@@ -136,6 +144,7 @@ export function PlanFinder({yearly,preview}:{yearly:boolean;preview?:Rates}) {
             </label>)}
           </div>
           <p>Enter the total quantity, including any allowance. Use zero for anything you don’t need.</p>
+          {estimate}
           {!!rates?.extras.length && <><h3>Optional features</h3>
             {rates.extras.map(x=><div key={x.id} className="extra-row">
               <label><input type="checkbox" aria-label={x.name} checked={added[x.id]!=null}
@@ -150,7 +159,7 @@ export function PlanFinder({yearly,preview}:{yearly:boolean;preview?:Rates}) {
                 step="1" value={added[x.id]} onChange={e=>add({...added,[x.id]:e.target.value})}/>}
             </div>)}</>}
           <div className="finder-cycle" role="group" aria-label="Quote billing cycle">
-            {(["monthly","yearly"] as const).map(p=><button type="button" key={p} aria-pressed={period===p} onClick={()=>setPeriod(p)}>
+            {(["monthly","yearly"] as const).map(p=><button type="button" key={p} aria-pressed={period===p} onClick={()=>{keepSelection();setPeriod(p)}}>
               {p==="monthly"?"Monthly":"Yearly"}
             </button>)}
           </div>
@@ -162,14 +171,14 @@ export function PlanFinder({yearly,preview}:{yearly:boolean;preview?:Rates}) {
         <button type="button" onClick={()=>retry(x=>x+1)}>Try again</button></div>:
         !preview && live===undefined?<p>Loading feature prices…</p>:
         validation?<p role="status">{validation}</p>:
-        rates?<Breakdown rates={rates} need={need}/>:
+        rates && quote?<Breakdown rates={rates} need={need} quote={quote}/>:
         <div className="finder-result"><span>Custom pricing</span><strong>Price on request</strong>
           <p>Send your selection for a detailed quote. Online rates are not yet available.</p></div>}
       {changed && <div className="rates-warning" role="alert">Rates changed. Review the updated prices and reselect any add-ons.
         <button type="button" onClick={()=>{setChanged(false);setError("")}}>Use updated rates</button></div>}
       {!preview && (sent?<div role="status" className="finder-success"><Check size={24}/><h3>Request received</h3>
         <p>Your requirements are saved for the LENLU team. No payment was taken.</p><a href="/pricing">Compare all plans →</a></div>:
-      <div className="finder-contact">
+      <div className="finder-contact" onChangeCapture={keepSelection}>
         <h3>Request a custom quote</h3>
         <p>Send your selection for confirmation. No payment or subscription change is made here.</p>
         <label>Business or event name<input disabled={busy} required maxLength={100} form="quote-request" name="business" autoComplete="organization"/></label>

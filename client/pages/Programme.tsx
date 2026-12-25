@@ -1552,8 +1552,8 @@ export function Programme() {
     };
   }, [home, loaded]);
   useEffect(() => {
-    if (loaded && location.hash === "#programme")
-      document.getElementById("programme")?.scrollIntoView();
+    if (loaded && ["#programme","#custom-pricing"].includes(location.hash))
+      document.getElementById(location.hash.slice(1))?.scrollIntoView();
   }, [loaded]);
   useEffect(() => {
     if (!account) return;

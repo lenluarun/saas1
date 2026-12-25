@@ -410,6 +410,24 @@ try {
     return bytes;
   };
   const row = shop.locator(".inventory-list tbody tr");
+  await row.first().waitFor();
+  const originalSize = shop.viewportSize();
+  for (const width of [320, 390, 768, 1024, 1250, 1440]) {
+    await shop.setViewportSize({width,height:850});
+    const fits = await shop.locator(".pagehead").evaluate((header) => {
+      const items = [...header.querySelectorAll("button,select,h1")].map(item => item.getBoundingClientRect());
+      return items.every((r,i) => r.left >= -1 && r.right <= innerWidth+1 &&
+        items.slice(i+1).every(b=>r.right<=b.left || b.right<=r.left || r.bottom<=b.top || b.bottom<=r.top));
+    });
+    assert.ok(fits, "Inventory toolbar clipped or overlapping at " + width);
+  }
+  if (originalSize) await shop.setViewportSize(originalSize);
+  await row.first().getByRole("button",{name:"Put away"}).click();
+  await qrDialog.getByLabel("Shelf or bin").fill("Bin C4");
+  await qrDialog.getByLabel("Quantity").fill("2");
+  await qrDialog.getByRole("button",{name:/Put away ·/}).click();
+  await qrDialog.getByText(/BIN C4 · 2/).waitFor();
+  await qrDialog.getByLabel("Close dialog").click();
   await row.first().getByRole("checkbox").check();
   await row.nth(1).getByRole("checkbox").check();
   await shop.getByText("Download selected").click();

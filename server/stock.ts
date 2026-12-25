@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Query } from "./db";
+import { pick } from "../shared/putAway";
 export async function receive(
   q: Query,
   t: string,
@@ -9,14 +10,15 @@ export async function receive(
   quantity: number,
 ) {
   if (!quantity) return;
+  // Keep receipts at the same thousandth precision as picks and returns.
   await q.change(
     "lots",
     { tenant_id: t, product_id: product, batch: batch || "OPEN" },
-    {
-      $setOnInsert: { id: randomUUID() },
-      $inc: { quantity },
-      $set: { expiry },
-    },
+    [{ $set: {
+      id: { $ifNull: ["$id", randomUUID()] },
+      quantity: { $round: [{ $add: [{ $ifNull: ["$quantity", 0] }, quantity] }, 3] },
+      expiry: { $literal: expiry },
+    } }],
     true,
   );
 }
@@ -34,6 +36,8 @@ export async function consume(
     if (need <= 0) break;
     const take = Math.min(need, Number(r.quantity));
     await q.adjustLot(r.id, -take);
+    if (r.bins?.length)
+      await q.change("lots", { id: r.id }, { $set: { bins: pick(r.bins, take) } });
     await q.insert("stock_movements", {
       tenant_id: t,
       id: randomUUID(),
@@ -75,6 +79,8 @@ export async function restore(
         Math.round(m.quantity * 1000) - (m.restoredUnits || 0),
       );
       if (take <= 0) continue;
+      // Returns re-enter receiving in their original lot. Only a physical
+      // placement can put them back on a shelf.
       await q.adjustLot(m.lot_id, take / 1000);
       await q.change(
         "stock_movements",

@@ -1,0 +1,183 @@
+    void photo(QLabel* image, QString path, QSize size){
+        image->setFixedHeight(size.height());
+        image->setAlignment(Qt::AlignCenter);
+        if(!QRegularExpression("^/products/[0-9]+[.]jpg$").match(path).hasMatch())return;
+        auto set=[=](const QPixmap& pix){image->setPixmap(pix.scaled(size,Qt::KeepAspectRatio,Qt::SmoothTransformation));};
+        if(thumbnails.contains(path)){set(thumbnails[path]);return;}
+        QNetworkRequest req{QUrl(origin+path)};req.setTransferTimeout(10000);
+        req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
+        auto *reply=net.get(req);
+        connect(reply,&QNetworkReply::finished,image,[=]{
+            QPixmap pix;
+            if(!reply->error() && pix.loadFromData(reply->readAll(),"JPG")){
+                if(thumbnails.size()<100)thumbnails.insert(path,pix);
+                set(pix);
+            }
+        });
+        connect(reply,&QNetworkReply::finished,reply,&QObject::deleteLater);
+    }
+    void quoteCart(Arr next,QString code){
+        auto cached=[=]{
+            auto quote=localQuote(next,code);
+            if(quote.isEmpty())return;
+            disconnected=true;cart=next;coupon=code;
+            checkout(quote);notice("Offline · Cash only. Final totals will be verified on sync.");
+        };
+        if(disconnected){cached();return;}
+        api("/native/quote",{{"items",next},{"coupon",code}},[=](QJsonValue result){
+            cart=next;coupon=code;
+            checkout(result.toObject());
+        },false,[=](int status,QString error){
+            if(!status)cached();else notice(error);
+        });
+    }
+    void appendLine(Obj p,double amount){
+        if(p.isEmpty()||!(amount>0)){notice("Choose a product and quantity.");return;}
+        Arr next=cart;bool found=false;
+        for(int i=0;i<next.size();i++){
+            auto item=next.at(i).toObject();
+            if(item["product_id"]==p["id"]){item["qty"]=item["qty"].toDouble()+amount;next[i]=item;found=true;break;}
+        }
+        if(!found)next.append(Obj{{"product_id",p["id"]},{"qty",amount}});
+        quoteCart(next,coupon);
+    }
+    void sale(){
+        auto countPending=pendingSales().size();
+        if(countPending)label(body,number(countPending)+" pending sale(s) · Refresh to synchronize.","muted");
+        const auto holds=data["holds"].toArray();
+        if(screens().contains("inventory"))button(actions,"Edit inventory",[this]{showPage("inventory");});
+        button(actions,"Held carts ("+number(holds.size())+")",[=]{
+            if(!cart.isEmpty()){notice("Hold or finish the current sale before resuming a cart.");return;}
+            auto *box=reset(true);label(box,"Held carts","brand");
+            for(QJsonValue h:holds){
+                QString id=uuid();
+                button(box,h["name"].toString().left(30),[=]{action("resume",{{"id",h["id"]}},id,"Cart resumed.");});
+            }
+            if(!holds.size())label(box,"No held carts.");
+            button(box,"Close",[this]{showPage("sale");});scroll->setWidget(shell->parentWidget());
+        });
+        auto *sides=new QBoxLayout(width()>=1120?QBoxLayout::LeftToRight:QBoxLayout::TopToBottom);
+        sides->setSpacing(17);body->addLayout(sides);
+        auto *left=new QVBoxLayout;cartArea=new QVBoxLayout;
+        sides->addLayout(left,3);sides->addLayout(cartArea,2);
+        auto *query=new QLineEdit;query->setPlaceholderText("Scan barcode or search products");query->setAccessibleName("Find product");
+        query->addAction(glyph("scanner"),QLineEdit::LeadingPosition);left->addWidget(query);
+        auto *focus=new QShortcut(QKeySequence("F2"),query);connect(focus,&QShortcut::activated,query,[=]{query->setFocus();query->selectAll();});
+        cameraButton(left,query);
+        if(str("role")!="floor")button(left,"Find receipt",[this]{findReceipt();});
+        auto *filters=row(left);auto *category=new QComboBox;category->addItem("All items");
+        category->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);category->setMinimumContentsLength(6);
+        filters->addWidget(category,1);
+        for(QJsonValue p:data["products"].toArray()){
+            auto c=p["category"].toString();
+            if(!c.isEmpty()&&category->findText(c)<0)category->addItem(c);
+        }
+        auto *count=new QLineEdit("1");count->setAccessibleName("Quantity");count->setMaximumWidth(65);filters->addWidget(count);
+        auto *list=new QListWidget;list->setViewMode(QListView::IconMode);list->setMovement(QListView::Static);
+        list->setResizeMode(QListView::Adjust);list->setWrapping(true);list->setWordWrap(true);
+        list->setSpacing(5);list->setIconSize(QSize(112,75));
+        list->setStyleSheet(QString("QListWidget{padding:0;background:transparent;border:none;min-height:%1px} QListWidget::item{padding:6px;background:").arg(width()<800?200:480)+
+            QString(dark()?"#282a24":"#fffefa")+";border:1px solid "+(dark()?"#babfb2":"#262823")+"} QListWidget::item:selected{background:#ffe137;color:#151613}");
+        left->addWidget(list);
+        auto *add=button(filters,"Add to cart",[=]{
+            if(list->currentItem())appendLine(list->currentItem()->data(Qt::UserRole).value<Obj>(),count->text().toDouble());
+            else notice("Select a product first.");
+        });
+        auto fill=[=]{
+            list->clear();
+            for(QJsonValue v:data["products"].toArray()){
+                Obj p=v.toObject();
+                if(category->currentIndex()&&text(p,"category")!=category->currentText())continue;
+                if(!(text(p,"name")+" "+text(p,"sku")+" "+text(p,"barcode")).contains(query->text().trimmed(),Qt::CaseInsensitive))continue;
+                auto *item=new QListWidgetItem(text(p,"name")+"\n"+money(p["price"].toDouble())+"  ·  "+qty(p),list);
+                item->setSizeHint(QSize(158,162));item->setData(Qt::UserRole,p);item->setToolTip(text(p,"name"));
+                auto path=text(p,"image");
+                if(!QRegularExpression("^/products/[0-9]+[.]jpg$").match(path).hasMatch())continue;
+                if(thumbnails.contains(path)){item->setIcon(thumbnails[path]);continue;}
+                QPersistentModelIndex pos(list->indexFromItem(item));
+                auto *holder=new QLabel(list);holder->hide();
+                QNetworkRequest req{QUrl(origin+path)};req.setTransferTimeout(8000);
+                req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
+                auto *reply=net.get(req);
+                connect(reply,&QNetworkReply::finished,holder,[=]{
+                    QPixmap pix;
+                    if(pos.isValid() && !reply->error() && pix.loadFromData(reply->readAll(),"JPG")){
+                        if(thumbnails.size()<100)thumbnails.insert(path,pix);
+                        list->item(pos.row())->setIcon(pix);
+                    }
+                    holder->deleteLater();
+                });
+                connect(reply,&QNetworkReply::finished,reply,&QObject::deleteLater);
+            }
+            if(list->count())list->setCurrentRow(0,QItemSelectionModel::NoUpdate);
+        };
+        fill();
+        connect(query,&QLineEdit::textChanged,list,fill);
+        connect(category,&QComboBox::currentIndexChanged,list,fill);
+        connect(query,&QLineEdit::returnPressed,add,&QPushButton::click);
+        connect(list,&QListWidget::itemClicked,add,[=]{add->click();});
+        if(cart.isEmpty())checkout({});else quoteCart(cart,coupon);
+    }
+    void checkout(Obj quote){
+        if(!cartArea)return;
+        if(auto *previous=cartArea->takeAt(0)){
+            if(auto *w=previous->widget()){w->hide();w->deleteLater();}
+            delete previous;
+        }
+        auto *panel=new QWidget;auto *layout=new QVBoxLayout(panel);layout->setContentsMargins(0,0,0,0);
+        cartArea->addWidget(panel);
+        auto *box=card(layout,"Current sale");
+        auto *phone=field(box,"Customer mobile",mobile,"Enter number for loyalty & receipt");
+        connect(phone,&QLineEdit::textChanged,this,[this](QString v){mobile=v;});
+        auto *customer=new QComboBox;customer->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        customer->addItem("Walk-in customer","");
+        for(QJsonValue c:data["customers"].toArray())customer->addItem(c["name"].toString()+" · "+c["phone"].toString(),c["id"].toString());
+        customer->setCurrentIndex(qMax(0,customer->findData(customerId)));box->addWidget(customer);
+        connect(customer,&QComboBox::activated,this,[=]{customerId=customer->currentData().toString();phone->clear();});
+        if(cart.isEmpty()){
+            label(box,"Your cart is empty");label(box,"Scan or select a product.","muted");
+            label(box,"Total   "+money(0),"amount");layout->addStretch();return;
+        }
+        int i=0;
+        for(QJsonValue line:quote["items"].toArray()){
+            int index=i++;
+            auto *r=row(box);
+            label(r,line["name"].toString()+" × "+number(line["qty"].toDouble())+" · "+money(line["total"].toDouble()));
+            button(r,"Remove",[=]{
+                Arr next=cart;next.removeAt(index);
+                if(next.isEmpty()){cart={};coupon.clear();checkout({});}else quoteCart(next,coupon);
+            });
+        }
+        auto *code=field(box,"Coupon",coupon);
+        button(box,"Apply coupon",[=]{quoteCart(cart,code->text().trimmed());});
+        label(box,"Tax   "+money(quote["tax"].toDouble()),"muted");
+        label(box,"Total   "+money(quote["total"].toDouble()),"amount");
+        auto *payment=new QComboBox;payment->addItems({"Cash","Card","UPI","Wallet","Store credit"});box->addWidget(payment);
+        auto *split=new QComboBox;split->addItems({"No split","Cash","Card","UPI","Wallet","Store credit"});box->addWidget(split);
+        auto *part=field(box,"Second payment (₹)","0");part->setEnabled(false);
+        connect(split,&QComboBox::currentIndexChanged,part,[=](int n){part->setEnabled(n>0);});
+        auto *confirm=new QCheckBox("I verified payment");box->addWidget(confirm);
+        auto id=uuid();
+        auto *complete=button(box,"Complete sale",[=]{
+            if(!confirm->isChecked()){notice("Verify payment before completing this sale.");return;}
+            if(code->text().trimmed()!=coupon){notice("Apply the coupon before completing this sale.");return;}
+            double amount=quote["total"].toDouble(),second=0;
+            if(split->currentIndex()){
+                bool ok=false;double n=part->text().toDouble(&ok);
+                second=std::round(n*100);
+                if(!ok||!std::isfinite(n)||n!=second/100||second<=0||second>=amount||split->currentText()==payment->currentText()){
+                    notice("Choose different tenders and check the second payment.");return;
+                }
+            }
+            Arr pay{Obj{{"method",payment->currentText()},{"amount",amount-second}}};
+            if(second>0)pay.append(Obj{{"method",split->currentText()},{"amount",second}});
+            Obj input{{"items",cart},{"payments",pay},{"coupon",coupon}};
+            if(!customerId.isEmpty())input["customer_id"]=customerId;
+            if(!mobile.trimmed().isEmpty())input["phone"]=mobile.trimmed();
+            submitSale(input,id);
+        },"primary");
+        complete->setShortcut(QKeySequence("F8"));
+        auto holdId=uuid();
+        button(box,"Hold cart",[=]{action("hold",{{"name","Cart "+QTime::currentTime().toString("HH:mm:ss")},{"items",cart}},holdId,"Cart held.");});
+        layout->addStretch();
+    }

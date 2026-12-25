@@ -1,0 +1,363 @@
+    QStringList screens() const {
+        QStringList entries;
+        for(QJsonValue core:packages)
+            for(auto id:strings(core["screens"]))
+                if(titles.contains(id)&&!entries.contains(id))entries<<id;
+        if(entries.contains("checkin")||entries.contains("sale")||entries.contains("pack"))entries<<"scanner";
+        entries<<"plan";
+        if(owner())entries<<"setup";
+        return entries;
+    }
+    int railWidth() const {
+        return width()<=970?180:width()<=1180?196:width()>=1500?246:225;
+    }
+    void workspaceMargins(){
+        int gap=width()<=760?16:width()<=1180?19:qBound(22,qRound(width()*0.024),40);
+        body->setContentsMargins(gap,width()<=760?21:width()<=1180?24:width()>=1500?36:30,gap,26);
+    }
+    void showPage(QString key) {
+        auto entries=screens();
+        if(key.isEmpty() && !entries.contains("home")){
+            if(str("role")=="gate")key="scanner";
+            else if(str("role")=="floor")key="scanner";
+            else if(entries.contains("inventory"))key="inventory";
+        }
+        page=entries.contains(key)?key:entries.contains("home")?"home":entries.first();
+        notice(feedback);feedback.clear();
+        auto *line=reset(false);
+        auto *rail=new QFrame;rail->setObjectName("side");
+        auto *navigation=new QScrollArea;
+        navigation->setWidgetResizable(true);
+        navigation->setFixedWidth(railWidth());
+        navigation->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        navigation->setWidget(rail);sidebar=navigation;
+        auto *v=new QVBoxLayout(rail);int gutter=width()<=1180?12:15;v->setContentsMargins(gutter,19,gutter,20);v->setSpacing(0);
+        line->addWidget(navigation);brand(v);v->addSpacing(22);
+        auto *tenant=button(v,fontMetrics().elidedText(str("name"),Qt::ElideRight,railWidth()-95)+"\n"+str("roleLabel"),[this]{showPage("plan");});
+        tenant->setIcon(glyph("store"));tenant->setIconSize(QSize(23,23));tenant->setMinimumHeight(55);tenant->setToolTip(str("name"));
+        auto nav=[&](QString entry){
+            if(!entries.contains(entry))return;
+            auto *b=button(v,titles[entry],[=]{showPage(entry);},entry==page?"active":"nav");
+            b->setIcon(glyph(entry));b->setIconSize(QSize(17,17));b->setFixedHeight(39);
+        };
+        v->addSpacing(23);label(v,"WORKSPACE","eyebrow");v->addSpacing(10);
+        for(QString id:{"home","sale","inventory","orders","events","customers"})nav(id);
+        v->addSpacing(24);label(v,"TOOLS","eyebrow");v->addSpacing(10);
+        for(QString id:{"bookings","bills","receipts","studio","scanner"})nav(id);
+        v->addStretch();v->addSpacing(12);
+        button(v,"Plan && add-ons",[this]{showPage("plan");},"nav")->setText("Plan && add-ons");
+        nav("settings");v->addSpacing(14);
+        label(v,str("operator"));label(v,str("roleLabel"),"muted");
+        auto *main=new QWidget;line->addWidget(main,1);
+        auto *canvas=new QVBoxLayout(main);canvas->setContentsMargins(0,0,0,0);canvas->setSpacing(0);
+        auto *bar=new QFrame;bar->setObjectName("top");bar->setFixedHeight(63);canvas->addWidget(bar);
+        auto *head=new QHBoxLayout(bar);head->setContentsMargins(width()<=760?10:25,0,width()<=760?10:25,0);
+        menu=new QComboBox;menu->setAccessibleName("Workspace navigation");
+        for(auto entry:entries)menu->addItem(titles[entry],entry);
+        menu->setMinimumContentsLength(6);menu->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        menu->setCurrentIndex(entries.indexOf(page));head->addWidget(menu,1);
+        connect(menu,&QComboBox::activated,this,[this](int i){
+            if(waiting)return;
+            auto key=menu->itemData(i).toString();if(key=="setup")step=resumeStep();showPage(key);
+        });
+        sidebar->setVisible(width()>760);menu->setVisible(width()<=760);
+        {
+            auto *caption=label(head,"Workspace    ›    "+titles[page],"muted");head->setStretchFactor(caption,1);
+            breadcrumb=caption;caption->setVisible(width()>760);
+            auto *search=new QLineEdit;search->setPlaceholderText("Search anything...");search->setFixedWidth(195);
+            searchBar=search;search->setVisible(width()>760);
+            search->addAction(glyph("search"),QLineEdit::LeadingPosition);head->addWidget(search);
+            connect(search,&QLineEdit::returnPressed,this,[=]{if(!waiting)globalSearch(search->text());});
+        }
+        auto tool=[&](QString name,QString title,Action fn){
+            auto *b=button(head,"",fn,"flat");b->setIcon(glyph(name));b->setAccessibleName(title);b->setToolTip(title);b->setFixedWidth(30);
+        };
+        tool("refresh","Refresh",[this]{sync();});
+        tool("theme","Toggle color theme",[this]{settings.setValue("dark",!dark());theme();showPage(page);});
+        tool("alerts","Notifications",[this]{alerts();});
+        tool("logout","Sign out",[this]{api("/logout",{{"logout",true}},[](QJsonValue){});});
+        section=new QScrollArea;section->setWidgetResizable(true);
+        section->setFrameShape(QFrame::NoFrame);
+        section->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        canvas->addWidget(section,1);
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+        QScroller::grabGesture(section->viewport(),QScroller::TouchGesture);
+#endif
+        auto *content=new QWidget;
+        body=new QVBoxLayout(content);body->setSpacing(17);
+        body->setSizeConstraint(QLayout::SetMinAndMaxSize);
+        workspaceMargins();
+        if(str("license")=="two-days"||str("license")=="last-day"){
+            auto *warn=card(body);
+            auto *r=width()<600?static_cast<QBoxLayout*>(warn):row(warn);
+            label(r,(str("license")=="last-day"?"Last day of your license":"Your license ends within two days")+QString("  ·  ")+date(str("expires")));
+            if(owner()&&page!="plan")button(r,"Review renewal",[this]{showPage("plan");},"primary");
+        }
+        auto *heading=width()<1050?static_cast<QBoxLayout*>(body):row(body);
+        auto *copy=new QVBoxLayout;copy->setSpacing(1);heading->addLayout(copy,width()<1050?0:1);
+        auto *title=label(copy,page=="home"?"Business overview":titles[page],"title");
+        int titleSize=width()<=950?42:qBound(40,qRound(width()*0.043),68);
+        title->setStyleSheet("font-size:"+number(titleSize)+"px");
+        QMap<QString,QString> subs{{"home","A real-time snapshot of your commerce operations."},{"inventory","Manage product pricing, stock levels and barcode labels."},{"receipts","Sales, cashier performance and register reconciliation."},{"settings","Manage your workspace preferences and team."},{"sale","F2 search · F8 checkout"}};
+        if(subs.contains(page))label(copy,subs[page],"muted");
+        actions=row(heading);
+        if(page=="home")overview();
+        else if(page=="plan")plans();
+        else if(page=="setup")setup();
+        else if(page=="putAway"||page=="receive")stock();
+        else if(page=="sale")sale();
+        else if(page=="inventory")inventory();
+        else if(page=="checkin"||page=="pack")scan();
+        else if(page=="google")google();
+        else if(page=="settings"||page=="studio"||page=="scanner"||page=="bookings"||page=="bills")toolsPage();
+        else records();
+        body->addStretch();
+        section->setWidget(content);
+        scroll->setWidget(shell->parentWidget());
+    }
+#include "overview.h"
+#include "inventory.h"
+    int resumeStep() const {
+        const int next=settings.value("setup/"+profile,0).toInt();
+        if(next>=0 && next<steps.size())return next;
+        auto skipped=settings.value("skipped/"+profile).toStringList();
+        for(int i=0;i<steps.size();++i)if(skipped.contains(steps[i]))return i;
+        return 0;
+    }
+    void setupLink(QBoxLayout *box){
+        bool unfinished=settings.value("setup/"+profile,0).toInt()<steps.size() ||
+            !settings.value("skipped/"+profile).toStringList().isEmpty();
+        button(box,unfinished?"Resume business setup":"Business setup",[this]{step=resumeStep();showPage("setup");});
+    }
+    void setup(){
+        if(step>=steps.size())step=0;
+        QString key=steps[step],pref="setup/"+profile;
+        QStringList labels{"Business name","Business address","Receipt footer"};
+        auto *box=card(body,"Step "+QString::number(step+1)+" of 3");
+        auto *value=field(box,labels[step],str(key));value->setMaxLength(step==0?80:180);
+        label(box,"Saving changes this field for the business. Skip keeps its current value.","muted");
+        auto advance=[=](bool skip){
+            auto missed=settings.value("skipped/"+profile).toStringList();
+            missed.removeAll(key);
+            if(skip)missed<<key;
+            settings.setValue("skipped/"+profile,missed);
+            auto completed=settings.value("completed/"+profile).toStringList();
+            if(!skip && !completed.contains(key))completed<<key;
+            settings.setValue("completed/"+profile,completed);
+            ++step;
+            while(step<steps.size() && completed.contains(steps[step]) && !missed.contains(steps[step]))++step;
+            settings.setValue(pref,step);
+            showPage(step>=steps.size()?"home":"setup");
+        };
+        button(box,"Save and continue",[=]{
+            QString input=value->text().trimmed();
+            if(input.isEmpty()){notice("Enter a value or choose Skip.");return;}
+            api("/native/setup",{{"field",key},{"value",input}},[=](QJsonValue){account[key]=input;advance(false);});
+        },"primary");
+        auto *buttons=row(box);
+        button(buttons,"Skip",[=]{advance(true);});
+        button(buttons,"Set up later",[=]{settings.setValue(pref,step);settings.setValue("defer/"+profile,true);showPage("home");});
+    }
+    void plans(){
+        auto *box=card(body,str("plan")+" plan");
+        label(box,str("expires").isEmpty()?"No scheduled expiry":"License ends "+date(str("expires")));
+        for(QJsonValue core:packages)label(box,core["title"].toString()+"   ·   Installed","muted");
+        auto limits=account["limits"].toObject();
+        for(auto key:limits.keys())if(limits[key].isDouble())label(box,key+"   ·   "+number(limits[key].toDouble())+" included");
+        button(box,"Account security",[this]{accountSecurity();});
+        button(box,"Check for approved packages",[this]{sync();});
+        if(owner()){
+            setupLink(box);
+            for(QJsonValue req:account["requests"].toArray())
+                label(box,req["request"].toString()+" · "+req["status"].toString(),"muted");
+            auto *request=card(body,"Change your plan");
+            label(request,"Requests go to the platform owner. Approved packages install automatically after verification.","muted");
+            auto *choice=new QComboBox;
+            choice->addItems({"Renew license","Change plan","Upgrade plan","Downgrade plan","Remove add-on","Retail & billing","Online orders","Events & ticketing","Google Workspace","Other add-on"});
+            request->addWidget(choice);
+            auto *details=field(request,"Additional details",{},"Plan, features or quantities");
+            button(request,"Send request",[=]{
+                QString info=choice->currentText();
+                if(!details->text().trimmed().isEmpty())info+=" · "+details->text().trimmed();
+                api("/native/request",{{"request",info}},[this](QJsonValue){
+                    feedback="Request sent. Your current plan is unchanged.";showPage("plan");
+                });
+            },"primary");
+        }
+        button(body,settings.value("dark",false).toBool()?"Use light theme":"Use dark theme",[this]{
+            settings.setValue("dark",!settings.value("dark",false).toBool());theme();showPage("plan");
+        });
+        label(body,"Lenlu BM  " BM_VERSION "   ·   Lenlu Groups","muted");
+    }
+    void google(){
+        auto *box=card(body,"Connected accounts");
+        api("/workspace",{},[=](QJsonValue result){
+            auto limit=result["limit"];
+            label(box,limit.isNull()?"No account limit":number(limit.toDouble())+" Google accounts allowed","muted");
+            for(QJsonValue a:result["accounts"].toArray()){
+                QString state=!a["allowed"].toBool()?"Paused":a["active"].toBool()?"Connected":"Pending";
+                label(box,a["label"].toString()+"   ·   "+state);
+                if(a["synced"].isString())label(box,"Last sync "+date(a["synced"].toString()),"muted");
+            }
+            if(result["accounts"].toArray().isEmpty())label(box,"No Google accounts connected.");
+            if(limit.isNull() || limit.toInt()>result["accounts"].toArray().size())googleSetup(box);
+        });
+    }
+#include "exports.h"
+    void records(){
+        if(page=="receipts"&&reportHeader())return;
+        auto *box=card(body);
+        auto *search=field(box,"Search",{},"Filter records");
+        auto *list=new QListWidget;list->setWordWrap(true);list->setMinimumHeight(340);box->addWidget(list);
+        list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        list->setResizeMode(QListView::Adjust);
+        list->setStyleSheet("QListWidget{padding:0} QListWidget::item{padding:6px}");
+        if(page=="receipts")button(actions,"Export CSV",[=]{exportSales(list);});
+        auto items=data[page=="receipts"?"sales":page].toArray();
+        for(QJsonValue v:items){
+            Obj o=v.toObject();
+            QString title,detail;
+            if(page=="receipts"){
+                if(QDateTime::fromString(text(o,"created_at"),Qt::ISODate).toLocalTime().date()<QDate::currentDate().addDays(1-reportDays))continue;
+                title=text(o,"reference")+"   ·   "+money(netTotal(o));
+                detail=date(text(o,"created_at"))+"   ·   "+text(o,"customer")+"   ·   "+text(o,"status")+"   ·   "+text(o,"channel");
+            }else if(page=="customers"){
+                title=text(o,"name")+"   ·   "+text(o,"phone");
+                detail=number(o["points"].toDouble())+" points   ·   Store credit "+money(o["wallet"].toDouble());
+            }else if(page=="orders"){
+                title=text(o,"reference")+"   ·   "+text(o,"status");
+                detail=text(o,"tracking")+"   ·   "+text(o,"customer");
+            }else{
+                if(o["deleted_at"].isString())continue;
+                title=text(o,"name");detail=date(text(o,"starts_at"))+"   ·   "+text(o,"venue");
+            }
+            if(width()<550){title.replace("   ·   ","\n");detail.replace("   ·   ","\n");}
+            auto *item=new QListWidgetItem(title+"\n"+detail,list);
+            item->setData(Qt::UserRole,o);
+        }
+        if(!list->count())list->addItem("No records yet.");
+        else button(box,page=="receipts"?"View receipt":page=="events"?"View event":
+                    page=="customers"?"View customer":"View order",[=]{
+            if(!list->currentItem()||list->currentItem()->isHidden()){notice("Select a record first.");return;}
+            auto item=list->currentItem()->data(Qt::UserRole).value<Obj>();
+            if(page=="receipts")receipt(item);
+            else if(page=="events")eventPass(item);
+            else recordDetails(item);
+        });
+        connect(search,&QLineEdit::textChanged,list,[=](QString term){
+            for(int i=0;i<list->count();i++)list->item(i)->setHidden(!list->item(i)->text().contains(term,Qt::CaseInsensitive));
+        });
+        if(page=="events")button(box,"Gate scanner",[this]{showPage("checkin");});
+        if(page=="orders")button(box,"Pack an order",[this]{showPage("pack");},"primary");
+        for(QJsonValue core:packages)
+            for(QJsonValue form:core["forms"].toArray())
+                if(form["parent"]==page)button(box,form["title"].toString(),[=]{packageForm(form.toObject());});
+    }
+
+#include "camera.h"
+#include "forms.h"
+#include "transactions.h"
+#include "account.h"
+
+    void action(QString kind,Obj input,QString id,QString success){
+        api("/action/"+kind,{{"actor",str("actor")},{"tenant",str("tenant")},{"id",id},{"input",input}},[=](QJsonValue result){
+            if(kind=="sale"||kind=="hold"){cart={};coupon.clear();mobile.clear();customerId.clear();}
+            if(kind=="resume")cart=result["items"].toArray();
+            feedback=success+" "+result["reference"].toString()+result["status"].toString();
+            sync();
+        });
+    }
+    QComboBox *productPicker(QBoxLayout *box){
+        auto *search=field(box,"Find product",{},"Name, barcode or SKU");
+        auto *picker=new QComboBox;picker->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        picker->setMinimumContentsLength(10);box->addWidget(picker);
+        auto fill=[=](QString term){
+            picker->clear();
+            for(QJsonValue item:data["products"].toArray()){
+                auto p=item.toObject();
+                auto display=text(p,"name")+" · "+text(p,"sku")+" · "+qty(p);
+                if((display+" "+text(p,"barcode")).contains(term.trimmed(),Qt::CaseInsensitive))
+                    picker->addItem(display,QVariant::fromValue(p));
+            }
+        };
+        fill({});connect(search,&QLineEdit::textChanged,picker,fill);
+        return picker;
+    }
+    QLineEdit *quantity(QBoxLayout *box){
+        auto *input=field(box,"Quantity","1");input->setInputMethodHints(Qt::ImhFormattedNumbersOnly);return input;
+    }
+    void stock(){
+        auto *box=card(body);
+        auto *picker=productPicker(box);
+        if(!productId.isEmpty()){
+            for(int i=0;i<picker->count();++i)if(picker->itemData(i).value<Obj>()["id"]==productId){picker->setCurrentIndex(i);break;}
+            productId.clear();
+        }
+        auto id=uuid();
+        if(page=="receive"){
+            auto *batch=field(box,"Batch or lot number");
+            auto *expiry=field(box,"Expiry date (optional)",{},"YYYY-MM-DD");
+            auto *count=quantity(box);
+            button(box,"Receive stock",[=]{
+                auto p=picker->currentData().value<Obj>();
+                if(!expiry->text().isEmpty()&&!QDate::fromString(expiry->text(),Qt::ISODate).isValid()){
+                    notice("Check the expiry date.");return;
+                }
+                action("receive",{{"product_id",p["id"]},{"quantity",count->text().toDouble()},
+                    {"batch",batch->text()},{"expiry",expiry->text()}},id,"Stock received.");
+            },"primary");return;
+        }
+        label(box,"Batch");
+        auto *batch=new QComboBox;batch->setMinimumContentsLength(8);batch->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);box->addWidget(batch);
+        auto *info=label(box,"Load batches for the selected product.","muted");
+        button(box,"Load batches",[=]{
+            auto p=picker->currentData().value<Obj>();if(p.isEmpty()){notice("Choose a product.");return;}
+            api("/lots/"+QUrl::toPercentEncoding(text(p,"id")),{},[=](QJsonValue result){
+                batch->clear();QStringList history;
+                for(QJsonValue item:result.toArray()){
+                    auto lot=item.toObject();double left=lot["quantity"].toDouble();
+                    for(QJsonValue b:lot["bins"].toArray()){
+                        left-=b["quantity"].toDouble();
+                        history<<text(lot,"batch")+" · "+b["location"].toString()+" · "+number(b["quantity"].toDouble());
+                    }
+                    if(left>0.0005)batch->addItem(text(lot,"batch")+" · "+number(left)+" pending",text(lot,"id"));
+                }
+                if(!batch->count())history<<"No stock awaiting put away.";
+                info->setText(history.isEmpty()?"No bins assigned yet":history.join("\n"));
+            });
+        });
+        connect(picker,&QComboBox::currentIndexChanged,batch,[=]{batch->clear();info->setText("Load batches for the selected product.");});
+        auto *bin=field(box,"Shelf or bin",{},"Aisle 2 · B4");bin->setMaxLength(60);
+        auto *count=quantity(box);
+        button(box,"Put away",[=]{
+            if(batch->currentIndex()<0){notice("Load and choose a batch first.");return;}
+            action("putAway",{{"product_id",picker->currentData().value<Obj>()["id"]},
+             {"lot",batch->currentData().toString()},{"location",bin->text()},{"quantity",count->text().toDouble()}},id,"Stock location saved.");
+        },"primary");
+    }
+#include "register.h"
+    void scan(){
+        const bool pack=page=="pack";
+        auto *box=card(body);
+        auto *first=field(box,pack?"Order tracking number":"Gate");
+        auto *second=field(box,pack?"Product barcode or SKU":"Ticket code");
+        second->setMaxLength(3000);cameraButton(box,second);
+        auto *event=new QComboBox;event->setMinimumContentsLength(8);
+        event->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        event->addItem("All assigned events","");
+        for(QJsonValue e:data["events"].toArray())
+            if(!e["deleted_at"].isString())event->addItem(e["name"].toString(),e["id"].toString());
+        box->addWidget(event);event->setVisible(!pack);
+        auto id=uuid();
+        button(box,pack?"Verify and pack one item":"Check in ticket",[=]{
+            auto code=second->text().trimmed();
+            if(pack){action("pack",{{"tracking",first->text().trimmed()},{"code",code}},id,"Item packed.");return;}
+            if(code.startsWith(origin+"/pass/"))code=code.mid(origin.size()+6);
+            action("checkin",{{"gate",first->text().trimmed()},{"token",code},
+                {"event_id",event->currentData().toString()}},id,"Ticket status · ");
+        },"primary");
+    }
+#ifdef BM_INTEGRATION_TEST
+#include "harness.h"
+#endif
+

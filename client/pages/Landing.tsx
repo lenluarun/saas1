@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { PlanFinder } from "./PlanFinder";
 import { ArrowUpRight, ArrowRight, Ticket, Store, Boxes, Check } from "lucide-react";
 import "./landing.css";
 
@@ -30,7 +31,7 @@ export function Landing({content,feature}:Props){
         <p>{content.intro||"Publish events, take UPI payments, manage stock and send GST invoices from one workspace."}</p>
         <div className="launch-actions">
           <a href="/signup" className="launch-button">Get started <ArrowUpRight size={19}/></a>
-          <a href="/pricing/custom" className="launch-button quote-link">Get custom pricing <ArrowRight size={18}/></a>
+          <a href="#custom-pricing" className="launch-button quote-link">Get custom pricing <ArrowRight size={18}/></a>
         </div>
         <a className="landing-events" href="/events">Looking for tickets? <b>Browse events ↗</b></a>
       </div>
@@ -56,12 +57,9 @@ export function Landing({content,feature}:Props){
       </div>
       <ul>{w.items.map(item=><li key={item}><Check size={17}/>{item}</li>)}</ul>
     </section>
-    <section className="launch-pricing">
-      <div><div className="launch-kicker"><i/>Custom pricing</div><h2>What does your business need?</h2>
-        <p>Choose your tools, team size and capacity. Build an itemized quote for just the features and quantities you select.</p>
-      </div>
-      <div><a href={"/pricing/custom?service="+w.service} className="launch-button">Build my plan <ArrowRight size={18}/></a>
-        <a href="/pricing">Compare monthly and yearly pricing →</a></div>
-    </section>
+    <div className="launch-calculator" id="custom-pricing">
+      <PlanFinder yearly={false} suggested={w.service}/>
+      <a href="/pricing">Compare monthly and yearly pricing →</a>
+    </div>
   </div>
 }
