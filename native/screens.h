@@ -131,32 +131,31 @@
     }
     void setup(){
         if(step>=steps.size())step=0;
-        QString key=steps[step],pref="setup/"+profile;
-        QStringList labels{"Business name","Business address","Receipt footer"};
-        auto *box=card(body,"Step "+QString::number(step+1)+" of 3");
+        QString key=steps[step];
+        QStringList labels{"Business name","Business address","Receipt footer","Tax registration number","Merchant UPI ID"};
+        auto *box=card(body,"Step "+QString::number(step+1)+" of "+number(steps.size()));
         auto *value=field(box,labels[step],str(key));value->setMaxLength(step==0?80:180);
         label(box,"Saving changes this field for the business. Skip keeps its current value.","muted");
-        auto advance=[=](bool skip){
-            auto missed=settings.value("skipped/"+profile).toStringList();
-            missed.removeAll(key);
-            if(skip)missed<<key;
-            settings.setValue("skipped/"+profile,missed);
-            auto completed=settings.value("completed/"+profile).toStringList();
-            if(!skip && !completed.contains(key))completed<<key;
-            settings.setValue("completed/"+profile,completed);
-            ++step;
-            while(step<steps.size() && completed.contains(steps[step]) && !missed.contains(steps[step]))++step;
-            settings.setValue(pref,step);
-            showPage(step>=steps.size()?"home":"setup");
+        auto advance=[=](QString action){
+            Obj payload{{"field",key},{"action",action}};
+            if(action=="save"){
+                auto input=value->text().trimmed();
+                if(input.isEmpty()){notice("Enter a value or choose Skip.");return;}
+                payload["value"]=input;
+            }
+            api("/native/setup",payload,[=](QJsonValue result){
+                if(action=="save")account[key]=payload["value"];
+                auto progress=result["setup"].toObject();
+                if(progress.isEmpty()){notice("Update the workspace server to synchronize setup.");return;}
+                account["setup"]=progress;restoreSetup(progress);
+                step=settings.value("setup/"+profile).toInt();
+                showPage(action=="defer" || step>=steps.size()?"home":"setup");
+            });
         };
-        button(box,"Save and continue",[=]{
-            QString input=value->text().trimmed();
-            if(input.isEmpty()){notice("Enter a value or choose Skip.");return;}
-            api("/native/setup",{{"field",key},{"value",input}},[=](QJsonValue){account[key]=input;advance(false);});
-        },"primary");
+        button(box,"Save and continue",[=]{advance("save");},"primary");
         auto *buttons=row(box);
-        button(buttons,"Skip",[=]{advance(true);});
-        button(buttons,"Set up later",[=]{settings.setValue(pref,step);settings.setValue("defer/"+profile,true);showPage("home");});
+        button(buttons,"Skip",[=]{advance("skip");});
+        button(buttons,"Set up later",[=]{advance("defer");});
     }
     void plans(){
         auto *box=card(body,str("plan")+" plan");
@@ -348,14 +347,12 @@
         for(QJsonValue e:data["events"].toArray())
             if(!e["deleted_at"].isString())event->addItem(e["name"].toString(),e["id"].toString());
         box->addWidget(event);event->setVisible(!pack);
+        if(!pack){gateControls(box,first,second,event);return;}
         auto id=uuid();
-        button(box,pack?"Verify and pack one item":"Check in ticket",[=]{
-            auto code=second->text().trimmed();
-            if(pack){action("pack",{{"tracking",first->text().trimmed()},{"code",code}},id,"Item packed.");return;}
-            if(code.startsWith(origin+"/pass/"))code=code.mid(origin.size()+6);
-            action("checkin",{{"gate",first->text().trimmed()},{"token",code},
-                {"event_id",event->currentData().toString()}},id,"Ticket status · ");
+        auto *submit=button(box,"Verify and pack one item",[=]{
+            action("pack",{{"tracking",first->text().trimmed()},{"code",second->text().trimmed()}},id,"Item packed.");
         },"primary");
+        connect(second,&QLineEdit::returnPressed,submit,&QPushButton::click);
     }
 #ifdef BM_INTEGRATION_TEST
 #include "harness.h"

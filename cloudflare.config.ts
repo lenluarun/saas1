@@ -7,7 +7,7 @@ import {
 const name = "lenlu-bm";
 const assets = {
   notFoundHandling: "single-page-application" as const,
-  runWorkerFirst: ["/api/*", "/webhooks/*", "/health/*", "/media/*"],
+  runWorkerFirst: ["/api/*", "/webhooks/*", "/health/*", "/media/*", "/native/releases.json", "/native/windows/*"],
 };
 const compatibilityDate = "2026-11-01";
 export default defineConfig(({ mode, isPreview }) => ({

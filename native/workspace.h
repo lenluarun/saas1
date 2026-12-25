@@ -34,7 +34,7 @@ class Workspace final : public QWidget {
     QString productId,channel,coupon,mobile,customerId;
     QPointer<QVBoxLayout> cartArea;
     QHash<QString,QPixmap> thumbnails;
-    const QStringList steps{"name","address","footer"};
+    const QStringList steps{"name","address","footer","taxId","upi"};
     const QMap<QString,QString> titles{
         {"home","Overview"},{"sale","Point of sale"},{"inventory","Inventory"},
         {"putAway","Put away"},{"receive","Receive stock"},{"orders","Orders"},
@@ -98,7 +98,7 @@ class Workspace final : public QWidget {
                 if(failed){failed(status,error);return;}
                 if(!status && reply->error()!=QNetworkReply::SslHandshakeFailedError && !profile.isEmpty() &&
                    (path=="/native/manifest" || (background&&path=="/data")) && !data.isEmpty() && !packages.isEmpty()){
-                    disconnected=true;notice("Offline · Cash sales will sync after reconnecting.");return;
+                    disconnected=true;notice("Offline · Saved transactions will sync after reconnecting.");return;
                 }
                 if(path.startsWith("/native/packages/") || path=="/data" || path=="/native/manifest")
                     signedOut(error);
@@ -112,6 +112,7 @@ class Workspace final : public QWidget {
         });
     }
     void signedOut(QString why={}) {
+        forgetKey();passLists.clear();gateEvent.clear();gateName.clear();gateConflicts.clear();
         disconnected=false; rejected.clear(); refresh.stop(); deadline.stop(); checkedSetup=false; unmount();
         net.setCookieJar(new QNetworkCookieJar(&net));
         account={}; packages={}; data={}; cart={}; page.clear(); profile.clear();
@@ -258,8 +259,23 @@ class Workspace final : public QWidget {
         scroll->setWidget(shell->parentWidget());
     }
 #include "offline.h"
+#include "gate.h"
+    void restoreSetup(Obj progress){
+        if(progress.isEmpty())return;
+        QStringList missed,completed;
+        for(auto key:steps){
+            if(progress[key]=="skip")missed<<key;
+            if(progress[key]=="save")completed<<key;
+        }
+        settings.setValue("skipped/"+profile,missed);
+        settings.setValue("completed/"+profile,completed);
+        settings.setValue("defer/"+profile,progress["deferred"].toBool());
+        auto next=steps.indexOf(text(progress,"next"));
+        settings.setValue("setup/"+profile,int(next<0?steps.size():next));
+        settings.sync();
+    }
     void sync(bool automatic=false) {
-        if(!automatic)rejected.clear();
+        if(!automatic){rejected.clear();gateConflicts.clear();}
         api("/native/manifest",{},[=](QJsonValue answer){
             Obj next=answer.toObject();
             if(next["schema"]!=1 || next["license"]=="expired" || !next["packages"].isArray()){
@@ -267,6 +283,11 @@ class Workspace final : public QWidget {
             }
             auto identity=next["tenant"].toString()+"/"+next["actor"].toString();
             if(!profile.isEmpty()&&profile!=identity){ signedOut("Workspace changed. Sign in again.");return; }
+            auto key=QByteArray::fromHex(next.take("journalKey").toString().toLatin1());
+            if(key!=journalKey){forgetKey();journalKey=key;}
+            if(account["assignedEvent"]!=next["assignedEvent"] || account["packages"]!=next["packages"]){
+                passLists.clear();gateEvent.clear();gateName.clear();gateConflicts.clear();
+            }
             bool recovered=disconnected;
             disconnected=false;
             auto old=account;
@@ -274,7 +295,7 @@ class Workspace final : public QWidget {
             account=next;
             next.remove("now");
             if(automatic && old==next && !recovered){
-                if(screens().contains("sale")&&!pendingSales().isEmpty()){replaySale();return;}
+                replayPending();if(waiting)return;
                 if(page=="home"&&section)api("/data",{},[this](QJsonValue result){
                     if(result["tenant"]["id"]!=str("tenant")||result["user"]["id"]!=str("actor")){
                         signedOut("Workspace changed. Please sign in.");return;
@@ -291,6 +312,7 @@ class Workspace final : public QWidget {
                 return;
             }
             profile=identity;
+            if(owner())restoreSetup(account["setup"].toObject());
             deadline.stop();
             qint64 ms=QDateTime::fromString(str("now"),Qt::ISODate).msecsTo(QDateTime::fromString(str("expires"),Qt::ISODate));
             if(!str("expires").isEmpty())
@@ -331,7 +353,7 @@ class Workspace final : public QWidget {
                     if(step<steps.size() && !settings.value("defer/"+profile,false).toBool())page="setup";
                 }
                 showPage(page);
-                if(screens().contains("sale")&&!pendingSales().isEmpty())replaySale();
+                replayPending();
             });return;
         }
         const auto entry=list.at(index).toObject();
@@ -404,7 +426,7 @@ protected:
             QTimer::singleShot(0,this,[this,key=page]{ if(page==key&&sidebar&&!waiting)showPage(key); });
     }
 public:
-    ~Workspace() override {unmount();}
+    ~Workspace() override {forgetKey();unmount();}
     Workspace(){
         setObjectName("window");setWindowTitle("Lenlu BM");
         root->setContentsMargins(0,0,0,0);root->setSpacing(0);

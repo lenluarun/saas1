@@ -139,11 +139,17 @@
             auto *box=card(body,"Receipt studio");
             auto invoice=brand["invoice"].toObject();
             auto *legal=field(box,"Legal name",text(invoice,"legal"));
+            auto *cin=field(box,"CIN",text(invoice,"cin"));cin->setMaxLength(45);
+            auto *fssai=field(box,"FSSAI",text(invoice,"fssai"));fssai->setMaxLength(45);
             auto *place=field(box,"Place of supply",text(invoice,"place"));
+            auto *store=field(box,"Store code",text(invoice,"store"));store->setMaxLength(40);
+            auto *pos=field(box,"POS ID",text(invoice,"pos"));pos->setMaxLength(40);
             auto *support=field(box,"Support",text(invoice,"support"));
             auto *terms=field(box,"Terms",text(invoice,"terms"));terms->setMaxLength(700);terms->setText(text(invoice,"terms"));
             if(!invoice.contains("fields"))invoice["fields"]=account["invoiceFields"];
             button(box,"Save receipt",[=]()mutable{
+                invoice["cin"]=cin->text();invoice["fssai"]=fssai->text();
+                invoice["store"]=store->text();invoice["pos"]=pos->text();
                 invoice["legal"]=legal->text();invoice["place"]=place->text();
                 invoice["support"]=support->text();invoice["terms"]=terms->text();brand["invoice"]=invoice;
                 saveBrand(str("name"),brand);

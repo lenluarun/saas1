@@ -3,23 +3,34 @@ set(BM_RELEASE_VERSION "1.0.0" CACHE STRING "Lenlu BM release version")
 if(NOT BM_RELEASE_VERSION MATCHES "^[1-9][0-9]*[.][0-9][.][0-9]$")
   message(FATAL_ERROR "Expected y.x.n with one digit each for x and n")
 endif()
-project(LenluBM VERSION ${BM_RELEASE_VERSION} LANGUAGES CXX)
+project(LenluBM VERSION ${BM_RELEASE_VERSION} LANGUAGES C CXX)
 math(EXPR BM_BUILD_NUMBER "${PROJECT_VERSION_MAJOR} * 100 + ${PROJECT_VERSION_MINOR} * 10 + ${PROJECT_VERSION_PATCH}")
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Network Svg Multimedia)
 include(FetchContent)
+if(POLICY CMP0135)
+  cmake_policy(SET CMP0135 NEW)
+endif()
 set(ZXING_EXAMPLES OFF CACHE BOOL "")
 set(ZXING_WRITERS OFF CACHE STRING "")
 set(BUILD_SHARED_LIBS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 FetchContent_Declare(zxing
-    GIT_REPOSITORY https://github.com/zxing-cpp/zxing-cpp.git
-    GIT_TAG d6068bcebeb8fd9f0d35a99b00d202be86a14dbe)
+    URL https://codeload.github.com/zxing-cpp/zxing-cpp/tar.gz/d6068bcebeb8fd9f0d35a99b00d202be86a14dbe
+    URL_HASH SHA256=67a58db28ba01234f9692d89f1c7c67cf4cb1cbc6d3c3784352951cdabee5847)
+FetchContent_Declare(monocypher
+    URL https://codeload.github.com/LoupVaillant/Monocypher/tar.gz/0d85f98c9d9b0227e42cf795cb527dff372b40a4
+    URL_HASH SHA256=7339f8a4729d5339ad6df61ba11937f8d5d163ba5a49edf5fdf3d8717b73d1a9)
+FetchContent_MakeAvailable(monocypher)
 FetchContent_MakeAvailable(zxing)
 qt_standard_project_setup()
-qt_add_executable(LenluBM main.cpp)
+qt_add_executable(LenluBM main.cpp ${monocypher_SOURCE_DIR}/src/monocypher.c)
+target_include_directories(LenluBM PRIVATE ${monocypher_SOURCE_DIR}/src)
 target_link_libraries(LenluBM PRIVATE Qt6::Widgets Qt6::Network Qt6::Svg Qt6::Multimedia ZXing::ZXing)
+if(WIN32)
+  target_link_libraries(LenluBM PRIVATE winspool)
+endif()
 if(IOS)
   # Use AVFoundation for the native camera. The static Qt SDK's default
   # FFmpeg plugin requires external libav archives that aren't in the kit.

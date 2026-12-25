@@ -39,6 +39,17 @@
         auto *formats=row(box);
         button(formats,"Save PDF",[=]{exportReceipt(sale,paper->currentText(),false);});
         button(formats,"ESC/POS",[=]{exportReceipt(sale,paper->currentText(),true);});
+#ifdef Q_OS_WIN
+        auto *queues=new QComboBox;
+        queues->setAccessibleName("ESC/POS printer");
+        queues->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        queues->addItem("Select an ESC/POS printer");
+        queues->addItems(thermalQueues());box->addWidget(queues);
+        button(box,"Print thermal receipt",[=]{
+            if(!queues->currentIndex()){notice("Choose a compatible Windows printer.");return;}
+            exportReceipt(sale,paper->currentText(),true,queues->currentText());
+        });
+#endif
         copyLink(box,"Copy receipt link","receipt",id,"/r/");
         for(QString channel:{"Email","WhatsApp"}){
             if(!data.value("integrations")[channel].toBool())continue;

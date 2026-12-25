@@ -1,3 +1,4 @@
+import { nativeFeed } from "./native-feed";
 import { bookingUpgrade, upgradeBookings } from "../deploy/booking-upgrade";
 import { DurableObject } from "cloudflare:workers";
 import { handleAsNodeRequest } from "cloudflare:node";
@@ -126,6 +127,8 @@ const startupDeadlines = new Map([
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/native/releases.json" || url.pathname.startsWith("/native/windows/"))
+      return nativeFeed(request);
     if (url.pathname.startsWith("/media/")) {
       if (!env.MEDIA) return new Response(null, { status: 404 });
       const key = url.pathname.slice(7);

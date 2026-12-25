@@ -721,7 +721,9 @@ app.post("/api/verify-ticket", async (req, res) => {
   const { user, tenant } = ctx(res);
   allow(user, ["owner", "manager", "gate"]);
   if (!tenant.features.events) throw Error("Feature disabled");
-  const event_id = z.string().min(1).max(250).parse(req.body.event_id);
+  const event_id = req.get("X-BM-Client") === "native" && req.body.event_id === ""
+    ? user.event_id
+    : z.string().min(1).max(250).parse(req.body.event_id);
   res
     .set("Cache-Control", "no-store")
     .json(
@@ -748,7 +750,7 @@ app.get("/api/passlist/:event", async (req, res) => {
       "id holder digest shortHash tier admit used_at gate",
     ),
   );
-  res.json(rows);
+  res.set("Cache-Control", "private, no-store").json(rows);
 });
 app.get("/api/tokens/:type/:id", async (req, res) => {
   const { user, tenant } = ctx(res);

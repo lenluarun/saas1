@@ -87,12 +87,17 @@ jobs:
           if ($LASTEXITCODE) {throw 'Configuration failed'}
           cmake --build build --parallel 3
           if ($LASTEXITCODE) {throw 'Build failed'}
-          ./native/installer/package.ps1 -Build "$PWD/build" -Ogd bundled -Output "$PWD/out"
-          ./native/installer/check.ps1 -Bundle "$PWD/out/bundle"
+      - name: Package and test Windows installation and recovery
+        env:
+          BM_WINDOWS_PFX: ${{ secrets.BM_WINDOWS_PFX }}
+          BM_WINDOWS_PASSWORD: ${{ secrets.BM_WINDOWS_PASSWORD }}
+        run: |
+          $env:PATH="C:\Qt\Tools\mingw1310_64\bin;C:\Qt\6.8.3\mingw_64\bin;$env:PATH"
+          ./native/installer/build-windows.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: native-windows
-          path: out/Lenlu-BM-Windows-x64.zip
+          path: out/Lenlu-BM-Windows-*.zip
           if-no-files-found: error
 
   android:
@@ -134,10 +139,19 @@ jobs:
           cp build/outputs/apk/release/*-unsigned.apk ../../out/Lenlu-BM-arm64-unsigned.apk
           cp build/outputs/bundle/release/*.aab ../../out/Lenlu-BM-arm64-unsigned.aab
           for file in ../../out/*; do unzip -tq "$file"; done
+      - name: Sign Android packages when the upload key is configured
+        env:
+          BM_ANDROID_KEYSTORE: ${{ secrets.BM_ANDROID_KEYSTORE }}
+          BM_ANDROID_ALIAS: ${{ secrets.BM_ANDROID_ALIAS }}
+          BM_STORE_PASSWORD: ${{ secrets.BM_STORE_PASSWORD }}
+          BM_KEY_PASSWORD: ${{ secrets.BM_KEY_PASSWORD }}
+        run: bash native/sign-android.sh
       - uses: actions/upload-artifact@v4
         with:
           name: native-android
-          path: out/*
+          path: |
+            out/*.apk
+            out/*.aab
           if-no-files-found: error
 
   ios:

@@ -26,6 +26,38 @@ try {
         try {
             $env:PATH = "$env:WINDIR\System32;$env:WINDIR"
             Test-BmRuntime $stage $version $publisher
+            # Exercise the actual deployment and shortcut functions in a
+            # disposable installation without touching the operator's Start menu.
+            $sandbox = Join-Path $stage 'lifecycle'
+            function Get-BmHome { return $sandbox }
+            function Get-BmLink { Join-Path $sandbox 'Test.lnk' }
+            $shell = New-Object -ComObject WScript.Shell
+            $archive = Join-Path $Bundle 'runtime.zip'
+            $first = Install-BmRuntime $archive $hash $version $publisher
+            $first = @($first)[-1]
+            $second = Install-BmRuntime $archive $hash $version $publisher
+            $second = @($second)[-1]
+            if ($first -eq $second -or $shell.CreateShortcut((Get-BmLink)).TargetPath -ne $second) {
+                throw 'Failed to activate the repaired runtime'
+            }
+            $backup = Join-Path $sandbox 'previous.lnk'
+            if ($shell.CreateShortcut($backup).TargetPath -ne $first) { throw 'Missing recovery target' }
+            $bad = Join-Path $sandbox 'interrupted.zip'
+            [IO.File]::WriteAllBytes($bad,[byte[]](80,75))
+            try {
+                $null = Install-BmRuntime $bad $hash $version $publisher
+                throw 'Incomplete package accepted'
+            } catch {
+                if ($_.Exception.Message -ne 'Package integrity check failed.') { throw }
+            }
+            if ($shell.CreateShortcut((Get-BmLink)).TargetPath -ne $second) { throw 'Damaged current install' }
+            Test-BmRuntime (Split-Path $first) $version $publisher
+            Set-BmShortcut (Split-Path $first)
+            if ($shell.CreateShortcut((Get-BmLink)).TargetPath -ne $first) { throw 'Recovery failed' }
+            Remove-BmRuntime
+            foreach ($item in $first,$second,$backup,(Get-BmLink)) {
+                if (Test-Path -LiteralPath $item) { throw 'Uninstall left managed files' }
+            }
         } finally { $env:PATH = $originalPath }
     }
 } finally {

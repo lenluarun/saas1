@@ -28,7 +28,7 @@ inline void checkUpdates(QWidget *parent, const QString &base) {
         if(!QFileInfo::exists(helper))return;
         QProcess worker;
         worker.setProgram(qEnvironmentVariable("SystemRoot")+"/System32/WindowsPowerShell/v1.0/powershell.exe");
-        worker.setArguments({"-NoProfile","-NonInteractive","-WindowStyle","Hidden","-File",QDir::toNativeSeparators(helper),
+        worker.setArguments({"-NoProfile","-NonInteractive","-ExecutionPolicy","AllSigned","-WindowStyle","Hidden","-File",QDir::toNativeSeparators(helper),
              "-Current",BM_VERSION,"-WaitFor",QString::number(QCoreApplication::applicationPid())});
         worker.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args){args->flags |= 0x08000000;});
         worker.startDetached();

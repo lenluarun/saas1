@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
-import { mkdirSync, mkdtempSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import express from "express";
 import QRCode from "qrcode";
@@ -54,12 +54,32 @@ try {
   const cookie=admin.headers.get("set-cookie")!.split(";")[0];
   console.log("Screens", cwd);
   await QRCode.toFile(resolve(cwd,"scanner-test.png"),"Lenlu BM camera check", {width:360});
-  const program = spawn(resolve(process.argv[2]), ["-platform", "offscreen"], {
+  const launch = (resume = false) => spawn(resolve(process.argv[2]), ["-platform", "offscreen"], {
     cwd,
     windowsHide: true,
-    env: { ...process.env, BM_TEST_PASSWORD: password },
+    env: { ...process.env, BM_TEST_PASSWORD: password, ...(resume ? { BM_TEST_RESUME: "1" } : {}) },
   });
-  program.stderr.on("data", (line) => console.log(String(line).slice(0, 220)));
+  const run = async (resume = false) => {
+    const program = launch(resume);
+    program.stderr.on("data", line => {
+      if (!String(line).includes("propagateSizeHints")) console.log(String(line).slice(0, 220));
+    });
+    const [exit] = await once(program, "exit");
+    return exit;
+  };
+  assert.equal(await run(), 42);
+  const journal = resolve(cwd, "outbox");
+  const files = readdirSync(journal, {recursive:true}).map(String).filter(f => f.endsWith(".bm"));
+  assert.equal(files.length, 1);
+  const encrypted = readFileSync(resolve(journal, files[0]));
+  assert.equal(encrypted.subarray(0,4).toString(), "BM01");
+  assert.ok(!encrypted.includes("product_id") && !encrypted.includes("payments"));
+  assert.equal(await db.collection("sales").countDocuments(), 1);
+  // Also verify that setup restores from the server on a fresh device profile.
+  const config = resolve(cwd, "Lenlu Groups");
+  for (const f of readdirSync(config)) {
+    if (f.endsWith(".ini")) writeFileSync(resolve(config,f),"");
+  }
   let approved = false, reviewing = false;
   const timer = setInterval(async () => {
     if(reviewing) return;
@@ -77,13 +97,37 @@ try {
         }),
       });
       approved=response.ok;
-      if(!approved)console.error(await response.text());
+      if(!approved)throw Error(await response.text());
+      const shopCookie = signup.headers.get("set-cookie")!.split(";")[0];
+      async function issue(kind: string, input: object) {
+        const r = await fetch("http://127.0.0.1:37127/api/action/"+kind, {
+          method:"POST", headers:{cookie:shopCookie,"content-type":"application/json"},
+          body:JSON.stringify({tenant:note!.workspaceRequest.tenant,actor:note!.workspaceRequest.actor,id:randomUUID(),input}),
+        });
+        const result = await r.json();
+        assert.equal(r.status,200,result.error);
+        return result;
+      }
+      const event = await issue("event",{
+        name:"Live entry",venue:"North",starts_at:new Date(Date.now()-60000),
+        ends_at:new Date(Date.now()+3600000),tiers:[{name:"Group",group:2,capacity:6,price:0}],
+      });
+      const pass = await issue("issue",{event_id:event.id,tier:"Group",holder:"Gate test"});
+      writeFileSync(resolve(cwd,"entry-code"),pass.number);
     } finally { reviewing=false; }
   },100);
-  const [exit] = await once(program, "exit");
+  const exit = await run(true);
   clearInterval(timer);
   assert.equal(exit, 0);
   assert.ok(approved);
+  assert.equal(await db.collection("tickets").countDocuments({ gate: "North", reported_at: { $type: "date" } }),1);
+  assert.equal(await db.collection("operations").countDocuments({kind:"checkin"}),1);
+  const exported = readdirSync(cwd);
+  const getFile = (part:string) => readFileSync(resolve(cwd,exported.find(x => x.includes(part))!));
+  assert.ok(getFile(".pdf").subarray(0,5).equals(Buffer.from("%PDF-")));
+  assert.deepEqual([...getFile(".bin").subarray(-3)],[29,86,0]);
+  assert.match(getFile("z-report").toString(), /"10.00","10.00","0.00"/);
+  assert.match(getFile("hsn-summary").toString(), /"10.00"/);
   assert.equal(await db.collection("sales").countDocuments(), 2);
   assert.equal(await db.collection("sales").countDocuments({status:"Refunded"}), 1);
   assert.equal(
@@ -91,7 +135,7 @@ try {
     1,
   );
   console.log(
-    "Native UI passed login, setup, inventory, checkout, refund, offline cash sync, plan request, approval sync, compact layout and logout.",
+    "Native UI passed login, setup, inventory, checkout, refund, encrypted restart recovery, offline gate sync, report exports, plan request, approval sync, compact layout and logout.",
   );
 } finally {
   server.close();

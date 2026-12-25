@@ -46,3 +46,26 @@ test("failed runs and interrupted drafts do not allocate native versions", async
   assert.equal(nextRelease(releases, sha), "2.0.0");
   assert.throws(() => nextRelease(releases, ""));
 });
+
+test("the Windows update feed excludes drafts, previews and unverified uploads", async () => {
+  const { windowsUpdate } = await import("../shared/nativeFeed");
+  const sha256 = "a".repeat(64);
+  const asset = {
+    name: "Lenlu-BM-Windows-runtime.zip",
+    state: "uploaded",
+    digest: "sha256:" + sha256,
+  };
+  const release = { tag_name: "v1.9.9", draft: false, assets: [asset] };
+  const rejected = [
+    { ...release, draft: true },
+    { ...release, tag_name: "v2.0.0/other" },
+    { ...release, assets: [{ ...asset, name: "Lenlu-BM-Windows-x64.zip" }] },
+    { ...release, assets: [{ ...asset, digest: "" }] },
+    { ...release, assets: [{ ...asset, state: "starter" }] },
+  ];
+  assert.deepEqual(windowsUpdate(rejected), {});
+  assert.deepEqual(
+    windowsUpdate([...rejected, { ...release, tag_name: "v2.0.0" }, release]),
+    { windows: { version: "2.0.0", sha256 } },
+  );
+});
