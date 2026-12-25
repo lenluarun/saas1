@@ -60,7 +60,7 @@ class Workspace final : public QWidget {
         scroll->setEnabled(!value);
     }
 
-    void api(QString path, Obj post, Callback done, bool background=false) {
+    void api(QString path, Obj post, Callback done, bool background=false, std::function<void(int,QString)> failed={}) {
         if(waiting) return;
         QNetworkRequest request{QUrl(origin+"/api"+path)};
         request.setTransferTimeout(20000);
@@ -84,6 +84,7 @@ class Workspace final : public QWidget {
                 notice("License expired. Verify your credentials to request renewal.");return;
             }
             if(status==401 || (status==403 && path!="/login")){
+                if(failed)failed(status,obj["error"].toString());
                 signedOut(obj["error"].toString("Access changed. Sign in again.")); return;
             }
             if(path.startsWith("/native/resources/")){
@@ -94,6 +95,11 @@ class Workspace final : public QWidget {
             }
             if(status!=200 || reply->error() || result.isNull()){
                 QString error=obj["error"].toString("Unable to connect. Check your connection and try again.");
+                if(failed){failed(status,error);return;}
+                if(!status && reply->error()!=QNetworkReply::SslHandshakeFailedError && !profile.isEmpty() &&
+                   (path=="/native/manifest" || (background&&path=="/data")) && !data.isEmpty() && !packages.isEmpty()){
+                    disconnected=true;notice("Offline · Cash sales will sync after reconnecting.");return;
+                }
                 if(path.startsWith("/native/packages/") || path=="/data" || path=="/native/manifest")
                     signedOut(error);
                 else notice(error);
@@ -106,7 +112,7 @@ class Workspace final : public QWidget {
         });
     }
     void signedOut(QString why={}) {
-        refresh.stop(); deadline.stop(); checkedSetup=false; unmount();
+        disconnected=false; rejected.clear(); refresh.stop(); deadline.stop(); checkedSetup=false; unmount();
         net.setCookieJar(new QNetworkCookieJar(&net));
         account={}; packages={}; data={}; cart={}; page.clear(); profile.clear();
         feedback.clear(); renewEmail.clear();coupon.clear();mobile.clear();customerId.clear();channel.clear();thumbnails.clear();productId.clear();inventoryTerm.clear();inventoryOffset=0;lowOnly=false;
@@ -251,7 +257,9 @@ class Workspace final : public QWidget {
         publisher->addStretch();
         scroll->setWidget(shell->parentWidget());
     }
+#include "offline.h"
     void sync(bool automatic=false) {
+        if(!automatic)rejected.clear();
         api("/native/manifest",{},[=](QJsonValue answer){
             Obj next=answer.toObject();
             if(next["schema"]!=1 || next["license"]=="expired" || !next["packages"].isArray()){
@@ -259,11 +267,14 @@ class Workspace final : public QWidget {
             }
             auto identity=next["tenant"].toString()+"/"+next["actor"].toString();
             if(!profile.isEmpty()&&profile!=identity){ signedOut("Workspace changed. Sign in again.");return; }
+            bool recovered=disconnected;
+            disconnected=false;
             auto old=account;
             old.remove("now");
             account=next;
             next.remove("now");
-            if(automatic && old==next){
+            if(automatic && old==next && !recovered){
+                if(screens().contains("sale")&&!pendingSales().isEmpty()){replaySale();return;}
                 if(page=="home"&&section)api("/data",{},[this](QJsonValue result){
                     if(result["tenant"]["id"]!=str("tenant")||result["user"]["id"]!=str("actor")){
                         signedOut("Workspace changed. Please sign in.");return;
@@ -320,6 +331,7 @@ class Workspace final : public QWidget {
                     if(step<steps.size() && !settings.value("defer/"+profile,false).toBool())page="setup";
                 }
                 showPage(page);
+                if(screens().contains("sale")&&!pendingSales().isEmpty())replaySale();
             });return;
         }
         const auto entry=list.at(index).toObject();
@@ -380,11 +392,14 @@ class Workspace final : public QWidget {
 protected:
     void resizeEvent(QResizeEvent *event) override {
         QWidget::resizeEvent(event);
-        if(sidebar)sidebar->setVisible(width()>=800);
-        if(menu)menu->setVisible(width()<800);
-        if(searchBar)searchBar->setVisible(width()>=800);
-        if(breadcrumb)breadcrumb->setVisible(width()>=800);
-        if(body && sidebar)body->setContentsMargins(width()<800?14:30,22,width()<800?14:30,22);
+        if(sidebar){
+            sidebar->setFixedWidth(railWidth());
+            sidebar->setVisible(width()>760);
+        }
+        if(menu)menu->setVisible(width()<=760);
+        if(searchBar)searchBar->setVisible(width()>760);
+        if(breadcrumb)breadcrumb->setVisible(width()>760);
+        if(body && sidebar)workspaceMargins();
         if((page=="home"||page=="inventory"||page=="sale") && sidebar && !waiting && event->oldSize().width()!=width())
             QTimer::singleShot(0,this,[this,key=page]{ if(page==key&&sidebar&&!waiting)showPage(key); });
     }

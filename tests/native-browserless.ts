@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, existsSync } from "node:fs";
 import assert from "node:assert/strict";
 import express from "express";
 import QRCode from "qrcode";
@@ -15,7 +15,15 @@ Object.assign(process.env, {
 const { app } = await import("../server/index");
 app.use(express.static("public"));
 const { db, client } = (await import("../server/db")).connection();
-const server = app.listen(37127, "127.0.0.1");
+const gateway=express();
+mkdirSync(".data", { recursive: true });
+const cwd = mkdtempSync(resolve(".data/native-"));
+gateway.use((req,_res,next)=>{
+  if (existsSync(resolve(cwd,"offline"))) req.socket.destroy();
+  else next();
+});
+gateway.use(app);
+const server = gateway.listen(37127, "127.0.0.1");
 await once(server, "listening");
 try {
   const password = randomUUID();
@@ -44,8 +52,6 @@ try {
   });
   assert.equal(admin.status,200);
   const cookie=admin.headers.get("set-cookie")!.split(";")[0];
-  mkdirSync(".data", { recursive: true });
-  const cwd = mkdtempSync(resolve(".data/native-"));
   console.log("Screens", cwd);
   await QRCode.toFile(resolve(cwd,"scanner-test.png"),"Lenlu BM camera check", {width:360});
   const program = spawn(resolve(process.argv[2]), ["-platform", "offscreen"], {
@@ -78,13 +84,14 @@ try {
   clearInterval(timer);
   assert.equal(exit, 0);
   assert.ok(approved);
+  assert.equal(await db.collection("sales").countDocuments(), 2);
   assert.equal(await db.collection("sales").countDocuments({status:"Refunded"}), 1);
   assert.equal(
     await db.collection("operations").countDocuments({ kind: "putAway" }),
     1,
   );
   console.log(
-    "Native UI passed login, setup, inventory, checkout, plan request, approval sync, compact layout and logout.",
+    "Native UI passed login, setup, inventory, checkout, refund, offline cash sync, plan request, approval sync, compact layout and logout.",
   );
 } finally {
   server.close();

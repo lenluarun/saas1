@@ -8,6 +8,13 @@
         if(owner())entries<<"setup";
         return entries;
     }
+    int railWidth() const {
+        return width()<=970?180:width()<=1180?196:width()>=1500?246:225;
+    }
+    void workspaceMargins(){
+        int gap=width()<=760?16:width()<=1180?19:qBound(22,qRound(width()*0.024),40);
+        body->setContentsMargins(gap,width()<=760?21:width()<=1180?24:width()>=1500?36:30,gap,26);
+    }
     void showPage(QString key) {
         auto entries=screens();
         if(key.isEmpty() && !entries.contains("home")){
@@ -21,12 +28,12 @@
         auto *rail=new QFrame;rail->setObjectName("side");
         auto *navigation=new QScrollArea;
         navigation->setWidgetResizable(true);
-        navigation->setFixedWidth(225);
+        navigation->setFixedWidth(railWidth());
         navigation->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         navigation->setWidget(rail);sidebar=navigation;
-        auto *v=new QVBoxLayout(rail);v->setContentsMargins(15,19,15,20);v->setSpacing(0);
+        auto *v=new QVBoxLayout(rail);int gutter=width()<=1180?12:15;v->setContentsMargins(gutter,19,gutter,20);v->setSpacing(0);
         line->addWidget(navigation);brand(v);v->addSpacing(22);
-        auto *tenant=button(v,str("name").left(19)+"\n"+str("roleLabel"),[this]{showPage("plan");});
+        auto *tenant=button(v,fontMetrics().elidedText(str("name"),Qt::ElideRight,railWidth()-95)+"\n"+str("roleLabel"),[this]{showPage("plan");});
         tenant->setIcon(glyph("store"));tenant->setIconSize(QSize(23,23));tenant->setMinimumHeight(55);tenant->setToolTip(str("name"));
         auto nav=[&](QString entry){
             if(!entries.contains(entry))return;
@@ -44,7 +51,7 @@
         auto *main=new QWidget;line->addWidget(main,1);
         auto *canvas=new QVBoxLayout(main);canvas->setContentsMargins(0,0,0,0);canvas->setSpacing(0);
         auto *bar=new QFrame;bar->setObjectName("top");bar->setFixedHeight(63);canvas->addWidget(bar);
-        auto *head=new QHBoxLayout(bar);head->setContentsMargins(width()<800?10:25,0,width()<800?10:25,0);
+        auto *head=new QHBoxLayout(bar);head->setContentsMargins(width()<=760?10:25,0,width()<=760?10:25,0);
         menu=new QComboBox;menu->setAccessibleName("Workspace navigation");
         for(auto entry:entries)menu->addItem(titles[entry],entry);
         menu->setMinimumContentsLength(6);menu->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
@@ -53,12 +60,12 @@
             if(waiting)return;
             auto key=menu->itemData(i).toString();if(key=="setup")step=resumeStep();showPage(key);
         });
-        sidebar->setVisible(width()>=800);menu->setVisible(width()<800);
+        sidebar->setVisible(width()>760);menu->setVisible(width()<=760);
         {
             auto *caption=label(head,"Workspace    ›    "+titles[page],"muted");head->setStretchFactor(caption,1);
-            breadcrumb=caption;caption->setVisible(width()>=800);
+            breadcrumb=caption;caption->setVisible(width()>760);
             auto *search=new QLineEdit;search->setPlaceholderText("Search anything...");search->setFixedWidth(195);
-            searchBar=search;search->setVisible(width()>=800);
+            searchBar=search;search->setVisible(width()>760);
             search->addAction(glyph("search"),QLineEdit::LeadingPosition);head->addWidget(search);
             connect(search,&QLineEdit::returnPressed,this,[=]{if(!waiting)globalSearch(search->text());});
         }
@@ -79,8 +86,7 @@
         auto *content=new QWidget;
         body=new QVBoxLayout(content);body->setSpacing(17);
         body->setSizeConstraint(QLayout::SetMinAndMaxSize);
-        const int margin=width()<800?14:30;
-        body->setContentsMargins(margin,26,margin,22);
+        workspaceMargins();
         if(str("license")=="two-days"||str("license")=="last-day"){
             auto *warn=card(body);
             auto *r=width()<600?static_cast<QBoxLayout*>(warn):row(warn);

@@ -54,7 +54,24 @@
                 if(part++<3)stage--;
                 break;
             }
-            case 10:ok=click("Send request");break;
+            case 10:{
+                static int part=0;
+                if(part==0){
+                    QFile flag("offline");
+                    ok=flag.open(QFile::WriteOnly)&&click("Point of sale")&&click("Add to cart");
+                }else if(part==1){
+                    auto *confirm=scroll->widget()->findChild<QCheckBox*>();
+                    ok=disconnected&&confirm;
+                    if(ok){
+                        confirm->setChecked(true);
+                        ok=click("Complete sale")&&cart.isEmpty()&&pendingSales().size()==1;
+                    }
+                    QFile::remove("offline");
+                    if(ok)sync();
+                }else ok=pendingSales().isEmpty()&&!disconnected&&click("Plan && add-ons")&&click("Send request");
+                if(part++<2)stage--;
+                break;
+            }
             case 11:
                 if(!screens().contains("google"))stage--;
                 else ok=resources.contains("google") && QFile::exists(":/modules/google/sheets.gs");
@@ -97,5 +114,5 @@
             }
         });
         timer->start(280);
-        QTimer::singleShot(150000,this,[]{QCoreApplication::exit(2);});
+        QTimer::singleShot(240000,this,[]{QCoreApplication::exit(2);});
     }

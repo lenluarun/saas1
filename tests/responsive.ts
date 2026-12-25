@@ -61,7 +61,7 @@ try {
         assert.equal(await page.evaluate(()=>innerWidth),width);
         const overflow = await page.evaluate(()=>Math.max(document.body.scrollWidth,document.documentElement.scrollWidth)-innerWidth);
         if(overflow>1) errors.add(key+" at "+width+" overflows by "+overflow);
-        if(process.env.BM_SCREENS && (overflow>1 || [320,768,1280,1920].includes(width)))
+        if(process.env.BM_SCREENS && (overflow>1 || [320,768,800,1024,1280,1920].includes(width)))
           await page.screenshot({path:resolve(process.env.BM_SCREENS,key+"-"+width+".png"),animations:"disabled",scale:"css"});
       }
       console.log(key, errors.size);

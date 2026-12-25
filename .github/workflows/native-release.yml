@@ -72,7 +72,7 @@ jobs:
           aqt install-qt windows desktop 6.8.3 win64_mingw -O C:/Qt -m qtmultimedia
           aqt install-tool windows desktop tools_mingw1310 qt.tools.win64_mingw1310 -O C:/Qt
           $env:PATH="C:\Qt\Tools\mingw1310_64\bin;C:\Qt\6.8.3\mingw_64\bin;$env:PATH"
-          cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DCMAKE_C_COMPILER=gcc -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64 -DBM_RELEASE_VERSION=$env:VERSION
+          cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DCMAKE_C_COMPILER=gcc -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64 "-DBM_RELEASE_VERSION=$env:VERSION"
           if ($LASTEXITCODE) {throw 'Configuration failed'}
           cmake --build build --parallel 3
           if ($LASTEXITCODE) {throw 'Build failed'}
@@ -95,13 +95,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
+      - uses: android-actions/setup-android@v3
       - name: Build Android ARM64
         run: |
           sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
           export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018"
           pip install aqtinstall==3.3.0 ninja
           aqt install-qt linux desktop 6.8.3 linux_gcc_64 -O "$RUNNER_TEMP/Qt"
@@ -110,7 +112,7 @@ jobs:
           git -C "$RUNNER_TEMP/openssl" checkout b71f1470962019bd89534a2919f5925f93bc5779
           "$RUNNER_TEMP/Qt/6.8.3/android_arm64_v8a/bin/qt-cmake" -S native -B build -GNinja \
             -DCMAKE_BUILD_TYPE=Release -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 \
-            -DANDROID_OPENSSL="$RUNNER_TEMP/openssl" -DBM_RELEASE_VERSION="$VERSION"
+            -DQT_HOST_PATH="$RUNNER_TEMP/Qt/6.8.3/gcc_64" -DANDROID_OPENSSL="$RUNNER_TEMP/openssl" -DBM_RELEASE_VERSION="$VERSION"
           cmake --build build --parallel 3 --target apk
           cd build/android-build
           ./gradlew assembleRelease bundleRelease
@@ -138,8 +140,9 @@ jobs:
       - name: Generate Xcode project and build for iPhone and iPad
         run: |
           pip install aqtinstall==3.3.0
-          aqt install-qt mac desktop 6.8.3 clang_64 -O "$RUNNER_TEMP/Qt"
+          aqt install-qt mac desktop 6.8.3 clang_64 -O "$RUNNER_TEMP/Qt" --archives qtbase qtsvg qttools
           aqt install-qt mac ios 6.8.3 ios -O "$RUNNER_TEMP/Qt" -m qtmultimedia
+          export QT_HOST_PATH="$RUNNER_TEMP/Qt/6.8.3/macos"
           export QT_IOS="$RUNNER_TEMP/Qt/6.8.3/ios"
           bash native/ios-build.sh "$VERSION"
           mkdir out

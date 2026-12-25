@@ -17,9 +17,18 @@
         connect(reply,&QNetworkReply::finished,reply,&QObject::deleteLater);
     }
     void quoteCart(Arr next,QString code){
+        auto cached=[=]{
+            auto quote=localQuote(next,code);
+            if(quote.isEmpty())return;
+            disconnected=true;cart=next;coupon=code;
+            checkout(quote);notice("Offline · Cash only. Final totals will be verified on sync.");
+        };
+        if(disconnected){cached();return;}
         api("/native/quote",{{"items",next},{"coupon",code}},[=](QJsonValue result){
             cart=next;coupon=code;
             checkout(result.toObject());
+        },false,[=](int status,QString error){
+            if(!status)cached();else notice(error);
         });
     }
     void appendLine(Obj p,double amount){
@@ -33,6 +42,8 @@
         quoteCart(next,coupon);
     }
     void sale(){
+        auto countPending=pendingSales().size();
+        if(countPending)label(body,number(countPending)+" pending sale(s) · Refresh to synchronize.","muted");
         const auto holds=data["holds"].toArray();
         if(screens().contains("inventory"))button(actions,"Edit inventory",[this]{showPage("inventory");});
         button(actions,"Held carts ("+number(holds.size())+")",[=]{
@@ -163,7 +174,7 @@
             Obj input{{"items",cart},{"payments",pay},{"coupon",coupon}};
             if(!customerId.isEmpty())input["customer_id"]=customerId;
             if(!mobile.trimmed().isEmpty())input["phone"]=mobile.trimmed();
-            action("sale",input,id,"Sale completed.");
+            submitSale(input,id);
         },"primary");
         complete->setShortcut(QKeySequence("F8"));
         auto holdId=uuid();

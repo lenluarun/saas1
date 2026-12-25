@@ -870,7 +870,7 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
               {edit?.id &&
                 edit.id !== user.tenant_id &&
                 edit.status === "active" && (
-                  <BusinessOwnerInvite key={edit.id} tenant={edit} />
+                  <BusinessOwnerInvite key={"invite-" + edit.id} tenant={edit} />
                 )}
               <section className="bm-box">
                 <div className="bm-row">
