@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
-import { randomUUID } from "node:crypto";
+import { resources } from "./nativeResources";
+import { createHash, randomUUID } from "node:crypto";
 import { audit, query, transaction } from "./db";
 import { digest } from "./crypto";
 import { limited } from "./security";
@@ -11,6 +12,8 @@ import {
   type Tenant,
   type User,
 } from "../shared/model";
+import { defaultFields } from "../shared/invoice";
+import { quoteReturn } from "../shared/returns";
 import { googleAllowance } from "../shared/workspacePlans";
 import { googleScript } from "../shared/google";
 
@@ -220,8 +223,14 @@ export async function requestPlan(t: Tenant, u: User, request: string) {
   return { ok: true, id };
 }
 
+const bundles = new Map(Object.entries(resources).map(([id,encoded])=>{
+  const bytes = Buffer.from(encoded,"base64");
+  return [id,{bytes, sha256:createHash("sha256").update(bytes).digest("hex")}];
+}));
+
 export const native = Router();
 native.use((_req, res, next) => {
+  res.set("Cache-Control","private, no-store");
   const { user } = res.locals;
   if (user.agency || user.support)
     return res.status(403).json({ error: "Use a business workspace account" });
@@ -239,6 +248,7 @@ native.get("/manifest", async (_req, res) => {
     role: u.role,
     roleLabel: roleLabels[u.role as User["role"]],
     operator: u.name,
+    ...(manager(u) ? { invoiceFields: defaultFields(t.brand.template) } : {}),
     owner,
     name: t.name,
     plan: t.plan,
@@ -253,13 +263,28 @@ native.get("/manifest", async (_req, res) => {
           footer: t.brand.footer,
           google: googleAllowance(t.plan, t.google_extras),
           limits: planLimits,
+          requests: (await query.find("notifications", {
+            "workspaceRequest.tenant": t.id,
+            "workspaceRequest.actor": u.id,
+          }, { created_at: -1 }, "workspaceRequest created_at", 10)).map(({workspaceRequest:r,created_at})=>({
+            id:r.id, request:r.request, status:r.decision || "pending", created_at,
+          })),
         }
       : {}),
     packages: Object.entries(cores).map(([id, bytes]) => ({
       id,
       sha256: digest(bytes),
+      resourceSha256: bundles.get(id)!.sha256,
     })),
   });
+});
+
+native.get("/resources/:id", (req,res)=>{
+  const {tenant,user}=res.locals;
+  const bundle=bundles.get(req.params.id);
+  if (!bundle || !Object.hasOwn(packagesFor(tenant,user),req.params.id))
+    return res.status(403).json({error:"Package not included"});
+  res.type("application/octet-stream").send(bundle.bytes);
 });
 
 native.get("/packages/:id", (req, res) => {
@@ -334,4 +359,25 @@ native.post("/quote", async (req, res) => {
       t.brand.couponCode ? { [t.brand.couponCode]: t.brand.couponPercent } : {},
     ),
   );
+});
+
+// Preview only. The existing returnItems operation checks the revision and
+// recomputes the amount inside its stock, payment and credit-note transaction.
+native.post("/return-quote", async (req,res)=>{
+  const { user, tenant } = res.locals;
+  if (!tenant.features.retail || !["owner","cashier"].includes(user.role))
+    throw Error("Permission denied");
+  const { id, items } = z.object({
+    id: z.string().min(1).max(250),
+    items: z.array(z.object({
+      product_id:z.string().min(1).max(250),
+      qty:z.number().positive().max(100000),
+    })).min(1).max(300),
+  }).strict().parse(req.body);
+  const [sale] = await transaction(tenant.id,q=>q.sales({
+    id, channel:"Retail POS",
+    ...(user.role==="cashier" ? {cashier_id:user.id}:{}),
+  }));
+  if(!sale) throw Error("Sale unavailable for register refund");
+  res.json({...quoteReturn(sale,items),revision:sale.credits?.length || 0});
 });

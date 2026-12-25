@@ -62,10 +62,13 @@
         auto *mail=new QCheckBox("Sheets and email");box->addWidget(mail);
         auto *password=field(box,"Confirm your password");password->setEchoMode(QLineEdit::Password);
         button(box,"Generate private script",[=]{
+            QFile source(mail->isChecked()?":/modules/google/mail.gs":":/modules/google/sheets.gs");
+            if(!source.open(QFile::ReadOnly)){notice("Refresh the Google Workspace package.");return;}
+            const auto templateText=QString::fromUtf8(source.readAll());
             Obj input{{"action","connect"},{"label",name->text().trimmed()},{"password",password->text()},{"mail",mail->isChecked()}};
             password->clear();
             api("/workspace",input,[=](QJsonValue result){
-                auto script=tools[mail->isChecked()?"mail":"sheets"].toString();
+                auto script=templateText;
                 auto key=result["key"].toString();
                 if(!QRegularExpression("^[0-9a-fA-F]{64}$").match(key).hasMatch()){notice("Setup key unavailable.");return;}
                 script.replace("__BM_ORIGIN__",origin).replace("__BM_ONE_TIME_KEY__",key);
@@ -138,8 +141,9 @@
             auto *legal=field(box,"Legal name",text(invoice,"legal"));
             auto *place=field(box,"Place of supply",text(invoice,"place"));
             auto *support=field(box,"Support",text(invoice,"support"));
-            auto *terms=field(box,"Terms",text(invoice,"terms"));
-            if(owner())button(box,"Save receipt",[=]()mutable{
+            auto *terms=field(box,"Terms",text(invoice,"terms"));terms->setMaxLength(700);terms->setText(text(invoice,"terms"));
+            if(!invoice.contains("fields"))invoice["fields"]=account["invoiceFields"];
+            button(box,"Save receipt",[=]()mutable{
                 invoice["legal"]=legal->text();invoice["place"]=place->text();
                 invoice["support"]=support->text();invoice["terms"]=terms->text();brand["invoice"]=invoice;
                 saveBrand(str("name"),brand);
@@ -153,15 +157,17 @@
             auto bits=spec.split("|");auto k=bits.first();
             edits[k]=field(box,bits.last(),brand[k].toVariant().toString());
         }
-        if(owner())button(box,"Save changes",[=]()mutable{
+        button(box,"Save changes",[=]()mutable{
             for(auto it=edits.begin();it!=edits.end();++it)brand[it.key()]=it.value()->text().trimmed();
             saveBrand(name->text(),brand);
         },"primary");
         auto *team=card(body,"Team");
         for(QJsonValue member:data["staff"].toArray())label(team,member["name"].toString()+" · "+member["role"].toString());
+        button(team,"Add staff",[this]{staffForm();});
         auto *options=card(body,"Workspace settings");
+        button(options,"Account security",[this]{accountSecurity();});
         if(screens().contains("google"))button(options,"Google Workspace",[this]{showPage("google");});
-        if(owner())button(options,"Business setup",[this]{step=0;showPage("setup");});
+        if(owner())setupLink(options);
         button(options,"My subscription",[this]{showPage("plan");});
     }
     void saveBrand(QString name,Obj brand){

@@ -7,8 +7,7 @@ import {
 import { api, loadApi } from "../offline";
 import "./finder.css";
 
-function Breakdown({rates,need}:{rates:Rates;need:Need}) {
-  const quote=calculate(rates,need);
+function Breakdown({rates,need,quote}:{rates:Rates;need:Need;quote:ReturnType<typeof calculate>}) {
   const yearly=need.period==="yearly";
   return <>
     <div className="finder-result" aria-live="polite">
@@ -93,16 +92,17 @@ export function PlanFinder({yearly,preview,suggested}:{yearly:boolean;preview?:R
   const extras=(rates?.extras||[]).filter(x=>added[x.id]!=null).map(x=>({id:x.id,count:Number(added[x.id])}));
   const need={services:selected,period,counts,extras};
   let validation="";
+  let quote:ReturnType<typeof calculate>|undefined;
   if(!selected.length) validation="Select at least one service.";
   else if(active.some(k=>values[k]===""||!Number.isInteger(counts[k])||counts[k]<(k==="staff"?1:0)||counts[k]>maxUnits)
        || extras.some(x=>!Number.isInteger(x.count)||x.count<1||x.count>maxUnits))
     validation="Check your quantities. Use whole numbers and at least one staff member.";
   else if (rates) {
-    try{calculate(rates,need)}catch(e:any){validation=e.message}
+    try{quote=calculate(rates,need)}catch(e:any){validation=e.message}
   }
   const disabled=!!validation || busy || sent || (!preview && (live===undefined||failed||changed));
-  const estimate=suggested && rates && !validation && !failed && <div className="compact-total">
-    {period==="yearly"?"Yearly":"Monthly"} estimate <b>{amount(calculate(rates,need).total)}</b>
+  const estimate=suggested && quote && !failed && <div className="compact-total">
+    {period==="yearly"?"Yearly":"Monthly"} estimate <b>{amount(quote.total)}</b>
   </div>;
   return <section className="finder" aria-label={preview?"Pricing preview":"Custom pricing"}>
     <div className="finder-left">
@@ -112,6 +112,7 @@ export function PlanFinder({yearly,preview,suggested}:{yearly:boolean;preview?:R
       <form id="quote-request" onChangeCapture={keepSelection} onSubmit={async e=>{
         e.preventDefault();
         if(disabled || preview) return;
+        keepSelection();
         const form=new FormData(e.currentTarget);
         setError("");setBusy(true);
         try{
@@ -170,14 +171,14 @@ export function PlanFinder({yearly,preview,suggested}:{yearly:boolean;preview?:R
         <button type="button" onClick={()=>retry(x=>x+1)}>Try again</button></div>:
         !preview && live===undefined?<p>Loading feature prices…</p>:
         validation?<p role="status">{validation}</p>:
-        rates?<Breakdown rates={rates} need={need}/>:
+        rates && quote?<Breakdown rates={rates} need={need} quote={quote}/>:
         <div className="finder-result"><span>Custom pricing</span><strong>Price on request</strong>
           <p>Send your selection for a detailed quote. Online rates are not yet available.</p></div>}
       {changed && <div className="rates-warning" role="alert">Rates changed. Review the updated prices and reselect any add-ons.
         <button type="button" onClick={()=>{setChanged(false);setError("")}}>Use updated rates</button></div>}
       {!preview && (sent?<div role="status" className="finder-success"><Check size={24}/><h3>Request received</h3>
         <p>Your requirements are saved for the LENLU team. No payment was taken.</p><a href="/pricing">Compare all plans →</a></div>:
-      <div className="finder-contact">
+      <div className="finder-contact" onChangeCapture={keepSelection}>
         <h3>Request a custom quote</h3>
         <p>Send your selection for confirmation. No payment or subscription change is made here.</p>
         <label>Business or event name<input disabled={busy} required maxLength={100} form="quote-request" name="business" autoComplete="organization"/></label>

@@ -147,15 +147,22 @@ owner.get("/overview", async (req, res) => {
     section === "businesses" ||
     section === "settings"
   ) {
-    const [tenants, configured, integrations] = await Promise.all([
+    const [tenants, configured, integrations, pending] = await Promise.all([
       section === "businesses"
         ? query.businesses()
         : query.find("tenants", {}, { name: 1 }, "id name"),
       query.find("plans", { name: { $in: [...plans] } }),
       section === "settings" ? connections(res.locals.tenant.id) : {},
+      section === "businesses"
+        ? query.find("notifications", {
+            "workspaceRequest.id": { $exists: true },
+            "workspaceRequest.decision": { $exists: false },
+          }, { created_at: 1 }, "workspaceRequest created_at email")
+        : [],
     ]);
     return res.json({
       tenants,
+      pending,
       configured,
       plans,
       integrations,
@@ -289,7 +296,7 @@ owner.post("/plan", async (req, res) => {
   res.json({ ok: true });
 });
 owner.post("/business", async (req, res) => {
-  const { id, google_extras, paymentConfirmed, ...update } = z
+  const { id, google_extras, paymentConfirmed, approveRequest, ...update } = z
     .object({
       id: name,
       name,
@@ -307,6 +314,7 @@ owner.post("/business", async (req, res) => {
         .max(Math.floor(Number.MAX_SAFE_INTEGER / 50000) - 20001)
         .optional(),
       paymentConfirmed: z.boolean().optional(),
+      approveRequest: z.string().uuid().optional(),
       expires: z.string().datetime().nullable(),
     })
     .parse(req.body);
@@ -339,6 +347,24 @@ owner.post("/business", async (req, res) => {
       },
     );
     if (!rows.length) throw Error("Business unavailable");
+    if (approveRequest) {
+      if (update.status !== "active" || (update.expires && new Date(update.expires) <= new Date()))
+        throw Error("Choose active access and a valid expiry before approving.");
+      const reviewer = actor.tenant_id + "/" + actor.id;
+      // A stale or cross-business approval must roll back the subscription too.
+      const [resolved] = await q.change("notifications", {
+        "workspaceRequest.id": approveRequest,
+        "workspaceRequest.tenant": id,
+        "workspaceRequest.decision": { $exists: false },
+      }, { $set: {
+        "workspaceRequest.decision": "approved",
+        "workspaceRequest.reviewedBy": reviewer,
+        "workspaceRequest.reviewedAt": new Date(),
+        "workspaceRequest.plan": update.plan,
+      } });
+      if (!resolved) throw Error("Request already reviewed or unavailable.");
+      await audit(q, id, reviewer, "workspace.approved", approveRequest);
+    }
     if (extra !== prior)
       await audit(
         q,

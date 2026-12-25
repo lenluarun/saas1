@@ -629,6 +629,18 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
             </>
           ) : tab === "businesses" ? (
             <>
+              {!edit && data.pending?.length>0 && (
+                <section className="bm-box">
+                  <h3>Workspace requests</h3>
+                  {data.pending.map(({workspaceRequest:r}:any)=>{
+                    const business=data.tenants.find((t:any)=>t.id===r.tenant);
+                    return business && <div className="bm-row" key={r.id}>
+                      <span style={{overflowWrap:"anywhere",minWidth:0}}>{business.name} · {r.request}</span>
+                      <button onClick={()=>B(business)}>Review request</button>
+                    </div>;
+                  })}
+                </section>
+              )}
               {edit && (
                 <form
                   className="bm-box form"
@@ -830,6 +842,21 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                         />
                       </label>
                       {flags(edit)}
+                      {data.pending?.some((r:any)=>r.workspaceRequest.tenant===edit.id) && (
+                        <fieldset className="form">
+                          <legend>Workspace requests</legend>
+                          <p>Review the plan, features and expiry above. Select a request to approve it when you save this business.</p>
+                          {data.pending.filter((r:any)=>r.workspaceRequest.tenant===edit.id).map(({workspaceRequest:r,email,created_at}:any)=>(
+                            <label className="check" key={r.id}>
+                              <input type="radio" name="approveRequest" value={r.id}/>
+                              <span style={{overflowWrap:"anywhere"}}>{r.request} · {email} · {new Date(created_at).toLocaleDateString()}</span>
+                            </label>
+                          ))}
+                          <button type="button" onClick={e=>{
+                            for(const radio of e.currentTarget.form!.querySelectorAll<HTMLInputElement>('input[name="approveRequest"]')) radio.checked=false;
+                          }}>Clear selection</button>
+                        </fieldset>
+                      )}
                     </>
                   )}
                   <div className="bm-row">

@@ -1,6 +1,12 @@
 #include <QtWidgets>
 #include <QtNetwork>
 #include <QSvgRenderer>
+#include <QPermissions>
+#include <QCamera>
+#include <QMediaCaptureSession>
+#include <QMediaDevices>
+#include <QVideoSink>
+#include <ReadBarcode.h>
 #include <functional>
 
 using Obj = QJsonObject;
@@ -49,6 +55,13 @@ int main(int argc, char **argv) {
     QFontDatabase::addApplicationFont(":/Barlow-800.ttf");
     QFontDatabase::addApplicationFont(":/Barlow-900.ttf");
     app.setWindowIcon(QIcon(":/icon-192.png"));
+    if(app.arguments().contains("--verify-install")){
+        QFile logo(":/icons/store.svg");
+        auto tls=QSslSocket::supportsSsl();
+        if(regular<0||!logo.exists()||!tls)return 1;
+        QTextStream(stdout)<<app.applicationVersion()<<Qt::endl;
+        return 0;
+    }
     Workspace window;
 #if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
     window.showMaximized();

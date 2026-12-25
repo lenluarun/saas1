@@ -52,6 +52,8 @@
         auto *query=new QLineEdit;query->setPlaceholderText("Scan barcode or search products");query->setAccessibleName("Find product");
         query->addAction(glyph("scanner"),QLineEdit::LeadingPosition);left->addWidget(query);
         auto *focus=new QShortcut(QKeySequence("F2"),query);connect(focus,&QShortcut::activated,query,[=]{query->setFocus();query->selectAll();});
+        cameraButton(left,query);
+        if(str("role")!="floor")button(left,"Find receipt",[this]{findReceipt();});
         auto *filters=row(left);auto *category=new QComboBox;category->addItem("All items");
         category->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);category->setMinimumContentsLength(6);
         filters->addWidget(category,1);
@@ -139,13 +141,25 @@
         button(box,"Apply coupon",[=]{quoteCart(cart,code->text().trimmed());});
         label(box,"Tax   "+money(quote["tax"].toDouble()),"muted");
         label(box,"Total   "+money(quote["total"].toDouble()),"amount");
-        auto *payment=new QComboBox;payment->addItems({"Cash","Card","UPI","Store credit"});box->addWidget(payment);
+        auto *payment=new QComboBox;payment->addItems({"Cash","Card","UPI","Wallet","Store credit"});box->addWidget(payment);
+        auto *split=new QComboBox;split->addItems({"No split","Cash","Card","UPI","Wallet","Store credit"});box->addWidget(split);
+        auto *part=field(box,"Second payment (₹)","0");part->setEnabled(false);
+        connect(split,&QComboBox::currentIndexChanged,part,[=](int n){part->setEnabled(n>0);});
         auto *confirm=new QCheckBox("I verified payment");box->addWidget(confirm);
         auto id=uuid();
         auto *complete=button(box,"Complete sale",[=]{
             if(!confirm->isChecked()){notice("Verify payment before completing this sale.");return;}
             if(code->text().trimmed()!=coupon){notice("Apply the coupon before completing this sale.");return;}
-            Arr pay{Obj{{"method",payment->currentText()},{"amount",quote["total"]}}};
+            double amount=quote["total"].toDouble(),second=0;
+            if(split->currentIndex()){
+                bool ok=false;double n=part->text().toDouble(&ok);
+                second=std::round(n*100);
+                if(!ok||!std::isfinite(n)||n!=second/100||second<=0||second>=amount||split->currentText()==payment->currentText()){
+                    notice("Choose different tenders and check the second payment.");return;
+                }
+            }
+            Arr pay{Obj{{"method",payment->currentText()},{"amount",amount-second}}};
+            if(second>0)pay.append(Obj{{"method",split->currentText()},{"amount",second}});
             Obj input{{"items",cart},{"payments",pay},{"coupon",coupon}};
             if(!customerId.isEmpty())input["customer_id"]=customerId;
             if(!mobile.trimmed().isEmpty())input["phone"]=mobile.trimmed();

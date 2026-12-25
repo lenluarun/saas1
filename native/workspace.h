@@ -5,6 +5,14 @@
 class Workspace final : public QWidget {
     QNetworkAccessManager net;
     QSettings settings;
+    // Register only the bytes that were checked against the authenticated manifest.
+    // Qt requires this storage to stay alive until the resource is unmounted.
+    QMap<QString,QByteArray> resources;
+    void unmount(){
+        for(auto it=resources.cbegin();it!=resources.cend();++it)
+            QResource::unregisterResource(reinterpret_cast<const uchar*>(it.value().constData()),"/modules/"+it.key());
+        resources.clear();
+    }
     QVBoxLayout *root = new QVBoxLayout(this);
     QLabel *message = new QLabel;
     QScrollArea *scroll = new QScrollArea;
@@ -78,6 +86,12 @@ class Workspace final : public QWidget {
             if(status==401 || (status==403 && path!="/login")){
                 signedOut(obj["error"].toString("Access changed. Sign in again.")); return;
             }
+            if(path.startsWith("/native/resources/")){
+                if(status!=200 || reply->error() || raw.size()>1024*1024){
+                    signedOut("Unable to download workspace resources.");return;
+                }
+                done(QString::fromLatin1(raw.toBase64()));return;
+            }
             if(status!=200 || reply->error() || result.isNull()){
                 QString error=obj["error"].toString("Unable to connect. Check your connection and try again.");
                 if(path.startsWith("/native/packages/") || path=="/data" || path=="/native/manifest")
@@ -92,7 +106,7 @@ class Workspace final : public QWidget {
         });
     }
     void signedOut(QString why={}) {
-        refresh.stop(); deadline.stop(); checkedSetup=false;
+        refresh.stop(); deadline.stop(); checkedSetup=false; unmount();
         net.setCookieJar(new QNetworkCookieJar(&net));
         account={}; packages={}; data={}; cart={}; page.clear(); profile.clear();
         feedback.clear(); renewEmail.clear();coupon.clear();mobile.clear();customerId.clear();channel.clear();thumbnails.clear();productId.clear();inventoryTerm.clear();inventoryOffset=0;lowOnly=false;
@@ -102,7 +116,12 @@ class Workspace final : public QWidget {
     // UI primitives use the same type, colors and spacing as the workspace.
     bool dark() const {return !account.isEmpty() && settings.value("dark",false).toBool();}
     QIcon glyph(QString key) const {
-        QFile f(":/icons/"+key+".svg");f.open(QFile::ReadOnly);
+        QFile f(":/icons/"+key+".svg");
+        for(const auto &module:resources.keys()){
+            auto path=":/modules/"+module+"/"+key+".svg";
+            if(QFile::exists(path)){f.setFileName(path);break;}
+        }
+        if(!f.open(QFile::ReadOnly))return {};
         auto bytes=f.readAll();if(dark())bytes.replace("#60655b","#caccc4");
         QSvgRenderer icon(bytes);
         QPixmap p(36,36);p.fill(Qt::transparent);QPainter paint(&p);icon.render(&paint);paint.end();
@@ -112,12 +131,12 @@ class Workspace final : public QWidget {
         QString style=R"CSS(
         QWidget{background:transparent;color:%1;font-size:13px;}
         QWidget#window,QWidget#base{background:%2}
-        QLabel#title,QLabel#brand,QLabel#wordmark{font-family:"Barlow Condensed";font-weight:700;letter-spacing:-0.3px}
+        QLabel#title,QLabel#brand,QLabel#wordmark{font-family:"Barlow Condensed ExtraBold";font-weight:700;letter-spacing:-0.3px}
         QLabel#title{font-size:52px;letter-spacing:-0.65px}
         QLabel#brand{font-size:24px;}
-        QLabel#wordmark{font-size:34px;font-weight:900;letter-spacing:-1.7px}
+        QLabel#wordmark{font-family:"Barlow Condensed Black";font-size:34px;font-weight:900;letter-spacing:-1.7px}
         QLabel#muted{color:%3;font-size:12px}
-        QLabel#amount{font-family:"Barlow Condensed";font-size:36px;font-weight:700}
+        QLabel#amount{font-family:"Barlow Condensed ExtraBold";font-size:36px;font-weight:700}
         QLabel#eyebrow{font-size:10px;font-weight:700;letter-spacing:1px;padding-left:12px}
         QFrame#card,QFrame#login{background:%4;border:1px solid %1}
         QFrame#login{border:2px solid #151613}
@@ -263,9 +282,11 @@ class Workspace final : public QWidget {
             profile=identity;
             deadline.stop();
             qint64 ms=QDateTime::fromString(str("now"),Qt::ISODate).msecsTo(QDateTime::fromString(str("expires"),Qt::ISODate));
-            if(!str("expires").isEmpty() && ms<INT_MAX) deadline.start(int(qMax<qint64>(1,ms)));
+            if(!str("expires").isEmpty())
+                deadline.start(int(qBound(qint64(1),ms,qint64(INT_MAX))));
+
             if(old["packages"]!=next["packages"]){cart={};coupon.clear();mobile.clear();customerId.clear();channel.clear();}
-            packages={}; theme();
+            packages={}; unmount(); theme();
             installNext(0);
         },automatic);
     }
@@ -279,8 +300,11 @@ class Workspace final : public QWidget {
         if(!cache.mkpath(".")){signedOut("Cannot create package folder.");return;}
         if(index==0){
             QStringList keep;
-            for(QJsonValue entry:list)keep<<entry["id"].toString()+".json";
-            for(auto file:cache.entryList({"*.json"},QDir::Files))
+            for(QJsonValue entry:list){
+                auto id=entry["id"].toString();
+                keep<<id+".json"<<id+".rcc";
+            }
+            for(auto file:cache.entryList({"*.json","*.rcc"},QDir::Files))
                 if(!keep.contains(file))cache.remove(file);
         }
         if(index==list.size()){
@@ -293,7 +317,7 @@ class Workspace final : public QWidget {
                 if(!checkedSetup && owner()){
                     checkedSetup=true;
                     step=settings.value("setup/"+profile,0).toInt();
-                    if(step<steps.size())page="setup";
+                    if(step<steps.size() && !settings.value("defer/"+profile,false).toBool())page="setup";
                 }
                 showPage(page);
             });return;
@@ -315,7 +339,33 @@ class Workspace final : public QWidget {
                     signedOut("Cannot install "+key);return;
                 }
             }
-            packages.append(obj);installNext(index+1);
+            auto bundle=cache.filePath(key+".rcc");
+            auto expected=text(entry,"resourceSha256");
+            auto mount=[=](QByteArray payload,bool save){
+                if(!payload.startsWith("qres") || hashOf(payload)!=expected){
+                    signedOut("Package integrity check failed.");return;
+                }
+                if(save){
+                    QSaveFile out(bundle);
+                    if(!out.open(QFile::WriteOnly)||out.write(payload)!=payload.size()||!out.commit()){
+                        signedOut("Cannot install "+key+" resources.");return;
+                    }
+                }
+                if(resources.contains(key) || !QResource::registerResource(
+                    reinterpret_cast<const uchar*>(payload.constData()),"/modules/"+key)){
+                    signedOut("Invalid workspace resource.");return;
+                }
+                resources.insert(key,payload);
+                packages.append(obj);installNext(index+1);
+            };
+            QFile existing(bundle);
+            if(existing.open(QFile::ReadOnly) && existing.size()<=1024*1024){
+                auto payload=existing.readAll();existing.close();
+                if(hashOf(payload)==expected){mount(payload,false);return;}
+            }
+            api("/native/resources/"+key,{},[mount](QJsonValue result){
+                mount(QByteArray::fromBase64(result.toString().toLatin1()),true);
+            });
         };
         QFile local(path);
         if(local.open(QFile::ReadOnly)){
@@ -339,6 +389,7 @@ protected:
             QTimer::singleShot(0,this,[this,key=page]{ if(page==key&&sidebar&&!waiting)showPage(key); });
     }
 public:
+    ~Workspace() override {unmount();}
     Workspace(){
         setObjectName("window");setWindowTitle("Lenlu BM");
         root->setContentsMargins(0,0,0,0);root->setSpacing(0);
@@ -350,9 +401,15 @@ public:
         QScroller::grabGesture(scroll->viewport(),QScroller::TouchGesture);
 #endif
         refresh.setInterval(60000);deadline.setSingleShot(true);
+#ifdef BM_INTEGRATION_TEST
+        refresh.setInterval(1200);
+#endif
         connect(&refresh,&QTimer::timeout,this,[this]{if(!waiting)sync(true);});
         connect(&deadline,&QTimer::timeout,this,[this]{
             if(waiting){deadline.start(500);return;}
+            if(QDateTime::fromString(str("expires"),Qt::ISODate)>QDateTime::currentDateTimeUtc()){
+                sync(); return;
+            }
             signedOut("License ended. Sign in to check renewal.");
         });
         connect(qApp,&QGuiApplication::applicationStateChanged,this,[this](Qt::ApplicationState s){

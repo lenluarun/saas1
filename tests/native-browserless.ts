@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import assert from "node:assert/strict";
 import express from "express";
+import QRCode from "qrcode";
 Object.assign(process.env, {
   NODE_ENV: "test",
   ADMIN_EMAIL: "admin@example.invalid",
@@ -37,37 +38,47 @@ try {
       expires: new Date(Date.now() + 36 * 3600000),
     },
   });
+  const admin = await fetch("http://127.0.0.1:37127/api/login", {
+    method:"POST", headers:{"content-type":"application/json"},
+    body:JSON.stringify({email:process.env.ADMIN_EMAIL,password:process.env.ADMIN_PASSWORD}),
+  });
+  assert.equal(admin.status,200);
+  const cookie=admin.headers.get("set-cookie")!.split(";")[0];
   mkdirSync(".data", { recursive: true });
   const cwd = mkdtempSync(resolve(".data/native-"));
   console.log("Screens", cwd);
+  await QRCode.toFile(resolve(cwd,"scanner-test.png"),"Lenlu BM camera check", {width:360});
   const program = spawn(resolve(process.argv[2]), ["-platform", "offscreen"], {
     cwd,
     windowsHide: true,
     env: { ...process.env, BM_TEST_PASSWORD: password },
   });
   program.stderr.on("data", (line) => console.log(String(line).slice(0, 220)));
+  let approved = false, reviewing = false;
   const timer = setInterval(async () => {
-    if (
-      await db
-        .collection("notifications")
-        .findOne({ email: "shop@example.invalid" })
-    ) {
+    if(reviewing) return;
+    reviewing=true;
+    try {
+      const note=await db.collection("notifications").findOne({email:"shop@example.invalid"});
+      if(!note)return;
       clearInterval(timer);
-      await db
-        .collection("tenants")
-        .updateOne(store, {
-          $set: {
-            plan: "Growth",
-            features: { retail: true, commerce: true, events: true },
-            expires: null,
-          },
-        });
-    }
-  }, 70);
+      const response=await fetch("http://127.0.0.1:37127/api/owner/business",{
+        method:"POST",headers:{cookie,"content-type":"application/json"},
+        body:JSON.stringify({
+          ...store, id:note.workspaceRequest.tenant, approveRequest:note.workspaceRequest.id,
+          plan:"Growth", status:"active", monthly_fee:0, expires:null,
+          features:{retail:true,commerce:true,events:true},
+        }),
+      });
+      approved=response.ok;
+      if(!approved)console.error(await response.text());
+    } finally { reviewing=false; }
+  },100);
   const [exit] = await once(program, "exit");
   clearInterval(timer);
   assert.equal(exit, 0);
-  assert.equal(await db.collection("sales").countDocuments(), 1);
+  assert.ok(approved);
+  assert.equal(await db.collection("sales").countDocuments({status:"Refunded"}), 1);
   assert.equal(
     await db.collection("operations").countDocuments({ kind: "putAway" }),
     1,

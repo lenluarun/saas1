@@ -261,12 +261,14 @@ export function BarcodeLabel({ p }: { p: Product }) {
 function StockLots({ p, put = false }: { p: Product; put?: boolean }) {
   const { act, notice } = useWS(),
     [rows, R] = useState<any[]>([]),
+    [loading, setLoading] = useState(true),
     [err, E] = useState(""),
     [busy, B] = useState(false);
   const load = () =>
-    api("/lots/" + p.id)
+    api("/lots/" + encodeURIComponent(p.id))
       .then(R)
-      .catch((e) => E(e.message));
+      .catch((e) => { R([]); E(e.message) })
+      .finally(() => setLoading(false));
   useEffect(() => {
     load();
   }, [p.id]);
@@ -277,7 +279,7 @@ function StockLots({ p, put = false }: { p: Product; put?: boolean }) {
         {p.name} · {p.sku}
       </p>
       {put && <p>Assign received stock to a shelf or bin. Stock on hand stays the same.</p>}
-      {rows.map((r) => <div key={r.id}>
+      {rows.map((r) => <div className="stock-lot" key={r.id}>
         <div className="listrow" key={r.batch}>
           <div>
             <b>{r.batch}</b>
@@ -305,7 +307,7 @@ function StockLots({ p, put = false }: { p: Product; put?: boolean }) {
           <button className="btn primary" disabled={busy}>Put away · {r.batch}</button>
         </form>}
       </div>)}
-      {put && !rows.length && !err && <p>No batches available.</p>}
+      {put && !loading && !rows.length && !err && <p>No batches available.</p>}
       {put && err && <p className="error" role="alert">{err}</p>}
       {!put && <form
         className="form mt"
@@ -316,6 +318,7 @@ function StockLots({ p, put = false }: { p: Product; put?: boolean }) {
             f = Object.fromEntries(new FormData(form));
           B(true);
           try {
+            E("");
             await act("receive", {
               product_id: p.id,
               batch: f.batch,
@@ -325,7 +328,6 @@ function StockLots({ p, put = false }: { p: Product; put?: boolean }) {
             await load();
             form.reset();
             notice("Stock received");
-            E("");
           } catch (e) {
             E((e as Error).message);
           } finally {

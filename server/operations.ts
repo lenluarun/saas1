@@ -204,6 +204,11 @@ export async function perform(
   media?: Parameters<typeof storePoster>[1],
 ) {
   z.string().uuid().parse(requestId);
+  // A replay must not expose a previous location map after a downgrade.
+  if (kind === "putAway") {
+    allow(user, ["owner", "manager", "floor"]);
+    roleFeature(t, "retail");
+  }
   // Resolve uploaded images once, outside the retriable Mongo transaction.
   let page: z.infer<typeof pageFields> | undefined;
   if (kind === "event") {
@@ -235,7 +240,6 @@ export async function perform(
         "resume",
         "product",
         "receive",
-        "putAway",
         "refund",
         "returnItems",
       ].includes(kind)
@@ -558,6 +562,8 @@ export async function perform(
             .parse(entry);
           if (a.regular != null && a.regular < a.price)
             throw Error("Regular price must cover the selling price");
+          if (Math.round(a.stock * 1000) / 1000 !== a.stock)
+            throw Error("Use up to three decimals for weight");
           if (a.unit === "ea" && !Number.isInteger(a.stock))
             throw Error("Unit stock must be a whole number");
           if (a.symbology !== "code128") {
@@ -626,7 +632,6 @@ export async function perform(
         break;
       }
       case "putAway": {
-        allow(user, ["owner", "manager", "floor"]);
         const a = z.object({
           product_id: text, lot: text, location: text.max(60),
           quantity: z.number().positive().max(1000000),
@@ -654,7 +659,8 @@ export async function perform(
           id: a.product_id,
           catalog_kind: "retail",
         });
-        if (!p || (p.unit === "ea" && !Number.isInteger(a.quantity)))
+        if (!p || Math.round(a.quantity * 1000) / 1000 !== a.quantity ||
+            (p.unit === "ea" && !Number.isInteger(a.quantity)))
           throw Error("Invalid item quantity");
         await receive(q, t.id, p.id, a.batch, a.expiry || null, a.quantity);
         await q.stock(p.id, a.quantity);

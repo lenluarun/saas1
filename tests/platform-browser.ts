@@ -106,7 +106,7 @@ try {
   await buyer.getByRole("checkbox",{name:"Billing & inventory"}).and(buyer.locator(":checked")).waitFor();
   await buyer.getByRole("button",{name:"Events & ticketing"}).click();
   await buyer.locator(".eventrow").waitFor();
-  for (const width of [360,390,768,1280,1440]) {
+  for (const width of [320,360,390,768,1024,1280,1440,1920]) {
     await buyer.setViewportSize({ width, height: 900 });
     assert.ok(
       await buyer.evaluate(
@@ -208,17 +208,26 @@ try {
   await buyer.getByRole("button",{name:"Yearly",exact:true}).click();
   await buyer.getByText(/You save ₹1,284 per year/).waitFor();
   await buyer.locator(".finder-result strong").filter({hasText:"₹11,556"}).waitFor();
-  for (const width of [320,360,390,768,1280,1440]){
+  for (const width of [320,360,390,600,768,800,801,1024,1280,1440,1920]){
     await buyer.setViewportSize({width,height:900});
     assert.ok(await buyer.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"Pricing overflow "+width);
     await buyer.locator(".finder-cycle").scrollIntoViewIfNeeded();
-    assert.ok(await buyer.evaluate(()=>{
-      const bounds=(selector:string)=>document.querySelector("#custom-pricing "+selector)!.getBoundingClientRect();
-      return bounds(".finder-result").bottom <= bounds(".price-lines").top+1 &&
-        bounds(".price-lines").bottom <= bounds(".finder-contact").top+1 &&
-        bounds(".finder-fields").bottom <= bounds(".compact-total").top+1 &&
-        bounds(".compact-total").bottom <= bounds(".extra-row").top+1;
-    }),"Pricing sections overlap at "+width);
+    // Keep named functions in Node. tsx may decorate them with __name,
+    // which is unavailable in the isolated browser context.
+    const pricing = buyer.locator("#custom-pricing");
+    for (const group of [
+      [".finder-result", ".price-lines", ".finder-contact"],
+      [".finder-fields", ".compact-total", ".extra-row"],
+    ]) {
+      let bottom = 0;
+      for (const selector of group) {
+        const rect = await pricing.locator(selector).first().boundingBox();
+        assert.ok(rect && rect.height > 0, selector + " missing at " + width);
+        if (selector !== group[0])
+          assert.ok(bottom <= rect.y + 1, selector + " overlaps at " + width);
+        bottom = rect.y + rect.height;
+      }
+    }
   }
   if(process.env.BM_PREVIEW){
     await buyer.evaluate(()=>document.fonts.ready);

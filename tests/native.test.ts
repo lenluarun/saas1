@@ -81,6 +81,12 @@ test("workspace login, packages, stock, add-on approvals and renewal", async (t)
     m.packages.map((x: any) => x.id),
     ["retail", "studio", "reports"],
   );
+  const resource = await fetch(base+"/native/resources/retail",{headers:{cookie}});
+  const bytes = Buffer.from(await resource.arrayBuffer());
+  assert.equal(bytes.subarray(0,4).toString(),"qres");
+  assert.equal(createHash("sha256").update(bytes).digest("hex"),m.packages[0].resourceSha256);
+  assert.match(resource.headers.get("cache-control")!,/no-store/);
+  await call("/native/resources/events",undefined,403);
   const core = await call("/native/packages/retail");
   assert.equal(
     createHash("sha256").update(JSON.stringify(core)).digest("hex"),
@@ -129,14 +135,68 @@ test("workspace login, packages, stock, add-on approvals and renewal", async (t)
   assert.equal((await lots())[0].quantity, lot.quantity);
   const items = [{ product_id: p.id, qty: 1 }];
   const { total } = await call("/native/quote", { items });
-  await action("sale", {
+  const sale = await action("sale", {
     items,
     payments: [{ method: "Cash", amount: total }],
   });
   assert.equal((await lots())[0].bins[0].quantity, 2);
-  await call("/native/request", { request: "Add Google Workspace" });
+  const quote=await call("/native/return-quote",{id:sale.id,items});
+  assert.equal(quote.total,total);
+  const refund={id:sale.id,items,confirmed:true,amount:quote.total,revision:quote.revision};
+  await action("returnItems",{...refund,amount:total+1},randomUUID(),400);
+  await action("returnItems",refund);
+  await action("returnItems",refund,randomUUID(),400);
+  const [returned]=await lots();
+  assert.equal(returned.quantity,lot.quantity);
+  assert.equal(pending(returned.quantity,returned.bins),lot.quantity-2);
+  const role=async(role:string)=>db.collection("staff").updateOne(
+    {tenant_id:tenant.id,id:user.id},{$set:{role}},
+  );
+  await role("cashier");
+  await action("putAway",placement,requestId,403);
+  await call("/lots/"+p.id,undefined,403);
+  await role("floor");
+  await action("putAway",{...placement,location:"B-1",quantity:1});
+  assert.equal((await lots())[0].bins.length,2);
+  await action("receive",{product_id:p.id,batch:"Test",quantity:1,expiry:null},randomUUID(),403);
+  await role("owner");
+  await action("product",{name:"Weight",sku:"WT",barcode:"WT",category:"Goods",unit:"kg",
+    stock:0,reorder:0,price:10000,symbology:"code128",tax:0});
+  const kg = (await call("/data")).products.find((item:any)=>item.sku==="WT");
+  assert.ok(kg);
+  const receipt={product_id:kg.id,batch:"Fractional",quantity:0.4,expiry:null};
+  await action("receive",{...receipt,quantity:0.0001},randomUUID(),400);
+  await action("receive",receipt);
+  await action("receive",{...receipt,quantity:0.1});
+  const batch=async()=>(await call("/lots/"+kg.id)).find((l:any)=>l.batch===receipt.batch);
+  const r=await batch();
+  assert.equal(r.quantity,0.5);
+  const race=await Promise.all(["A","B"].map(async location=>{
+    const post=await fetch(base+"/action/putAway",{
+      method:"POST",headers:{cookie,"content-type":"application/json"},
+      body:JSON.stringify({actor:user.id,tenant:tenant.id,id:randomUUID(),input:{
+        product_id:kg.id,lot:r.id,location,quantity:0.375,
+      }}),
+    });
+    return post.status;
+  }));
+  assert.deepEqual(race.sort(),[200,400]);
+  assert.equal(pending(r.quantity,(await batch()).bins),0.125);
+  const request = await call("/native/request", { request: "Add Google Workspace" });
   await call("/native/packages/google", undefined, 403);
-  await update({ plan: "Growth", expires: new Date(Date.now() + day / 2) });
+  const shopCookie=cookie;
+  const login=await fetch(base+"/login",{method:"POST",headers:{"content-type":"application/json"},
+    body:JSON.stringify({email:process.env.ADMIN_EMAIL,password:process.env.ADMIN_PASSWORD})});
+  cookie=login.headers.get("set-cookie")!.split(";")[0];
+  const overview=await call("/owner/overview?section=businesses");
+  assert.ok(overview.pending.some((n:any)=>n.workspaceRequest.id===request.id));
+  const approval={...target,approveRequest:request.id,name:tenant.name,monthly_fee:0,
+    plan:"Growth",status:"active",features:{retail:true,events:false,commerce:false},
+    expires:new Date(Date.now()+day/2).toISOString()};
+  await call("/owner/business",approval);
+  await call("/owner/business",{...approval,plan:"Free"},400);
+  cookie=shopCookie;
+  assert.equal((await manifest()).requests[0].status,"approved");
   assert.equal((await manifest()).license, "last-day");
   assert.equal((await call("/native/packages/google")).id, "google");
   await db
@@ -146,6 +206,7 @@ test("workspace login, packages, stock, add-on approvals and renewal", async (t)
       { $set: { role: "gate" } },
     );
   await call("/native/packages/retail", undefined, 403);
+  await call("/native/resources/retail",undefined,403);
   await call("/native/request", { request: "Renew" }, 403);
   await db
     .collection("staff")

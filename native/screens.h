@@ -18,9 +18,14 @@
         page=entries.contains(key)?key:entries.contains("home")?"home":entries.first();
         notice(feedback);feedback.clear();
         auto *line=reset(false);
-        auto *rail=new QFrame;rail->setObjectName("side");rail->setFixedWidth(225);sidebar=rail;
+        auto *rail=new QFrame;rail->setObjectName("side");
+        auto *navigation=new QScrollArea;
+        navigation->setWidgetResizable(true);
+        navigation->setFixedWidth(225);
+        navigation->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        navigation->setWidget(rail);sidebar=navigation;
         auto *v=new QVBoxLayout(rail);v->setContentsMargins(15,19,15,20);v->setSpacing(0);
-        line->addWidget(rail);brand(v);v->addSpacing(22);
+        line->addWidget(navigation);brand(v);v->addSpacing(22);
         auto *tenant=button(v,str("name").left(19)+"\n"+str("roleLabel"),[this]{showPage("plan");});
         tenant->setIcon(glyph("store"));tenant->setIconSize(QSize(23,23));tenant->setMinimumHeight(55);tenant->setToolTip(str("name"));
         auto nav=[&](QString entry){
@@ -46,7 +51,7 @@
         menu->setCurrentIndex(entries.indexOf(page));head->addWidget(menu,1);
         connect(menu,&QComboBox::activated,this,[this](int i){
             if(waiting)return;
-            auto key=menu->itemData(i).toString();if(key=="setup")step=0;showPage(key);
+            auto key=menu->itemData(i).toString();if(key=="setup")step=resumeStep();showPage(key);
         });
         sidebar->setVisible(width()>=800);menu->setVisible(width()<800);
         {
@@ -85,7 +90,8 @@
         auto *heading=width()<1050?static_cast<QBoxLayout*>(body):row(body);
         auto *copy=new QVBoxLayout;copy->setSpacing(1);heading->addLayout(copy,width()<1050?0:1);
         auto *title=label(copy,page=="home"?"Business overview":titles[page],"title");
-        if(width()<860)title->setStyleSheet("font-size:38px");
+        int titleSize=width()<=950?42:qBound(40,qRound(width()*0.043),68);
+        title->setStyleSheet("font-size:"+number(titleSize)+"px");
         QMap<QString,QString> subs{{"home","A real-time snapshot of your commerce operations."},{"inventory","Manage product pricing, stock levels and barcode labels."},{"settings","Manage your workspace preferences and team."},{"sale","F2 search · F8 checkout"}};
         if(subs.contains(page))label(copy,subs[page],"muted");
         actions=row(heading);
@@ -105,6 +111,18 @@
     }
 #include "overview.h"
 #include "inventory.h"
+    int resumeStep() const {
+        const int next=settings.value("setup/"+profile,0).toInt();
+        if(next>=0 && next<steps.size())return next;
+        auto skipped=settings.value("skipped/"+profile).toStringList();
+        for(int i=0;i<steps.size();++i)if(skipped.contains(steps[i]))return i;
+        return 0;
+    }
+    void setupLink(QBoxLayout *box){
+        bool unfinished=settings.value("setup/"+profile,0).toInt()<steps.size() ||
+            !settings.value("skipped/"+profile).toStringList().isEmpty();
+        button(box,unfinished?"Resume business setup":"Business setup",[this]{step=resumeStep();showPage("setup");});
+    }
     void setup(){
         if(step>=steps.size())step=0;
         QString key=steps[step],pref="setup/"+profile;
@@ -112,18 +130,27 @@
         auto *box=card(body,"Step "+QString::number(step+1)+" of 3");
         auto *value=field(box,labels[step],str(key));value->setMaxLength(step==0?80:180);
         label(box,"Saving changes this field for the business. Skip keeps its current value.","muted");
-        auto advance=[=]{
-            settings.setValue(pref,++step);
+        auto advance=[=](bool skip){
+            auto missed=settings.value("skipped/"+profile).toStringList();
+            missed.removeAll(key);
+            if(skip)missed<<key;
+            settings.setValue("skipped/"+profile,missed);
+            auto completed=settings.value("completed/"+profile).toStringList();
+            if(!skip && !completed.contains(key))completed<<key;
+            settings.setValue("completed/"+profile,completed);
+            ++step;
+            while(step<steps.size() && completed.contains(steps[step]) && !missed.contains(steps[step]))++step;
+            settings.setValue(pref,step);
             showPage(step>=steps.size()?"home":"setup");
         };
         button(box,"Save and continue",[=]{
             QString input=value->text().trimmed();
             if(input.isEmpty()){notice("Enter a value or choose Skip.");return;}
-            api("/native/setup",{{"field",key},{"value",input}},[=](QJsonValue){account[key]=input;advance();});
+            api("/native/setup",{{"field",key},{"value",input}},[=](QJsonValue){account[key]=input;advance(false);});
         },"primary");
         auto *buttons=row(box);
-        button(buttons,"Skip",advance);
-        button(buttons,"Set up later",[=]{settings.setValue(pref,step);showPage("home");});
+        button(buttons,"Skip",[=]{advance(true);});
+        button(buttons,"Set up later",[=]{settings.setValue(pref,step);settings.setValue("defer/"+profile,true);showPage("home");});
     }
     void plans(){
         auto *box=card(body,str("plan")+" plan");
@@ -131,12 +158,16 @@
         for(QJsonValue core:packages)label(box,core["title"].toString()+"   ·   Installed","muted");
         auto limits=account["limits"].toObject();
         for(auto key:limits.keys())if(limits[key].isDouble())label(box,key+"   ·   "+number(limits[key].toDouble())+" included");
+        button(box,"Account security",[this]{accountSecurity();});
         button(box,"Check for approved packages",[this]{sync();});
         if(owner()){
+            setupLink(box);
+            for(QJsonValue req:account["requests"].toArray())
+                label(box,req["request"].toString()+" · "+req["status"].toString(),"muted");
             auto *request=card(body,"Change your plan");
             label(request,"Requests go to the platform owner. Approved packages install automatically after verification.","muted");
             auto *choice=new QComboBox;
-            choice->addItems({"Renew license","Change plan","Retail & billing","Online orders","Events & ticketing","Google Workspace","Other add-on"});
+            choice->addItems({"Renew license","Change plan","Upgrade plan","Downgrade plan","Remove add-on","Retail & billing","Online orders","Events & ticketing","Google Workspace","Other add-on"});
             request->addWidget(choice);
             auto *details=field(request,"Additional details",{},"Plan, features or quantities");
             button(request,"Send request",[=]{
@@ -191,9 +222,18 @@
                 title=text(o,"name");detail=date(text(o,"starts_at"))+"   ·   "+text(o,"venue");
             }
             if(width()<550){title.replace("   ·   ","\n");detail.replace("   ·   ","\n");}
-            list->addItem(title+"\n"+detail);
+            auto *item=new QListWidgetItem(title+"\n"+detail,list);
+            item->setData(Qt::UserRole,o);
         }
         if(!list->count())list->addItem("No records yet.");
+        else button(box,page=="receipts"?"View receipt":page=="events"?"View event":
+                    page=="customers"?"View customer":"View order",[=]{
+            if(!list->currentItem()||list->currentItem()->isHidden()){notice("Select a record first.");return;}
+            auto item=list->currentItem()->data(Qt::UserRole).value<Obj>();
+            if(page=="receipts")receipt(item);
+            else if(page=="events")eventPass(item);
+            else recordDetails(item);
+        });
         connect(search,&QLineEdit::textChanged,list,[=](QString term){
             for(int i=0;i<list->count();i++)list->item(i)->setHidden(!list->item(i)->text().contains(term,Qt::CaseInsensitive));
         });
@@ -204,7 +244,10 @@
                 if(form["parent"]==page)button(box,form["title"].toString(),[=]{packageForm(form.toObject());});
     }
 
+#include "camera.h"
 #include "forms.h"
+#include "transactions.h"
+#include "account.h"
 
     void action(QString kind,Obj input,QString id,QString success){
         api("/action/"+kind,{{"actor",str("actor")},{"tenant",str("tenant")},{"id",id},{"input",input}},[=](QJsonValue result){
@@ -288,10 +331,20 @@
         auto *box=card(body);
         auto *first=field(box,pack?"Order tracking number":"Gate");
         auto *second=field(box,pack?"Product barcode or SKU":"Ticket code");
+        second->setMaxLength(3000);cameraButton(box,second);
+        auto *event=new QComboBox;event->setMinimumContentsLength(8);
+        event->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        event->addItem("All assigned events","");
+        for(QJsonValue e:data["events"].toArray())
+            if(!e["deleted_at"].isString())event->addItem(e["name"].toString(),e["id"].toString());
+        box->addWidget(event);event->setVisible(!pack);
         auto id=uuid();
         button(box,pack?"Verify and pack one item":"Check in ticket",[=]{
-            action(pack?"pack":"checkin",{{pack?"tracking":"gate",first->text().trimmed()},
-                {pack?"code":"token",second->text().trimmed()}},id,pack?"Item packed.":"Ticket status · ");
+            auto code=second->text().trimmed();
+            if(pack){action("pack",{{"tracking",first->text().trimmed()},{"code",code}},id,"Item packed.");return;}
+            if(code.startsWith(origin+"/pass/"))code=code.mid(origin.size()+6);
+            action("checkin",{{"gate",first->text().trimmed()},{"token",code},
+                {"event_id",event->currentData().toString()}},id,"Ticket status · ");
         },"primary");
     }
 #ifdef BM_INTEGRATION_TEST

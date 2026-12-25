@@ -56,7 +56,7 @@
             QString amountText=amount->text();
             int maxWidth=(width()-(width()>=800?285:28))/columns-46;
             for(int size=36;size>=14;size-=2){
-                QFont f("Barlow Condensed");f.setPixelSize(size);f.setWeight(QFont::ExtraBold);
+                QFont f("Barlow Condensed ExtraBold");f.setPixelSize(size);f.setWeight(QFont::ExtraBold);
                 if(QFontMetrics(f).horizontalAdvance(amountText)<maxWidth||size==14){
                     amount->setStyleSheet("font-size:"+QString::number(size)+"px");break;
                 }

@@ -1,7 +1,8 @@
 param([Parameter(Mandatory)][string]$Build,[Parameter(Mandatory)][string]$Ogd,[Parameter(Mandatory)][string]$Output,[string]$Certificate)
 $ErrorActionPreference = "Stop"
 $project = Split-Path $PSScriptRoot
-$version = [regex]::Match((Get-Content "$project/CMakeLists.txt" -Raw),'VERSION (\d+\.\d+\.\d+)').Groups[1].Value
+$version = [regex]::Match((Get-Content "$Build/CMakeCache.txt" -Raw),'CMAKE_PROJECT_VERSION:STATIC=(\d+\.\d+\.\d+)').Groups[1].Value
+if (!$version) {throw 'Build version unavailable'}
 $bundle = Join-Path $Output 'bundle'
 $runtime = Join-Path $Output 'runtime'
 if (Test-Path -LiteralPath $Output) { throw 'Choose a fresh packaging directory' }
@@ -16,6 +17,7 @@ foreach ($dll in 'libgcc_s_seh-1.dll','libstdc++-6.dll','libwinpthread-1.dll'){
 Copy-Item "$project/../public/DM-Sans-LICENSE.txt","$project/terms.txt","$project/Notices/*" -Destination $runtime
 node "$PSScriptRoot/render.mjs" helper $runtime
 if ($LASTEXITCODE) {throw 'Updater generation failed'}
+Set-Content "$runtime/version.txt" $version -Encoding ASCII
 if ($Certificate) {
     $signer = Get-Item -LiteralPath "Cert:\CurrentUser\My\$Certificate"
     function Set-BmSignature([string]$path) {
@@ -30,7 +32,7 @@ if ($Certificate) {
 }
 Compress-Archive -Path "$runtime/*" -DestinationPath "$bundle/runtime.zip"
 Copy-Item "$PSScriptRoot/Install.cmd" -Destination $bundle
-node "$PSScriptRoot/render.mjs" installer $bundle $Ogd $version
+node "$PSScriptRoot/render.mjs" installer $bundle $Ogd $version $Certificate
 if ($LASTEXITCODE) {throw 'Installer generation failed'}
 if ($Certificate) { Set-BmSignature "$bundle/Install.ps1" }
 Compress-Archive -Path "$bundle/*" -DestinationPath "$Output/Lenlu-BM-Windows-x64.zip"
