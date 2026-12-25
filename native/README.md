@@ -37,7 +37,18 @@ The harness uses a test-only localhost origin and temporary profile. It exits an
 
 Push to `feature/native-workspace`. The workflow queues builds, embeds the next published version, verifies all platforms and publishes a prerelease. Failed builds consume no version. A retry after a different release took the version must rerun all jobs to rebuild the binaries. Never retag an existing release. Download the assets together and run `sha256sum -c SHA256SUMS`. Verify each file with `gh attestation verify FILE --repo lenluarun/saas1 --source-digest COMMIT_SHA`.
 
-The default output is a Windows x64 preview installer, unsigned Android ARM64 APK and AAB, an unsigned iOS device app and Xcode project. Regenerate the Xcode project from the included source using the versioned Qt kits and `bash native/ios-build.sh VERSION` on macOS. Generated build paths are machine specific. Choose your development team, provisioning profile and signing identity in Xcode for a physical device.
+### Installing previews
+
+- On Android 9 or newer with ARM64, open `Lenlu-BM-Android-arm64-Preview.apk`. The signed preview uses `me.lenlu.bm.preview`. Install newer previews over the existing copy to retain local data. Never uninstall to resolve a signature conflict while offline transactions are pending. The production build remains `me.lenlu.bm`. Unsigned APK and AAB files are build artifacts only.
+- On Windows x64, run `Lenlu-BM-Windows-x64-Setup.exe` and review the license. Open **Lenlu BM (Preview)** from Start and sign in. Rerun setup for repair, or remove the preview from Installed apps. The per-user preview keeps a separate program folder and shortcut from the signed channel. It leaves workspace data in place. No PowerShell policy change is needed. This preview has no Authenticode signature. Check its GitHub attestation before running it.
+- For publisher-signed Windows builds, extract the Windows ZIP and use `Install.cmd`. These builds retain the terminal installer, catalog checks, updates and rollback.
+- The iOS archive requires Apple signing. Regenerate the Xcode project from the included source using the versioned Qt kits and `bash native/ios-build.sh VERSION` on macOS. Generated build paths are machine specific. Choose your development team, provisioning profile and signing identity in Xcode for a physical device.
+
+### Packaging
+
+The Android job uses Qt 6.10.3 and NDK r27c with flexible page sizes. The preview signing job uses the `bm-android-preview` GitHub environment restricted to `feature/native-workspace`. It requires `BM_PREVIEW_KEYSTORE` (base64 PKCS12, alias `bm-preview`) and `BM_PREVIEW_PASSWORD`. Keep this identity stable and separate from the store key. The job checks the signed APK against the public certificate fingerprint in `native/sign-preview.sh` and tests every bundled ARM64 library for 16 KB alignment. Missing or mismatched credentials stop the release.
+
+Windows previews use Inno Setup 6.7.3. Run `native/installer/check-preview.ps1 -Runtime <runtime-directory>` on Windows to build an isolated installer and test license handling, failed startup, installation, repair, downgrade rejection and uninstall.
 
 Configure signing material only as protected GitHub Actions secrets on a trusted branch. Use `BM_WINDOWS_PFX` (base64 PFX) and `BM_WINDOWS_PASSWORD` for a trusted Authenticode signing certificate. Use `BM_ANDROID_KEYSTORE` (base64 keystore), `BM_ANDROID_ALIAS`, `BM_STORE_PASSWORD` and `BM_KEY_PASSWORD` for Android. For Apple distribution, use `BM_IOS_P12` (base64 certificate and private key), `BM_IOS_PASSWORD` and `BM_IOS_PROFILE` (base64 App Store profile for `me.lenlu.bm`). The workflow rejects ad-hoc and development profiles because they can expose device identifiers. Partial configurations fail packaging. Never commit credentials.
 

@@ -16,6 +16,8 @@ try {
     & "$PSScriptRoot/check.ps1" -Bundle "$PWD/out/bundle"
     if ($certificate) {
         Copy-Item "$PWD/out/bundle/runtime.zip" "$PWD/out/Lenlu-BM-Windows-runtime.zip"
+    } else {
+        & "$PSScriptRoot/check-preview.ps1" -Runtime "$PWD/out/runtime"
     }
 } finally {
     if ($path -and (Test-Path -LiteralPath $path)) { Remove-Item -LiteralPath $path -Force }

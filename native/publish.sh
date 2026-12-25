@@ -15,9 +15,17 @@ release=$(find_release "$tag")
 if [[ -z "$release" ]]; then
   draft=$(find_release "$stage")
   if [[ -z "$draft" ]]; then
+    windows='On Windows x64, download and run Lenlu-BM-Windows-x64-Setup.exe. The preview is unsigned and installs for your account.'
+    if [[ -f out/Lenlu-BM-Windows-runtime.zip ]]; then
+      windows='On Windows x64, extract Lenlu-BM-Windows-x64.zip and open Install.cmd.'
+    fi
+    notes=$(printf '%s\n\n' \
+      'On Android 9 or newer with ARM64, download and open Lenlu-BM-Android-arm64-Preview.apk. Keep this preview installed to update it in place. It uses a separate signing key and app ID from the store build.' \
+      "$windows" 'The iOS archive requires Apple signing before installation.' \
+      "Native preview from $GITHUB_SHA. See SHA256SUMS and GitHub build attestations.")
     draft=$(gh api "$api/releases" -f tag_name="$stage" -f target_commitish="$GITHUB_SHA" \
       -F draft=true -F prerelease=true -f name="Lenlu BM $VERSION" \
-      -f body="Native preview from $GITHUB_SHA. See SHA256SUMS and GitHub build attestations. Mobile packages require platform signing before device installation." --jq .id)
+      -f body="$notes" --jq .id)
   fi
   test "$(gh api "$api/releases/$draft" --jq '[.draft,.target_commitish] | @tsv')" = $'true\t'"$GITHUB_SHA"
   gh release upload "$stage" out/* --clobber
