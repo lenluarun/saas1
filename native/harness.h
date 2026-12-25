@@ -44,14 +44,16 @@
                 if(part==0){
                     ok=cart.isEmpty()&&message->text().contains("Sale completed")&&click("Find receipt");
                     if(ok)ok=entry("Invoice number or receipt QR",data.value("sales")[0]["reference"].toString())&&click("Find receipt");
-                }else if(part==1){
-                    ok=click("Return items");
+                }else if(part==1)ok=click("ESC/POS");
+                else if(part==2)ok=QDir().entryList({"Lenlu-*.bin"}).size()==1&&click("Save PDF");
+                else if(part==3){
+                    ok=QDir().entryList({"Lenlu-*.pdf"}).size()==1&&click("Return items");
                     auto *qty=scroll->widget()->findChild<QLineEdit*>();
                     if(qty)qty->setText("1");
                     ok=ok&&qty&&click("Review refund");
-                }else if(part==2)ok=click("Confirm refund");
+                }else if(part==4)ok=click("Confirm refund");
                 else ok=message->text().contains("Return recorded")&&click("Plan && add-ons");
-                if(part++<3)stage--;
+                if(part++<5)stage--;
                 break;
             }
             case 10:{

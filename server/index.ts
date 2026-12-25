@@ -7,6 +7,7 @@ import { labels } from "../shared/invoice";
 import { dispatch } from "./dispatch";
 import { numberOf, entryPass, scanTicket } from "./tickets";
 import { ticketNumber } from "../shared/tickets";
+import { printerJob } from "../shared/printer";
 import { receiptPdf, ticketPdf } from "./pdf";
 import { mobile } from "../shared/model";
 import { enrollment, team } from "./enrollment";
@@ -434,6 +435,11 @@ app.get("/api/public/receipt/:token{/pdf}", async (req, res) => {
   );
   if (!sale) throw Error("Receipt unavailable");
   const seller = sale.seller || t;
+  if (req.query.format === "escpos" && !req.path.endsWith("/pdf")) {
+    const width = z.enum(["58mm", "80mm"]).parse(req.query.width);
+    const job = printerJob(sale, seller, base() + "/r/" + req.params.token, width);
+    return res.attachment(sale.reference + ".bin").send(Buffer.from(job));
+  }
   if (req.path.endsWith("/pdf")) {
     const bytes = await receiptPdf(
       sale,

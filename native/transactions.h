@@ -35,6 +35,10 @@
         label(box,"Total · "+money(sale["total"].toDouble()),"brand");
         for(QJsonValue pay:sale["payments"].toArray())label(box,pay["method"].toString()+" · "+money(pay["amount"].toDouble()));
         for(QJsonValue credit:sale["credits"].toArray())label(box,credit["reference"].toString()+" · −"+money(credit["total"].toDouble()));
+        auto *paper=new QComboBox;paper->addItems({"80mm","58mm","A4"});paper->setAccessibleName("Paper width");box->addWidget(paper);
+        auto *formats=row(box);
+        button(formats,"Save PDF",[=]{exportReceipt(sale,paper->currentText(),false);});
+        button(formats,"ESC/POS",[=]{exportReceipt(sale,paper->currentText(),true);});
         copyLink(box,"Copy receipt link","receipt",id,"/r/");
         for(QString channel:{"Email","WhatsApp"}){
             if(!data.value("integrations")[channel].toBool())continue;

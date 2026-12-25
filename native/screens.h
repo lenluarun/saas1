@@ -98,7 +98,7 @@
         auto *title=label(copy,page=="home"?"Business overview":titles[page],"title");
         int titleSize=width()<=950?42:qBound(40,qRound(width()*0.043),68);
         title->setStyleSheet("font-size:"+number(titleSize)+"px");
-        QMap<QString,QString> subs{{"home","A real-time snapshot of your commerce operations."},{"inventory","Manage product pricing, stock levels and barcode labels."},{"settings","Manage your workspace preferences and team."},{"sale","F2 search · F8 checkout"}};
+        QMap<QString,QString> subs{{"home","A real-time snapshot of your commerce operations."},{"inventory","Manage product pricing, stock levels and barcode labels."},{"receipts","Sales, cashier performance and register reconciliation."},{"settings","Manage your workspace preferences and team."},{"sale","F2 search · F8 checkout"}};
         if(subs.contains(page))label(copy,subs[page],"muted");
         actions=row(heading);
         if(page=="home")overview();
@@ -203,20 +203,24 @@
             if(limit.isNull() || limit.toInt()>result["accounts"].toArray().size())googleSetup(box);
         });
     }
+#include "exports.h"
     void records(){
+        if(page=="receipts"&&reportHeader())return;
         auto *box=card(body);
         auto *search=field(box,"Search",{},"Filter records");
         auto *list=new QListWidget;list->setWordWrap(true);list->setMinimumHeight(340);box->addWidget(list);
         list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         list->setResizeMode(QListView::Adjust);
         list->setStyleSheet("QListWidget{padding:0} QListWidget::item{padding:6px}");
+        if(page=="receipts")button(actions,"Export CSV",[=]{exportSales(list);});
         auto items=data[page=="receipts"?"sales":page].toArray();
         for(QJsonValue v:items){
             Obj o=v.toObject();
             QString title,detail;
             if(page=="receipts"){
-                title=text(o,"reference")+"   ·   "+money(o["total"].toDouble()-o["refundTotal"].toDouble());
-                detail=date(text(o,"created_at"))+"   ·   "+text(o,"status")+"   ·   "+text(o,"channel");
+                if(QDateTime::fromString(text(o,"created_at"),Qt::ISODate).toLocalTime().date()<QDate::currentDate().addDays(1-reportDays))continue;
+                title=text(o,"reference")+"   ·   "+money(netTotal(o));
+                detail=date(text(o,"created_at"))+"   ·   "+text(o,"customer")+"   ·   "+text(o,"status")+"   ·   "+text(o,"channel");
             }else if(page=="customers"){
                 title=text(o,"name")+"   ·   "+text(o,"phone");
                 detail=number(o["points"].toDouble())+" points   ·   Store credit "+money(o["wallet"].toDouble());

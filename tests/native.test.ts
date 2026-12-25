@@ -140,6 +140,15 @@ test("workspace login, packages, stock, add-on approvals and renewal", async (t)
     payments: [{ method: "Cash", amount: total }],
   });
   assert.equal((await lots())[0].bins[0].quantity, 2);
+  const {token} = await call("/tokens/receipt/" + sale.id);
+  for (const width of ["58mm","80mm"]) {
+    const response = await fetch(base + "/public/receipt/" + token + "?format=escpos&width=" + width);
+    assert.equal(response.status,200);
+    const job = Buffer.from(await response.arrayBuffer());
+    assert.deepEqual([...job.subarray(0,2)],[27,64]);
+    assert.deepEqual([...job.subarray(-3)],[29,86,0]);
+    assert.ok(job.includes(sale.reference));
+  }
   const quote=await call("/native/return-quote",{id:sale.id,items});
   assert.equal(quote.total,total);
   const refund={id:sale.id,items,confirmed:true,amount:quote.total,revision:quote.revision};
