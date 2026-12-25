@@ -1,0 +1,60 @@
+#include <QtWidgets>
+#include <QtNetwork>
+#include <QSvgRenderer>
+#include <functional>
+
+using Obj = QJsonObject;
+using Arr = QJsonArray;
+using Callback = std::function<void(QJsonValue)>;
+using Action = std::function<void()>;
+
+#ifdef BM_INTEGRATION_TEST
+const QString origin = "http://127.0.0.1:37127";
+#else
+const QString origin = "https://bm.lenlu.me";
+#endif
+
+QString hashOf(const QByteArray &bytes) {
+    return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
+}
+
+QString money(double paise) {
+    return QString::fromUtf8("₹") + QLocale(QLocale::English,QLocale::India).toString(paise/100.0,'f',2);
+}
+
+QString uuid() {return QUuid::createUuid().toString(QUuid::WithoutBraces);}
+
+QStringList strings(const QJsonValue &value) {
+    QStringList out;
+    for(auto v : value.toArray()) out << v.toString();
+    return out;
+}
+
+#include "workspace.h"
+
+int main(int argc, char **argv) {
+    QApplication app(argc,argv);
+    app.setOrganizationName("Lenlu Groups");
+    app.setApplicationName("Lenlu BM");
+#ifdef BM_INTEGRATION_TEST
+    app.setApplicationName("Lenlu BM UI test");
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,QDir::currentPath());
+#endif
+    app.setApplicationVersion(BM_VERSION);
+    app.setStyle("Fusion");
+    auto regular=QFontDatabase::addApplicationFont(":/DM-Sans.ttf");
+    QFontDatabase::addApplicationFont(":/DM-Sans-Bold.ttf");
+    app.setFont(QFont(QFontDatabase::applicationFontFamilies(regular).value(0,"DM Sans"),10));
+    QFontDatabase::addApplicationFont(":/Barlow-800.ttf");
+    QFontDatabase::addApplicationFont(":/Barlow-900.ttf");
+    app.setWindowIcon(QIcon(":/icon-192.png"));
+    Workspace window;
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+    window.showMaximized();
+#else
+    window.resize(1250,900);
+    window.show();
+#endif
+    return app.exec();
+}

@@ -103,7 +103,7 @@ try {
   await buyer.getByText("City evenings").waitFor();
   await buyer.getByRole("link",{name:"Get custom pricing"}).waitFor();
   await buyer.getByRole("button",{name:"Retail & billing"}).click();
-  assert.equal(await buyer.getByRole("link",{name:"Build my plan"}).getAttribute("href"),"/pricing/custom?service=retail");
+  await buyer.getByRole("checkbox",{name:"Billing & inventory"}).and(buyer.locator(":checked")).waitFor();
   await buyer.getByRole("button",{name:"Events & ticketing"}).click();
   await buyer.locator(".eventrow").waitFor();
   for (const width of [360,390,768,1280,1440]) {
@@ -166,7 +166,7 @@ try {
   assert.equal(await db.collection("tickets").countDocuments(), 2);
   await buyer.goto("/");
   await buyer.getByRole("link",{name:"Get custom pricing"}).click();
-  await buyer.waitForURL("**/pricing/custom");
+  await buyer.waitForURL("**/#custom-pricing");
   await buyer.getByText("Price on request",{exact:true}).waitFor();
   assert.equal(await buyer.getByText(/Lowest published match/).count(),0);
   await owner.goto("/owner/subscriptions");
@@ -202,12 +202,27 @@ try {
   await buyer.getByLabel("Gate scanners",{exact:true}).check();
   await buyer.getByLabel("Gate scanners quantity",{exact:true}).fill("3");
   await buyer.locator(".finder-result strong").filter({hasText:"₹1,070"}).waitFor();
+  await buyer.getByRole("button",{name:"Retail & billing"}).click();
+  assert.equal(await buyer.getByLabel("Tickets",{exact:true}).inputValue(),"250");
+  assert.equal(await buyer.getByLabel("Gate scanners quantity",{exact:true}).inputValue(),"3");
   await buyer.getByRole("button",{name:"Yearly",exact:true}).click();
   await buyer.getByText(/You save ₹1,284 per year/).waitFor();
   await buyer.locator(".finder-result strong").filter({hasText:"₹11,556"}).waitFor();
-  for (const width of [360,390,768,1280,1440]){
+  for (const width of [320,360,390,768,1280,1440]){
     await buyer.setViewportSize({width,height:900});
     assert.ok(await buyer.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"Pricing overflow "+width);
+    await buyer.locator(".finder-cycle").scrollIntoViewIfNeeded();
+    assert.ok(await buyer.evaluate(()=>{
+      const bounds=(selector:string)=>document.querySelector("#custom-pricing "+selector)!.getBoundingClientRect();
+      return bounds(".finder-result").bottom <= bounds(".price-lines").top+1 &&
+        bounds(".price-lines").bottom <= bounds(".finder-contact").top+1 &&
+        bounds(".finder-fields").bottom <= bounds(".compact-total").top+1 &&
+        bounds(".compact-total").bottom <= bounds(".extra-row").top+1;
+    }),"Pricing sections overlap at "+width);
+  }
+  if(process.env.BM_PREVIEW){
+    await buyer.evaluate(()=>document.fonts.ready);
+    await buyer.locator("#custom-pricing").screenshot({path:".data/pricing.png",animations:"disabled"});
   }
   await buyer.getByLabel("Business or event name").fill("Garden Studio");
   await buyer.getByLabel("Reply email").fill("garden@example.invalid");

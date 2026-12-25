@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Query } from "./db";
+import { pick } from "../shared/putAway";
 export async function receive(
   q: Query,
   t: string,
@@ -34,6 +35,8 @@ export async function consume(
     if (need <= 0) break;
     const take = Math.min(need, Number(r.quantity));
     await q.adjustLot(r.id, -take);
+    if (r.bins?.length)
+      await q.change("lots", { id: r.id }, { $set: { bins: pick(r.bins, take) } });
     await q.insert("stock_movements", {
       tenant_id: t,
       id: randomUUID(),

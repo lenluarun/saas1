@@ -35,12 +35,12 @@ function Breakdown({rates,need}:{rates:Rates;need:Need}) {
   </>;
 }
 
-export function PlanFinder({yearly,preview}:{yearly:boolean;preview?:Rates}) {
+export function PlanFinder({yearly,preview,suggested}:{yearly:boolean;preview?:Rates;suggested?:string}) {
   const [live,setLive]=useState<Publication|null>();
   const [failed,setFailed]=useState(false);
   const [reload,retry]=useState(0);
   const [period,setPeriod]=useState<Need["period"]>(yearly?"yearly":"monthly");
-  const [selected,setSelected]=useState<Service[]>(()=>{
+  const [initial]=useState<Service[]>(()=>{
     const service=new URLSearchParams(location.search).get("service");
     return [service==="commerce"||service==="retail"?service:"events"];
   });
@@ -48,6 +48,10 @@ export function PlanFinder({yearly,preview}:{yearly:boolean;preview?:Rates}) {
     staff:"1",branches:"0",products:"0",invoices:"0",events:"1",tickets:"0",
   });
   const [added,add]=useState<Record<string,string>>({});
+  // Follow the landing page's workflow until the visitor edits their quote.
+  const [custom,setSelected]=useState<Service[]|null>(null);
+  const selected:Service[]=custom??(suggested==="events"||suggested==="retail"||suggested==="commerce"?[suggested]:initial);
+  const keepSelection=()=>{if(!custom)setSelected(selected)};
   const [busy,setBusy]=useState(false);
   const [sent,setSent]=useState(false);
   const [error,setError]=useState("");
@@ -97,12 +101,15 @@ export function PlanFinder({yearly,preview}:{yearly:boolean;preview?:Rates}) {
     try{calculate(rates,need)}catch(e:any){validation=e.message}
   }
   const disabled=!!validation || busy || sent || (!preview && (live===undefined||failed||changed));
+  const estimate=suggested && rates && !validation && !failed && <div className="compact-total">
+    {period==="yearly"?"Yearly":"Monthly"} estimate <b>{amount(calculate(rates,need).total)}</b>
+  </div>;
   return <section className="finder" aria-label={preview?"Pricing preview":"Custom pricing"}>
     <div className="finder-left">
       <div className="finder-kicker"><SlidersHorizontal size={16}/>{preview?"Private preview":"Custom pricing"}</div>
       <h2>Build your plan</h2>
       <p>Choose features and enter the capacity you need. Each rate is monthly unless you select yearly billing.</p>
-      <form id="quote-request" onSubmit={async e=>{
+      <form id="quote-request" onChangeCapture={keepSelection} onSubmit={async e=>{
         e.preventDefault();
         if(disabled || preview) return;
         const form=new FormData(e.currentTarget);
@@ -136,6 +143,7 @@ export function PlanFinder({yearly,preview}:{yearly:boolean;preview?:Rates}) {
             </label>)}
           </div>
           <p>Enter the total quantity, including any allowance. Use zero for anything you don’t need.</p>
+          {estimate}
           {!!rates?.extras.length && <><h3>Optional features</h3>
             {rates.extras.map(x=><div key={x.id} className="extra-row">
               <label><input type="checkbox" aria-label={x.name} checked={added[x.id]!=null}
@@ -150,7 +158,7 @@ export function PlanFinder({yearly,preview}:{yearly:boolean;preview?:Rates}) {
                 step="1" value={added[x.id]} onChange={e=>add({...added,[x.id]:e.target.value})}/>}
             </div>)}</>}
           <div className="finder-cycle" role="group" aria-label="Quote billing cycle">
-            {(["monthly","yearly"] as const).map(p=><button type="button" key={p} aria-pressed={period===p} onClick={()=>setPeriod(p)}>
+            {(["monthly","yearly"] as const).map(p=><button type="button" key={p} aria-pressed={period===p} onClick={()=>{keepSelection();setPeriod(p)}}>
               {p==="monthly"?"Monthly":"Yearly"}
             </button>)}
           </div>

@@ -32,6 +32,7 @@ import { invoiceNumber } from "./invoices";
 import { seal, digest, hashPassword } from "./crypto";
 import { connections } from "./integrations";
 import { receive, consume, restore } from "./stock";
+import { allocate } from "../shared/putAway";
 const text = z.string().trim().min(1).max(250);
 const line = z.object({
   product_id: text,
@@ -234,6 +235,7 @@ export async function perform(
         "resume",
         "product",
         "receive",
+        "putAway",
         "refund",
         "returnItems",
       ].includes(kind)
@@ -621,6 +623,21 @@ export async function perform(
               { $set: { expiry: a.expiry || null } },
             );
         }
+        break;
+      }
+      case "putAway": {
+        allow(user, ["owner", "manager", "floor"]);
+        const a = z.object({
+          product_id: text, lot: text, location: text.max(60),
+          quantity: z.number().positive().max(1000000),
+        }).strict().parse(input);
+        const [product] = await q.find("products", { id: a.product_id, catalog_kind: "retail" });
+        const [lot] = await q.find("lots", { product_id: a.product_id, id: a.lot });
+        if (!product || !lot || (product.unit === "ea" && !Number.isInteger(a.quantity)))
+          throw Error("Invalid batch or quantity");
+        const bins = allocate(lot.quantity, lot.bins, a.location, a.quantity);
+        await q.change("lots", { id: lot.id }, { $set: { bins } });
+        result = { ...a, id: lot.id, bins };
         break;
       }
       case "receive": {

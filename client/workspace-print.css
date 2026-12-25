@@ -385,7 +385,12 @@
   }
 }
 
+.app .pagehead:has([aria-label="Export inventory"])>.actions{min-width:0;flex-wrap:wrap;justify-content:flex-end}
+.app .pagehead:has([aria-label="Export inventory"])>div:first-child{flex-shrink:0;max-width:min(42%,480px)}
+.app .inventory-list td .actions{flex-wrap:wrap;min-width:145px}
 @media(max-width:760px){
+ .app .pagehead:has([aria-label="Export inventory"])>div:first-child{max-width:100%}
+ .app .pagehead:has([aria-label="Export inventory"])>.actions{justify-content:flex-start}
  .app .pagehead>.actions{flex-wrap:wrap;max-width:100%;min-width:0;gap:8px}
  .app .scanlayout,.app .posgrid{grid-template-columns:minmax(0,1fr)}
  .app .scanlayout>* , .app .scanlayout .form,.app .scanlayout label,.app .scanlayout select{min-width:0;max-width:100%}

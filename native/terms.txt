@@ -1,0 +1,9 @@
+Lenlu BM workspace license
+
+Use this app only for a business that has authorized you to access its Lenlu BM workspace. Your business agreement and current subscription determine the tools, limits and expiry date. Sign in online to verify access. Never share credentials or recovery codes.
+
+This device downloads the workspace configuration for your assigned role and plan. When access changes, the app refreshes or removes packages. Business records stay in the existing Lenlu BM service. Your workspace administrator manages staff access.
+
+Installation does not purchase a subscription. Requests for extra features and renewals go to Lenlu for review. No payment or plan change occurs when you submit a request.
+
+The app checks for updates at startup. Only install releases from Lenlu. Decline to exit without accepting. The installer and app each require your explicit acceptance.

@@ -19,6 +19,7 @@ import {
 import { agreements } from "./agreements";
 import { homepage, media } from "./homepage";
 import { owner, plans } from "./owner";
+import { native, billingOwner, requestPlan } from "./native";
 import { sessions } from "./sessions";
 import { security, resets, verifyFactor, limited, ip } from "./security";
 
@@ -373,6 +374,16 @@ app.post("/api/login", async (req, res) => {
   });
   if (!ok) return res.status(401).json({ error: "Check your credentials" });
   const [tenant] = await query.find("tenants", { id: u.tenant_id });
+  if (req.get("X-BM-Client") === "native") {
+    if (u.agency) return res.status(403).json({error:"Use your business workspace account"});
+    if (tenant?.status === "active" && tenant.expires && tenant.expires <= new Date() && billingOwner(u)) {
+      // Expired accounts can request renewal after password and MFA verification.
+      // Never create a session or grant business data access on this path.
+      if (req.body.renew === true)
+        return res.json({...await requestPlan(tenant,u,"Renew expired license"),renewal:true});
+      return res.status(403).json({error:"License expired",renewable:true});
+    }
+  }
   if (
     !tenant ||
     tenant.status !== "active" ||
@@ -554,6 +565,7 @@ app.use("/api", async (req, res, next) => {
   const [t] = await query.find("tenants", { id: u.tenant_id });
   if (!t || t.status !== "active" || (t.expires && t.expires <= new Date()))
     return res.status(403).json({ error: "Business access is inactive" });
+  res.locals.licenseEnd = t.expires;
   if (t.parent_id) {
     const [parent] = await query.find("tenants", {
       id: t.parent_id,
@@ -562,6 +574,8 @@ app.use("/api", async (req, res, next) => {
     if (!parent || (parent.expires && parent.expires <= new Date()))
       throw Error("Main business inactive");
     const [parentPlan] = await query.find("plans", { name: parent.plan });
+    if (parent.expires && (!t.expires || parent.expires < t.expires))
+      res.locals.licenseEnd = parent.expires;
     for (const key of ["retail", "events", "commerce"])
       t.features[key] =
         t.features[key] &&
@@ -569,6 +583,7 @@ app.use("/api", async (req, res, next) => {
         parentPlan?.features?.[key] !== false;
   }
   const [plan] = await query.find("plans", { name: t.plan });
+  res.locals.planLimits = plan?.limits;
   if (plan)
     for (const k of ["retail", "events", "commerce"])
       t.features[k] = t.features[k] && plan.features[k];
@@ -582,6 +597,7 @@ app.use("/api", async (req, res, next) => {
   Object.assign(res.locals, { user: u, tenant: t });
   next();
 });
+app.use("/api/native", native);
 app.use("/api/workspace", workspace);
 app.use("/api/delivery", delivery);
 app.use("/api/dispatch", dispatch);

@@ -1210,7 +1210,7 @@ createRoot(document.getElementById("root")!).render(
       "events",
       "fulfilment",
     ].includes(route) ||
-    (!route && location.hash && location.hash !== "#programme") ? (
+    (!route && location.hash && !["#programme","#custom-pricing"].includes(location.hash)) ? (
     <App />
   ) : (
     <Programme />

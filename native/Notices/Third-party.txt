@@ -1,0 +1,5 @@
+Lenlu BM uses Qt 6.8.3 (Core, Gui, Widgets, Network, platform and image plugins) under the GNU Lesser General Public License version 3. Qt is copyright The Qt Company Ltd and contributors. Qt source for this version is available at https://download.qt.io/archive/qt/6.8/6.8.3/single/ . The Qt libraries may be replaced with compatible modified copies. The application source and build instructions are supplied separately.
+
+DM Sans is distributed under the SIL Open Font License. See DM-Sans-LICENSE.txt.
+Windows builds include MinGW-w64, GCC runtime libraries and winpthreads. See the accompanying licenses and runtime exception.
+Android builds include OpenSSL from the KDAB android_openssl project, revision b71f1470962019bd89534a2919f5925f93bc5779. See https://github.com/KDAB/android_openssl and https://www.openssl.org/ .

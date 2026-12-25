@@ -1,0 +1,369 @@
+#pragma once
+#include "updates.h"
+#include "charts.h"
+
+class Workspace final : public QWidget {
+    QNetworkAccessManager net;
+    QSettings settings;
+    QVBoxLayout *root = new QVBoxLayout(this);
+    QLabel *message = new QLabel;
+    QScrollArea *scroll = new QScrollArea;
+    QPointer<QScrollArea> section;
+    QPointer<QWidget> searchBar;
+    QPointer<QLabel> breadcrumb;
+    QTimer refresh, deadline;
+    QVBoxLayout *body = nullptr;
+    QBoxLayout *shell = nullptr;
+    QBoxLayout *actions = nullptr;
+    QWidget *sidebar = nullptr;
+    QComboBox *menu = nullptr;
+    Obj account, data;
+    Arr packages, cart;
+    QString page, profile, feedback, renewEmail;
+    bool waiting = false, checkedSetup = false;
+    int step = 0, days = 7;
+    bool threeDay = false;
+    QString productId,channel,coupon,mobile,customerId;
+    QPointer<QVBoxLayout> cartArea;
+    QHash<QString,QPixmap> thumbnails;
+    const QStringList steps{"name","address","footer"};
+    const QMap<QString,QString> titles{
+        {"home","Overview"},{"sale","Point of sale"},{"inventory","Inventory"},
+        {"putAway","Put away"},{"receive","Receive stock"},{"orders","Orders"},
+        {"pack","Pack an order"},{"events","Events"},{"checkin","Gate scanner"},
+        {"receipts","Reports"},{"google","Google Workspace"},{"plan","Plan & add-ons"},
+        {"setup","Business setup"},{"customers","Customers"},{"bookings","Booking office"},
+        {"bills","Bill generator"},{"studio","Receipt studio"},{"scanner","Scanner"},{"settings","Settings"}};
+
+    QString str(QString key) const { return account[key].toString(); }
+    bool owner() const { return account["owner"].toBool(); }
+    static QString text(Obj obj, QString key) {return obj[key].toString();}
+    static QString date(QString iso) {
+        return QDateTime::fromString(iso, Qt::ISODate).toLocalTime().toString("dd MMM yyyy · HH:mm");
+    }
+    static QString number(double value) { return QString::number(value,'g',10); }
+    static QString qty(Obj p) {return number(p["stock"].toDouble())+" "+text(p,"unit");}
+    void notice(QString s) {
+        message->setText(s);
+        message->setVisible(!s.isEmpty());
+    }
+    void busy(bool value) {
+        waiting=value;
+        scroll->setEnabled(!value);
+    }
+
+    void api(QString path, Obj post, Callback done, bool background=false) {
+        if(waiting) return;
+        QNetworkRequest request{QUrl(origin+"/api"+path)};
+        request.setTransferTimeout(20000);
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
+        request.setHeader(QNetworkRequest::ContentTypeHeader,"application/json");
+        request.setRawHeader("X-BM-Client","native");
+        request.setRawHeader("User-Agent","LenluBM/" BM_VERSION);
+        auto *reply=post.isEmpty()?net.get(request):net.post(request,QJsonDocument(post).toJson(QJsonDocument::Compact));
+        waiting=true;
+        if(!background){busy(true); notice("Connecting…");}
+        connect(reply,&QNetworkReply::finished,this,[=]{
+            reply->deleteLater();
+            busy(false);
+            const int status=reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            auto raw=reply->readAll();
+            auto result=QJsonDocument::fromJson(raw);
+            Obj obj=result.object();
+            if(path=="/logout"){signedOut();return;}
+            if(path=="/login" && obj["renewable"].toBool()){
+                renewEmail=post["email"].toString(); login();
+                notice("License expired. Verify your credentials to request renewal.");return;
+            }
+            if(status==401 || (status==403 && path!="/login")){
+                signedOut(obj["error"].toString("Access changed. Sign in again.")); return;
+            }
+            if(status!=200 || reply->error() || result.isNull()){
+                QString error=obj["error"].toString("Unable to connect. Check your connection and try again.");
+                if(path.startsWith("/native/packages/") || path=="/data" || path=="/native/manifest")
+                    signedOut(error);
+                else notice(error);
+                return;
+            }
+            if(!background) notice("");
+            if(path.startsWith("/native/packages/")) done(QString::fromUtf8(raw));
+            else if(result.isArray()) done(result.array());
+            else done(obj);
+        });
+    }
+    void signedOut(QString why={}) {
+        refresh.stop(); deadline.stop(); checkedSetup=false;
+        net.setCookieJar(new QNetworkCookieJar(&net));
+        account={}; packages={}; data={}; cart={}; page.clear(); profile.clear();
+        feedback.clear(); renewEmail.clear();coupon.clear();mobile.clear();customerId.clear();channel.clear();thumbnails.clear();productId.clear();inventoryTerm.clear();inventoryOffset=0;lowOnly=false;
+        theme(); login(); notice(why);
+    }
+
+    // UI primitives use the same type, colors and spacing as the workspace.
+    bool dark() const {return !account.isEmpty() && settings.value("dark",false).toBool();}
+    QIcon glyph(QString key) const {
+        QFile f(":/icons/"+key+".svg");f.open(QFile::ReadOnly);
+        auto bytes=f.readAll();if(dark())bytes.replace("#60655b","#caccc4");
+        QSvgRenderer icon(bytes);
+        QPixmap p(36,36);p.fill(Qt::transparent);QPainter paint(&p);icon.render(&paint);paint.end();
+        return QIcon(p);
+    }
+    void theme() {
+        QString style=R"CSS(
+        QWidget{background:transparent;color:%1;font-size:13px;}
+        QWidget#window,QWidget#base{background:%2}
+        QLabel#title,QLabel#brand,QLabel#wordmark{font-family:"Barlow Condensed";font-weight:700;letter-spacing:-0.3px}
+        QLabel#title{font-size:52px;letter-spacing:-0.65px}
+        QLabel#brand{font-size:24px;}
+        QLabel#wordmark{font-size:34px;font-weight:900;letter-spacing:-1.7px}
+        QLabel#muted{color:%3;font-size:12px}
+        QLabel#amount{font-family:"Barlow Condensed";font-size:36px;font-weight:700}
+        QLabel#eyebrow{font-size:10px;font-weight:700;letter-spacing:1px;padding-left:12px}
+        QFrame#card,QFrame#login{background:%4;border:1px solid %1}
+        QFrame#login{border:2px solid #151613}
+        QFrame#login QLineEdit{border-radius:7px}
+        QFrame#side{background:%6;border-right:2px solid %1}
+        QFrame#top{background:%4;border-bottom:2px solid %1}
+        QScrollArea{border:none}
+        QLineEdit,QComboBox,QListWidget,QPlainTextEdit,QDateTimeEdit{background:%4;border:1px solid %5;padding:8px;min-height:20px}
+        QLineEdit:focus,QComboBox:focus{border-color:#efae25}
+        QComboBox QAbstractItemView{background:%4;color:%1;selection-background-color:#ffe137;selection-color:#151613}
+        QListWidget::item{padding:10px;border-bottom:1px solid %5}
+        QListWidget::item:selected{background:#ffe137;color:#151613}
+        QPushButton{background:%4;border:1px solid %1;padding:8px 12px;font-weight:700;min-height:19px}
+        QPushButton:hover{background:%6}
+        QPushButton#primary{background:#ffdc34;color:#171813;border-color:#171813}
+        QPushButton#primary:hover{background:#f9cd08}
+        QPushButton#nav,QPushButton#active{text-align:left;border:0;padding:10px 12px;color:%3;background:transparent}
+        QPushButton#nav:hover{background:%4}
+        QPushButton#active{background:#ffe137;color:#181914;border-top:1px solid #181914;border-bottom:1px solid #181914}
+        QPushButton#flat{background:transparent;border:none;padding:5px;}
+        QPushButton#flat:hover{background:%6}
+        QPushButton:disabled{color:#888}
+        QLabel#notice{background:#fff1c6;color:#493316;padding:10px 16px}
+        QCheckBox{spacing:9px;padding:4px 0}
+        QCheckBox::indicator{width:16px;height:16px;border:1px solid %3;background:%4;border-radius:2px}
+        QCheckBox::indicator:checked{background:#ffdc34;border:2px solid #151613}
+        )CSS";
+        setStyleSheet(style.arg(dark()?"#eef0e9":"#262823",dark()?"#1b1c19":account.isEmpty()?"#f8f7f1":"#f4f3ed",
+          dark()?"#b7beb1":"#666b62",dark()?"#282a24":"#fffefa",dark()?"#5c6054":"#b7b7ab",dark()?"#20221e":"#f7f6ef"));
+    }
+    QBoxLayout* reset(bool centered) {
+        if(auto *old=scroll->takeWidget()) old->deleteLater();
+        sidebar=nullptr; menu=nullptr; section=nullptr; searchBar=nullptr;breadcrumb=nullptr;
+        auto *base=new QWidget; base->setObjectName("base");
+        auto *line=new QHBoxLayout(base);
+        line->setContentsMargins(0,0,0,0); line->setSpacing(0);
+        line->setSizeConstraint(QLayout::SetMinAndMaxSize);
+        shell=line;
+        if(!centered)return line;
+        auto *frame=new QFrame;frame->setObjectName("login");frame->setMaximumWidth(420);
+        frame->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Maximum);
+        line->setContentsMargins(12,20,12,20); line->addStretch(); line->addWidget(frame,100);line->addStretch();
+        auto *v=new QVBoxLayout(frame);
+        const int pad=width() && width()<420?16:32;
+        v->setContentsMargins(pad,27,pad,30);v->setSpacing(9); brand(v);v->addSpacing(12);
+        return v;
+    }
+    QHBoxLayout* row(QBoxLayout* container) {
+        auto *l=new QHBoxLayout;l->setSpacing(8);container->addLayout(l);return l;
+    }
+    QLabel *label(QBoxLayout* box,QString caption,QString style={}) {
+        auto *l=new QLabel; l->setTextFormat(Qt::PlainText);l->setText(style=="title"||style=="brand"?caption.toUpper():caption);l->setWordWrap(true);
+        l->setObjectName(style);box->addWidget(l);return l;
+    }
+    void brand(QBoxLayout* box) {
+        auto *l=label(box,"","wordmark");l->setTextFormat(Qt::RichText);
+        l->setText("LENLU BM<span style='color:#f3452d'>.</span>");
+    }
+    QPushButton *button(QBoxLayout *box,QString caption,Action act,QString style={}) {
+        auto *b=new QPushButton(caption.replace("&","&&"));b->setObjectName(style);
+        b->setCursor(Qt::PointingHandCursor);
+        connect(b,&QPushButton::clicked,this,[=]{if(!waiting)act();});box->addWidget(b);return b;
+    }
+    QLineEdit *field(QBoxLayout *box,QString caption,QString value={},QString hint={}) {
+        auto *l=label(box,caption);
+        auto *e=new QLineEdit(value);e->setAccessibleName(caption);e->setPlaceholderText(hint);
+        e->setMaxLength(250);l->setBuddy(e);box->addWidget(e);return e;
+    }
+    QVBoxLayout *card(QBoxLayout *parent,QString title={}) {
+        auto *panel=new QFrame; panel->setObjectName("card");
+        auto *v=new QVBoxLayout(panel);v->setContentsMargins(16,16,16,16);v->setSpacing(10);
+        parent->addWidget(panel);if(!title.isEmpty())label(v,title,"brand");return v;
+    }
+    void login() {
+        auto *box=reset(true);
+        bool expired=!renewEmail.isEmpty();
+        label(box,expired?"Renew license":"Staff sign-in","title");
+        label(box,"Your commerce workspace","muted");box->addSpacing(6);
+        auto *email=field(box,"Email",renewEmail);
+        email->setInputMethodHints(Qt::ImhEmailCharactersOnly);
+        auto *pw=field(box,"Password");pw->setMaxLength(128);pw->setEchoMode(QLineEdit::Password);
+        auto *code=field(box,"Authenticator or recovery code (if enabled)");
+        code->setMaxLength(32);code->setEchoMode(QLineEdit::Password);
+        button(box,"Forgot password?",[=]{
+            if(email->text().isEmpty()){notice("Enter your email first.");return;}
+            api("/auth/forgot",{{"email",email->text().trimmed()}},[this](QJsonValue){notice("Check your email for reset instructions.");});
+        },"flat");
+        QFile file(":/terms.txt");file.open(QFile::ReadOnly);auto bytes=file.readAll();
+        auto consent="terms/"+hashOf(bytes);
+        auto *accept=new QCheckBox("I accept the workspace license");
+        auto *terms=new QPlainTextEdit(QString::fromUtf8(bytes));terms->setReadOnly(true);terms->setFixedHeight(142);
+        bool needs=!settings.contains(consent);
+        box->addWidget(terms);box->addWidget(accept);terms->setVisible(needs);accept->setVisible(needs);
+        auto *submit=button(box,expired?"Request renewal":needs?"Accept and continue":"Sign in",[=]{
+            if(needs && !accept->isChecked()){notice("Review and accept the license to continue.");return;}
+            if(email->text().trimmed().isEmpty()||pw->text().isEmpty()){notice("Enter your email and password.");return;}
+            if(needs) settings.setValue(consent,QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+            Obj payload{{"email",email->text().trimmed()},{"password",pw->text()},{"code",code->text()},{"renew",expired}};
+            pw->clear();code->clear();
+            api("/login",payload,[=](QJsonValue answer){
+                if(answer["renewal"].toBool())signedOut("Renewal requested. Sign in after the owner renews your plan.");
+                else {renewEmail.clear();sync();}
+            });
+        },"primary");
+        connect(pw,&QLineEdit::returnPressed,submit,&QPushButton::click);
+        connect(code,&QLineEdit::returnPressed,submit,&QPushButton::click);
+        if(expired)button(box,"Back to sign-in",[this]{signedOut();});
+        if(needs) button(box,"Decline and exit",[]{QCoreApplication::quit();});
+        else button(box,"View license",[=]{terms->setVisible(!terms->isVisible());});
+        auto *publisher=row(box);label(publisher,"Lenlu BM (Bill Mark)\nA digital product by");
+        auto *lockup=new QLabel;lockup->setPixmap(QIcon(":/brand/lenlu-groups-lockup.svg").pixmap(110,39));publisher->addWidget(lockup);
+        publisher->addStretch();
+        scroll->setWidget(shell->parentWidget());
+    }
+    void sync(bool automatic=false) {
+        api("/native/manifest",{},[=](QJsonValue answer){
+            Obj next=answer.toObject();
+            if(next["schema"]!=1 || next["license"]=="expired" || !next["packages"].isArray()){
+                signedOut("Workspace license unavailable.");return;
+            }
+            auto identity=next["tenant"].toString()+"/"+next["actor"].toString();
+            if(!profile.isEmpty()&&profile!=identity){ signedOut("Workspace changed. Sign in again.");return; }
+            auto old=account;
+            old.remove("now");
+            account=next;
+            next.remove("now");
+            if(automatic && old==next){
+                if(page=="home"&&section)api("/data",{},[this](QJsonValue result){
+                    if(result["tenant"]["id"]!=str("tenant")||result["user"]["id"]!=str("actor")){
+                        signedOut("Workspace changed. Please sign in.");return;
+                    }
+                    auto snapshot=result.toObject();
+                    bool changed=data["sales"]!=snapshot["sales"]||data["products"]!=snapshot["products"];
+                    data=snapshot;
+                    if(changed&&page=="home"&&section){
+                        int at=section->verticalScrollBar()->value();
+                        showPage("home");
+                        section->verticalScrollBar()->setValue(at);
+                    }
+                },true);
+                return;
+            }
+            profile=identity;
+            deadline.stop();
+            qint64 ms=QDateTime::fromString(str("now"),Qt::ISODate).msecsTo(QDateTime::fromString(str("expires"),Qt::ISODate));
+            if(!str("expires").isEmpty() && ms<INT_MAX) deadline.start(int(qMax<qint64>(1,ms)));
+            if(old["packages"]!=next["packages"]){cart={};coupon.clear();mobile.clear();customerId.clear();channel.clear();}
+            packages={}; theme();
+            installNext(0);
+        },automatic);
+    }
+    void installNext(int index) {
+        auto list=account["packages"].toArray();
+#ifdef BM_INTEGRATION_TEST
+        QDir cache(QDir::currentPath()+"/test-cores");
+#else
+        QDir cache(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)+"/cores");
+#endif
+        if(!cache.mkpath(".")){signedOut("Cannot create package folder.");return;}
+        if(index==0){
+            QStringList keep;
+            for(QJsonValue entry:list)keep<<entry["id"].toString()+".json";
+            for(auto file:cache.entryList({"*.json"},QDir::Files))
+                if(!keep.contains(file))cache.remove(file);
+        }
+        if(index==list.size()){
+            api("/data",{},[this](QJsonValue result){
+                data=result.toObject();
+                if(data.value("tenant")["id"]!=str("tenant")||data.value("user")["id"]!=str("actor")){
+                    signedOut("Workspace changed. Please sign in.");return;
+                }
+                refresh.start();
+                if(!checkedSetup && owner()){
+                    checkedSetup=true;
+                    step=settings.value("setup/"+profile,0).toInt();
+                    if(step<steps.size())page="setup";
+                }
+                showPage(page);
+            });return;
+        }
+        const auto entry=list.at(index).toObject();
+        auto key=text(entry,"id"),sha=text(entry,"sha256");
+        if(!QRegularExpression("^[a-z]{1,24}$").match(key).hasMatch()||sha.size()!=64){
+            signedOut("Invalid package manifest.");return;
+        }
+        auto path=cache.filePath(key+".json");
+        auto load=[=](QByteArray bytes,bool write){
+            auto obj=QJsonDocument::fromJson(bytes).object();
+            if(hashOf(bytes)!=sha||obj["id"]!=key||obj["schema"]!=1||!obj["screens"].isArray()){
+                signedOut("Package changed. Sign in to retry.");return;
+            }
+            if(write){
+                QSaveFile file(path);
+                if(!file.open(QIODevice::WriteOnly)||file.write(bytes)!=bytes.size()||!file.commit()){
+                    signedOut("Cannot install "+key);return;
+                }
+            }
+            packages.append(obj);installNext(index+1);
+        };
+        QFile local(path);
+        if(local.open(QFile::ReadOnly)){
+            auto bytes=local.readAll();local.close();
+            if(hashOf(bytes)==sha){load(bytes,false);return;}
+        }
+        api("/native/packages/"+key,{},[load](QJsonValue v){load(v.toString().toUtf8(),true);});
+    }
+
+#include "screens.h"
+
+protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QWidget::resizeEvent(event);
+        if(sidebar)sidebar->setVisible(width()>=800);
+        if(menu)menu->setVisible(width()<800);
+        if(searchBar)searchBar->setVisible(width()>=800);
+        if(breadcrumb)breadcrumb->setVisible(width()>=800);
+        if(body && sidebar)body->setContentsMargins(width()<800?14:30,22,width()<800?14:30,22);
+        if((page=="home"||page=="inventory"||page=="sale") && sidebar && !waiting && event->oldSize().width()!=width())
+            QTimer::singleShot(0,this,[this,key=page]{ if(page==key&&sidebar&&!waiting)showPage(key); });
+    }
+public:
+    Workspace(){
+        setObjectName("window");setWindowTitle("Lenlu BM");
+        root->setContentsMargins(0,0,0,0);root->setSpacing(0);
+        message->setObjectName("notice");message->setTextFormat(Qt::PlainText);message->setWordWrap(true);
+        root->addWidget(message);message->hide();root->addWidget(scroll);
+        scroll->setWidgetResizable(true);
+        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+        QScroller::grabGesture(scroll->viewport(),QScroller::TouchGesture);
+#endif
+        refresh.setInterval(60000);deadline.setSingleShot(true);
+        connect(&refresh,&QTimer::timeout,this,[this]{if(!waiting)sync(true);});
+        connect(&deadline,&QTimer::timeout,this,[this]{
+            if(waiting){deadline.start(500);return;}
+            signedOut("License ended. Sign in to check renewal.");
+        });
+        connect(qApp,&QGuiApplication::applicationStateChanged,this,[this](Qt::ApplicationState s){
+            if(s==Qt::ApplicationActive&&!profile.isEmpty()&&!waiting)sync(true);
+        });
+        theme();login();
+#ifndef BM_INTEGRATION_TEST
+        checkUpdates(this,origin);
+#else
+        startHarness();
+#endif
+    }
+};
+
