@@ -81,6 +81,7 @@ class Window final : public QWidget {
         return QWidget::nativeEvent(type, message, result);
     }
     void failed() {
+        qWarning("Windows staff view failed to open.");
         if (controller) controller->put_IsVisible(FALSE);
         status->setText("Could not open Lenlu BM. Check your connection and try again.");
         install->setVisible(!runtimeAvailable());
@@ -97,7 +98,11 @@ class Window final : public QWidget {
         if (FAILED(view->get_Settings(&settings))) return false;
         settings->put_AreHostObjectsAllowed(FALSE);
         settings->put_IsWebMessageEnabled(FALSE);
+#ifdef BM_BROWSER_TEST
+        settings->put_AreDevToolsEnabled(TRUE);
+#else
         settings->put_AreDevToolsEnabled(FALSE);
+#endif
         // Never expose an external authentication form inside the trusted window.
         // WebView2 keeps the website's cookies, downloads and permissions in its own profile.
         QPointer<Window> self(this);
@@ -136,6 +141,9 @@ class Window final : public QWidget {
                 args->get_IsSuccess(&ok);
                 COREWEBVIEW2_WEB_ERROR_STATUS error{};
                 args->get_WebErrorStatus(&error);
+#ifdef BM_BROWSER_TEST
+                qInfo("WebView2 navigation complete, success=%d status=%d", int(ok), int(error));
+#endif
                 if (ok) {
                     self->status->clear();
                     self->retry->hide();
@@ -167,6 +175,9 @@ class Window final : public QWidget {
         auto started = Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
             [self](HRESULT result, ICoreWebView2Controller *instance) -> HRESULT {
                 if (!self) return S_OK;
+#ifdef BM_BROWSER_TEST
+                qInfo("WebView2 controller returned 0x%08x", unsigned(result));
+#endif
                 if (FAILED(result) || !instance) { self->failed(); return S_OK; }
                 self->controller = instance;
                 self->controller->put_IsVisible(FALSE);
@@ -177,6 +188,9 @@ class Window final : public QWidget {
             });
         auto ready = Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
             [self, started](HRESULT result, ICoreWebView2Environment *env) -> HRESULT {
+#ifdef BM_BROWSER_TEST
+                qInfo("WebView2 environment returned 0x%08x", unsigned(result));
+#endif
                 if (self && (FAILED(result) || !env ||
                     FAILED(env->CreateCoreWebView2Controller(self->handle, started.Get()))))
                     self->failed();

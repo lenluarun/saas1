@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
+import { get } from "node:http";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
@@ -36,16 +37,40 @@ const dir = await mkdtemp(join(tmpdir(), "bm-windows-"));
 const results = [];
 let client, server, browser, desktop, executable;
 
-async function connect(port) {
-  const debug = "http://127.0.0.1:" + port;
-  for (let i = 0; i < 150; i++) {
+async function connect(port, baseURL) {
+  let last = "";
+  // Use the browser endpoint. A WebView can advertise its target before
+  // the first navigation commits, including the initial about:blank page.
+  for (let i = 0; i < 180; i++) {
     if (executable.exitCode !== null) throw Error("Test host exited: " + executable.exitCode);
-    const ready = await fetch(debug + "/json/list").then(r => r.json()).catch(() => []);
-    if (ready.some(t => t.type === "page" && t.url.startsWith("http://127.0.0.1:")))
-      return chromium.connectOverCDP(debug);
+    try {
+      if (!desktop) {
+        const version = await new Promise((resolve, reject) => {
+          const req = get({ host: "127.0.0.1", port, path: "/json/version", timeout: 2000 }, res => {
+            let data = "";
+            res.on("data", bytes => data += bytes);
+            res.on("end", () => {
+              try { resolve(JSON.parse(data)); }
+              catch { reject(Error("CDP response " + res.statusCode)); }
+            });
+          });
+          req.on("timeout", () => req.destroy(Error("CDP timeout")));
+          req.on("error", reject);
+        });
+        desktop = await chromium.connectOverCDP(version.webSocketDebuggerUrl, {timeout: 10000});
+        console.log("Attached to WebView2", desktop.version());
+      }
+      const pages = desktop.contexts().flatMap(c => c.pages());
+      const staff = pages.find(p => p.url().startsWith(baseURL + "/"));
+      if (staff) return staff;
+      last = "Waiting for page, open targets " + pages.length;
+    } catch (e) {
+      last = e.message.split("\n")[0];
+    }
+    if (i % 25 === 10) console.log(last);
     await delay(200);
   }
-  throw Error("WebView2 has not opened the test workspace");
+  throw Error("WebView2 has not opened the test workspace: " + last);
 }
 async function settle(page) {
   await page.evaluate(async () => {
@@ -126,6 +151,7 @@ try {
   app.use(express.static("dist"));
   app.get("/{*path}", (_req, res) => res.sendFile(resolve("dist/index.html")));
   server = app.listen(0, "127.0.0.1");
+  server.once("request", req => console.log("First request to the test site", req.url.split("?")[0]));
   await once(server, "listening");
   const port = server.address().port;
   const baseURL = "http://127.0.0.1:" + port;
@@ -135,8 +161,7 @@ try {
     env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=" + debug + " --disable-backgrounding-occluded-windows --disable-background-timer-throttling" },
   });
   stage = "connect to WebView2";
-  desktop = await connect(debug);
-  const page = desktop.contexts()[0].pages().find(p => p.url().startsWith(baseURL));
+  const page = await connect(debug, baseURL);
   assert.ok(page, "Expected embedded staff page");
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));

@@ -2,6 +2,9 @@
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
+    qInstallMessageHandler([](QtMsgType, const QMessageLogContext &, const QString &message) {
+        QTextStream(stderr) << message << Qt::endl;
+    });
     if (app.arguments().size() != 3 || !WindowsWorkspace::runtimeAvailable()) return 1;
     bool valid = false;
     const auto port = app.arguments().at(1).toUShort(&valid);
