@@ -45,6 +45,7 @@ void cameraButton(QBoxLayout *box,QLineEdit *input,std::function<void(QString)> 
     preview->hide();box->addWidget(preview);
     auto *buttons=row(box);
     auto *toggle=button(buttons,"Camera",[]{});toggle->setIcon(glyph("scanner"));
+    if(input->accessibleName()=="Find product")toggle->setShortcut(QKeySequence("F4"));
     auto *manual=button(buttons,"Enter code",[]{});
     auto latch=std::make_shared<ScanLatch>();
     auto paused=std::make_shared<bool>(false);

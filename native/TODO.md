@@ -1,8 +1,26 @@
 # Lenlu BM pending work
 
-**Checkpoint · 25 December 2026 · Candidate 1.0.5 · Release on hold**
+**Checkpoint · 26 December 2026 · Production build inspection · Publication blocked**
 
-Start with the first unchecked item that can be tested locally. Each checked item needs a commit, test result or device record. Record skipped tests and blockers explicitly. Keep the [continuation prompt](#continuation-prompt) with this list.
+## Production checklist
+
+- [x] Checked the live native readiness endpoint on 26 December without sending login credentials. It returned HTTP 503. The app requires an active workspace directory. Website accounts and the simulator cannot substitute for it.
+- [x] Added an unsigned production build check and tested the readiness probe against healthy, unavailable, redirected, malformed, incompatible and offline responses. Rechecked the live failure. Verification builds do not sign or publish.
+- [ ] Verify the new commit's Windows runtime, Android ARM64 APK and iOS app against the production origin and version. Confirm unsigned status, application IDs, no test launcher or loopback service, complete runtime files and checksums. Match uploaded artifacts to this exact run.
+- [ ] Recheck the live handshake with `node native/release-ready.mjs`. Resolve the directory outage only with new authorization. Require HTTP 200, Sheets storage and schema 1. Then verify authorized owner and staff sign-in, sign-out, scope, expiry, offline restore and revocation.
+- [ ] Verify actual private spreadsheet pairing and reconciliation when authorized. Keep the website unchanged. Check live readback, network interruption, retries and recovery with two devices before a production rollout.
+- [ ] Check each document format against its PDF or actual printer output, including custom fields, QR placement, discounts, coupons, taxes, long and multilingual descriptions, credits, split tender and page breaks. Verify stale drafts, queued bills, old pending records and offline cache eviction.
+- [ ] Confirm the intended production distribution channel and signing availability. Current manual publication creates a public prerelease with Android preview signing. It does not meet the production-only requirement. Keep unsigned Android for inspection. Do not release any preview, unsigned inspection artifact or simulator.
+- [ ] Before any separately authorized rollout, verify downloads and provenance against the approved commit. Test a rollback using the prior verified runtime and preserved encrypted data. Stop distribution on any sign-in, sync or reconciliation failure. Preserve records and pending writes for recovery.
+
+## App checks completed on Windows
+
+- [x] Verified the separate launcher, readiness feedback, three synthetic staff roles, a simulated spreadsheet save and read, and reopening a ₹25.50 invoice after an offline restart with protected session storage.
+- [x] Confirmed the ₹48.20 live draft total, unpaid checkout preview, completed and pending receipts, saved invoices and receipt studio sample. Exercised 58 mm, 80 mm and A4 selectors at compact widths. Protected recent bill copies are capped at 50 entries and 512 KiB.
+- [x] Tested 19 Qt views across 13 widths and compared 12 workspace screens at three widths with the unchanged local website. These desktop tests do not establish phone hardware behavior.
+- [x] Reviewed [verification run 51822890495](https://github.com/lenluarun/saas1/actions/runs/51822890495) for BM `8863cf5`. Version, verification, Windows, Android and iOS passed. Signing and publication were skipped.
+
+Use the [continuation prompt](#continuation-prompt) with this checklist. Record the evidence and the remaining gaps for each task. Continue independent local tests while release or live-service work is blocked.
 
 ## What has already passed locally
 
@@ -60,7 +78,7 @@ These items require separate authorization. The checklist itself grants no permi
 - [ ] **Reachable staging**. Obtain approval for any external environment. Confirm the intended endpoint, TLS, control directory, login, package installation, two-device offline replay and private documents. A device's loopback address cannot reach a server on another computer.
 - [ ] **Mobile signing and installation**. Android remains unsigned and inspection-only. After specific approval, verify the intended package ID and signing continuity, phone and tablet installs, upgrades and preservation of data. Keep test and preview identities separate. Confirm iOS signing and provisioning separately.
 - [ ] **Release review**. Recheck the next available version and the source SHA, CI results, latest installers, eligible mobile archives, checksums and provenance. Verify that distributable builds use the approved reachable endpoint. Include rollback and recovery instructions. Never publish the loopback build.
-- [ ] **Production and public release**. Keep both on hold until independently authorized. Do not infer consent from verification, a successful build, an approved plan or a previous push.
+- [ ] **Production distribution** requires working native sign-in, verified storage, appropriate release credentials and authorized delivery. Current scope covers production builds for inspection only. Keep Cloudflare and credentials unchanged.
 
 ## Test entry points
 
@@ -69,19 +87,35 @@ Use [the workspace guide](WORKSPACE.md) for the simulator and [the native build 
 ## Continuation prompt
 
 ```text
-Continue from the latest existing feature-branch checkout. Read this checklist, inspect
-git status and compare the local and remote heads. Preserve all unrelated changes.
-Review the Actions run for the exact BM head SHA first. The earlier failed run
-51813204184 is historical. Confirm signing and publication were skipped on a push.
-Reproduce current failures locally, then work through the unchecked tasks in order.
-Keep the existing Qt architecture, visual identity, website, private workspace storage
-and installer behavior. Use synthetic accounts and isolated test state. Keep Google
-unchanged and use the simulator. Android builds must remain unsigned and inspection-only.
-Do not change credentials, signing material, security settings, sharing or external
-resources, publish, deploy, push again or irreversibly delete data without explicit
-authorization. Keep making independent local progress if another item is blocked.
-Run relevant tests, preserve financial history, and update each completed checkbox with
-evidence. Distinguish fixtures from live services, emulators from physical devices and
-local builds from released software. End with exact revisions, test results, remaining
-blockers and the next concrete step.
+Continue Lenlu BM from feature/native-workspace in lenluarun/saas1.
+Read native/TODO.md end to end, native/WORKSPACE.md and native/README.md.
+Treat every unchecked item, including each subtask in partly tested areas, as pending.
+Compare local and remote heads and review Actions for the exact commit, including
+version, native and website tests, platform logs, artifact hashes and skipped jobs.
+The earlier Android compile failure in run 51813204184 was fixed. The previous
+successful verification of 8863cf5 is historical, not evidence for a newer commit.
+Preserve unrelated edits, the existing Qt design, installed apps and offline records.
+
+The current target is production binaries for verification only. Keep the website
+and its accounts unchanged. Do not modify Cloudflare, credentials, signing material
+or Google. Android is an unsigned APK for inspection only. No installation, key use,
+preview publication, deployment, tag, sharing, new push or irreversible deletion
+without specific authorization. Keep the simulator and existing test login separate.
+Never substitute a local build or website database for a production workspace.
+
+Run node native/release-ready.mjs to check the public native handshake without login.
+The last check returned HTTP 503. Keep publication blocked until the approved
+directory is available, real authentication and private storage are validated and
+suitable production signing and distribution are available. The manual workflow
+with publish enabled produces a prerelease and invokes signing. Do not use it for
+the current production inspection request. Follow the production checklist first.
+
+Continue independent tests with isolated synthetic data and simulated Sheets.
+Test owner review and package changes through to the native client, offline replay,
+competing devices, staff isolation, inventory and reports. Compare invoice and
+receipt previews against the website, exported files and authorized printer output.
+Review phone and tablet layout, camera, session recovery, upgrades and rollback.
+Use the remaining checklist sections for full acceptance criteria. Record evidence
+and unfinished subtasks separately. Keep this prompt with the list and report exact
+revisions, test failures, artifact checks, current blockers and next steps.
 ```

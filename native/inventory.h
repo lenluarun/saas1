@@ -96,6 +96,14 @@
         auto *search=new QLineEdit(inventoryTerm);search->setPlaceholderText("Search inventory");
         search->setAccessibleName("Search inventory");search->addAction(glyph("search"),QLineEdit::LeadingPosition);
         head->addWidget(search);
+        QMap<QString,QStringList> batchLabels;
+        for(QJsonValue lot:localLots()){
+            if(lot["quantity"].toDouble()<=0)continue;
+            auto expiry=lot["expiry"].toString().left(10);
+            QString caption=lot["batch"].toString();
+            if(!expiry.isEmpty())caption+=(caption.isEmpty()?"":" · ")+expiry;
+            if(!caption.isEmpty())batchLabels[lot["product_id"].toString()]<<caption;
+        }
         auto *area=new QVBoxLayout;area->setSpacing(9);box->addLayout(area);
         auto update=[=](QString input){
             inventoryTerm=input;
@@ -118,8 +126,8 @@
             if(wide){
                 auto *h=row(stack);
                 label(h,"Product","muted");label(h,"SKU / barcode","muted");
-                label(h,"Price","muted");label(h,"Stock","muted");label(h,"Actions","muted")->setFixedWidth(95);
-                h->setStretch(0,4);h->setStretch(1,3);h->setStretch(2,2);h->setStretch(3,2);
+                label(h,"Price","muted");label(h,"Stock","muted");label(h,"Batch / expiry","muted");label(h,"Actions","muted")->setFixedWidth(95);
+                h->setStretch(0,4);h->setStretch(1,3);h->setStretch(2,2);h->setStretch(3,2);h->setStretch(4,3);
             }
             if(filtered.isEmpty())label(stack,"No products found.","muted");
             const int chunk=20;
@@ -141,12 +149,19 @@
                 auto *price=wide?line:row(line);
                 label(price,money(p["price"].toDouble())+" / "+text(p,"unit"))->setStyleSheet("font-weight:700");
                 label(price,qty(p))->setStyleSheet(low(p)?"color:#d86d37":dark()?"color:#afdeb1":"color:#296348");
+                auto batches=batchLabels.value(text(p,"id"));
+                if(batches.isEmpty()&&!text(p,"batch").isEmpty())batches<<text(p,"batch");
+                if(wide||!batches.isEmpty()){
+                    auto *details=label(line,(wide?QString():QString("Batch / expiry · "))+
+                        (batches.isEmpty()?QString("—"):batches.join("\n")),"muted");
+                    details->setTextInteractionFlags(Qt::TextSelectableByMouse);
+                }
                 auto *edit=wide?static_cast<QBoxLayout*>(new QVBoxLayout):row(line);
                 if(wide)line->addLayout(edit);
                 button(edit,str("role")=="floor"?"Edit price":"Edit",[=]{editProduct(p);});
                 auto *put=button(edit,"Put away",[=]{open(text(p,"id"),"putAway");});
                 if(wide){
-                    put->setFixedWidth(95);line->setStretch(0,4);line->setStretch(1,3);line->setStretch(2,2);line->setStretch(3,2);
+                    put->setFixedWidth(95);line->setStretch(0,4);line->setStretch(1,3);line->setStretch(2,2);line->setStretch(3,2);line->setStretch(4,3);
                 }
             }
             if(filtered.size()>chunk){

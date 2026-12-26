@@ -90,6 +90,7 @@
         const auto name=queue.first();
         auto request=readRequest(name);
         if(request.isEmpty()){notice("Unable to read a pending checkout. Check the local queue.");return;}
+        request.remove("localReceipt");
         api("/action/sale",request,[=](QJsonValue answer){
             if(!outbox().remove(name)){rejected.insert(name);notice("Synced. Unable to remove the local copy.");return;}
             feedback="Sale synchronized. "+answer["reference"].toString();
@@ -114,7 +115,7 @@
                 reserved[line["product_id"].toString()]+=qRound64(line["qty"].toDouble()*1000);
         }
         Arr items;
-        double tax=0,total=0;
+        double tax=0,total=0,subtotal=0,discount=0;
         for(QJsonValue line:lines){
             auto id=line["product_id"].toString();
             Obj product;
@@ -139,12 +140,13 @@
                 saving=std::floor(n/count)*qMax(0.,price*count-promo["price"].toDouble());
             double net=gross-qMin(gross,saving+std::round((gross-saving)*percent/100));
             double vat=std::round(net*product["tax"].toDouble()/10000);
-            items.append(Obj{{"name",product["name"]},{"qty",n},{"total",net+vat}});
+            items.append(Obj{{"name",product["name"]},{"qty",n},{"price",price},{"total",net+vat}});
+            subtotal+=gross;discount+=gross-net;
             tax+=vat;total+=net+vat;
         }
-        return {{"items",items},{"tax",tax},{"total",total}};
+        return {{"items",items},{"tax",tax},{"total",total},{"subtotal",subtotal},{"discount",discount}};
     }
-    void submitSale(Obj input,QString id){
+    void submitSale(Obj input,QString id,Obj quoted){
         if(profile.isEmpty()||!screens().contains("sale"))return;
         if(disconnected){
             for(QJsonValue tender:input["payments"].toArray())
@@ -158,7 +160,14 @@
         Obj request{{"actor",str("actor")},{"tenant",str("tenant")},{"id",id},{"input",input}};
         auto folder=outbox();
         auto name="sale-"+QString::number(QDateTime::currentMSecsSinceEpoch())+"-"+id+".bm";
-        if(!saveRequest(name,request)){
+        // A pending receipt must use the original quote even if the catalog changes.
+        Obj receipt{{"reference","LOCAL-"+id.left(8).toUpper()},{"cashier",str("operator")},
+                    {"payments",input["payments"]},{"created_at",QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}};
+        for(QString key:{"items","subtotal","discount","tax","total"})
+            if(quoted.contains(key))receipt[key]=quoted.value(key);
+        auto local=request;
+        local["localReceipt"]=receipt;
+        if(!saveRequest(name,local)){
             notice("Cannot secure this sale. Check storage and workspace server version.");return;
         }
         auto pending=[=](QString reason){

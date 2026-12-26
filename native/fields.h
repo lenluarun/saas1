@@ -106,13 +106,48 @@
         auto *merchant=new QCheckBox("Use merchant UPI");box->addWidget(merchant);
         connect(merchant,&QCheckBox::toggled,payment,&QLineEdit::setDisabled);
         merchant->setChecked(doc["merchantUpi"].toBool());
-        button(box,"Save bill",[=]{
+        auto document=[=]()->Obj{
             auto items=lines().toArray();
-            if(items.isEmpty()){notice("Check the description, quantity, price, discount and tax for each item.");return;}
-            Obj saved{{"title",title->text()},{"customer",who->text()},{"address",address->text()},
+            if(items.isEmpty())return {};
+            return Obj{{"title",title->text()},{"customer",who->text()},{"address",address->text()},
                 {"date",issued->text()},{"due",due->text()},{"currency","INR"},{"template",layout->currentText()},
                 {"notes",notes->text()},{"payment",merchant->isChecked()?QString():payment->text()},
                 {"merchantUpi",merchant->isChecked()},{"coupon",coupon->text()},{"items",items}};
+        };
+        auto draft=[=]()->Obj{
+            auto docNow=document();
+            if(docNow.isEmpty())return {};
+            auto brand=data.value("tenant")["brand"].toObject();
+            QString key=coupon->text().trimmed().toUpper();
+            if(!key.isEmpty()&&key!=text(brand,"couponCode"))return {};
+            return invoiceQuote(docNow,key.isEmpty()?0:brand["couponPercent"].toDouble());
+        };
+        auto *total=label(box,"","brand");
+        auto *live=paperBrowser();
+        live->setObjectName("invoiceDraft");
+        live->setMaximumWidth(560);live->setFixedHeight(qBound(380,height()-78,760));
+        live->setVisible(width()>=940);
+        shell->insertWidget(2,live,100,Qt::AlignTop);
+        auto *watch=new QTimer(total);
+        auto refresh=[=,last=Obj{},first=true]()mutable{
+            auto current=draft();
+            if(!first&&current==last)return;
+            first=false;last=current;
+            total->setText(current.isEmpty()?"CHECK ITEMS AND COUPON":"TOTAL   "+money(current["total"].toDouble()));
+            if(current.isEmpty())live->setPlainText("Invoice preview\n\nEnter the item description and price, then check any coupon. The invoice will update here.");
+            else live->setHtml(paperHtml(current,"Invoice draft"));
+        };
+        refresh();
+        connect(watch,&QTimer::timeout,total,refresh);
+        watch->start(300);
+        button(box,"Preview invoice",[=]{
+            auto current=draft();
+            if(current.isEmpty()){notice("Check the items and coupon before previewing.");return;}
+            previewDocument(current,"Invoice draft","A4");
+        });
+        button(box,"Save bill",[=]{
+            auto saved=document();
+            if(saved.isEmpty()){notice("Check the description, quantity, price, discount and tax for each item.");return;}
             Obj payload{{"document",saved},{"version",bill["version"].toInt()}};
             if(!bill.isEmpty())payload["id"]=bill["id"];
             auto operation=uuid();payload["operation"]=operation;
@@ -128,6 +163,11 @@
         for(QJsonValue item:doc["items"].toArray())
             label(box,item["label"].toString()+" · "+number(item["quantity"].toDouble())+" × "+money(item["price"].toDouble()));
         label(box,money(bill["total"].toDouble())+(bill["paid_at"].isString()?" paid":" · due "+text(doc,"due")),"brand");
+        button(box,"Preview invoice",[=]{
+            auto summary=invoiceQuote(doc,doc["couponPercent"].toDouble());
+            summary["reference"]=bill["reference"];summary["total"]=bill["total"];
+            previewDocument(summary,bill["paid_at"].isString()?"Paid":"Payment due","A4");
+        });
         auto token=QUrl::toPercentEncoding(text(bill,"token"));
         if(!token.isEmpty()){
             if(str("storage")!="sheets")button(box,"Copy link",[=]{QApplication::clipboard()->setText(origin+"/bill/"+token);notice("Bill link copied.");});

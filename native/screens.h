@@ -62,7 +62,9 @@
         });
         sidebar->setVisible(width()>760);menu->setVisible(width()<=760);
         {
-            auto *caption=label(head,"Workspace    ›    "+titles[page],"muted");head->setStretchFactor(caption,1);
+            auto *caption=label(head,"","muted");head->setStretchFactor(caption,1);
+            caption->setTextFormat(Qt::RichText);
+            caption->setText("Workspace &nbsp; › &nbsp; <b>"+titles[page].toHtmlEscaped()+"</b>");
             breadcrumb=caption;caption->setVisible(width()>760);
             auto *search=new QLineEdit;search->setPlaceholderText("Search anything...");search->setFixedWidth(195);
             searchBar=search;search->setVisible(width()>760);
@@ -98,7 +100,7 @@
         auto *title=label(copy,page=="home"?"Business overview":titles[page],"title");
         int titleSize=width()<=950?42:qBound(40,qRound(width()*0.043),68);
         title->setStyleSheet("font-size:"+number(titleSize)+"px");
-        QMap<QString,QString> subs{{"home","A real-time snapshot of your commerce operations."},{"inventory","Manage product pricing, stock levels and barcode labels."},{"receipts","Sales, cashier performance and register reconciliation."},{"settings","Manage your workspace preferences and team."},{"sale","F2 search · F8 checkout"}};
+        QMap<QString,QString> subs{{"home","A real-time snapshot of your commerce operations."},{"inventory","Manage product pricing, stock levels and barcode labels."},{"receipts","Sales, cashier performance and register reconciliation."},{"settings","Manage your workspace preferences and team."},{"sale","F2 search · F4 scan · F8 checkout"}};
         if(subs.contains(page))label(copy,subs[page],"muted");
         actions=row(heading);
         if(page=="home")overview();
@@ -112,6 +114,18 @@
         else if(page=="settings"||page=="studio"||page=="scanner"||page=="bookings"||page=="bills")toolsPage();
         else records();
         body->addStretch();
+        auto *footer=row(body);
+        auto *state=label(footer,disconnected?"Offline · Saved on device":"Connected","muted");
+        state->setStyleSheet(disconnected?"font-size:11px;color:#af6015":dark()?"font-size:11px;color:#b5d9ac":"font-size:11px;color:#287344");
+        footer->addStretch();
+        if(width()>=600){
+            QString now=text(data,"syncedAt");
+            label(footer,now.isEmpty()?"Lenlu BM workspace":"Last sync · "+date(now),"muted");
+            footer->addStretch();
+        }
+        auto *brandMark=new QLabel;brandMark->setPixmap(QIcon(":/brand/lenlu-groups-lockup.svg").pixmap(78,29));
+        if(dark())brandMark->setStyleSheet("background:#fffefa;padding:4px");
+        footer->addWidget(brandMark);
         section->setWidget(content);
         scroll->setWidget(shell->parentWidget());
     }
@@ -312,6 +326,7 @@
 
 #include "camera.h"
 #include "codes.h"
+#include "documentpreview.h"
 #include "forms.h"
 #include "transactions.h"
 #include "account.h"

@@ -2,6 +2,8 @@
 # The workflow holds the queue while this runs. An interrupted upload is a
 # private, commit-specific draft and cannot reserve the next public version.
 set -euo pipefail
+# Check again after the platform builds, before touching any release or tag.
+node native/release-ready.mjs
 tag="v$VERSION"
 stage="native-draft-$GITHUB_SHA"
 api="repos/$GH_REPO"

@@ -12,6 +12,27 @@
                 if(e->accessibleName()==name){e->setText(value);return true;}
             return false;
         };
+        auto preview=[=](QString button,QString name,QString expected){
+            if(!click(button))return false;
+            auto dialogs=findChildren<QDialog*>("paperPreview");
+            for(auto *dlg:dialogs)if(dlg->isVisible()){
+                auto *text=dlg->findChild<QTextBrowser*>("documentPaper");
+                auto *sizes=dlg->findChild<QComboBox*>();
+                bool ok=text&&sizes&&text->toPlainText().contains(expected);
+                if(ok){
+                    dlg->grab().save(name+".png");
+                    dlg->resize(304,590);
+                    for(QString paper:{"58mm","80mm","A4"}){
+                        sizes->setCurrentText(paper);
+                        auto small=dlg->grab();
+                        if(paper=="58mm")small.save(name+"-narrow.png");
+                        ok=ok&&text->toPlainText().contains(expected)&&text->horizontalScrollBar()->maximum()==0;
+                    }
+                }
+                dlg->accept();return ok;
+            }
+            return false;
+        };
         connect(timer,&QTimer::timeout,this,[=]()mutable{
             if(waiting)return;
             // Do not capture before in-flight product artwork and layouts settle.
@@ -60,7 +81,9 @@
             }
             case 8:{
                 auto *confirm=scroll->widget()->findChild<QCheckBox*>();
-                if(!confirm){ok=false;break;}
+                if(!confirm||!preview("Preview bill","checkout-preview","10.00")||confirm->isChecked()||cart.isEmpty()){
+                    ok=false;break;
+                }
                 confirm->setChecked(true);ok=click("Complete sale");break;
             }
             case 9:{
@@ -68,7 +91,7 @@
                 if(part==0){
                     ok=cart.isEmpty()&&message->text().contains("Sale completed")&&click("Find receipt");
                     if(ok)ok=entry("Invoice number or receipt QR",data.value("sales")[0]["reference"].toString())&&click("Find receipt");
-                }else if(part==1)ok=click("ESC/POS");
+                }else if(part==1)ok=preview("Preview receipt","receipt-preview","10.00")&&click("ESC/POS");
                 else if(part==2)ok=QDir().entryList({"Lenlu-*.bin"}).size()==1&&click("Save PDF");
                 else if(part==3){
                     ok=QDir().entryList({"Lenlu-*.pdf"}).size()==1&&click("Return items");
@@ -90,7 +113,8 @@
                     ok=disconnected&&confirm;
                     if(ok){
                         confirm->setChecked(true);
-                        ok=click("Complete sale")&&cart.isEmpty()&&pendingSales().size()==1;
+                        ok=click("Complete sale")&&cart.isEmpty()&&pendingSales().size()==1&&click("Pending receipts")&&
+                            preview("Preview pending receipt","pending-receipt","PENDING CONFIRMATION");
                     }
                     QFile::remove("offline");
                     if(ok){
@@ -164,12 +188,27 @@
                 ok=QDir().entryList({"Lenlu-z-report*.csv"}).size()==1&&click("Inventory")&&click("Edit")&&
                     entry("HSN / SAC","1905")&&click("Save product");break;
             case 49:ok=message->text().contains("Product saved")&&click("Bill generator");break;
-            case 50:
+            case 50:{
                 ok=click("New bill")&&entry("Customer","Cedar")&&entry("Description","Delivery")&&
-                    entry("Unit price (₹)","25.50")&&click("Save bill");break;
+                    entry("Unit price (₹)","25.50")&&entry("Quantity","2")&&entry("Tax (%)","5")&&
+                    entry("Discount (%)","10");
+                stage=501;break;
+            }
+            case 501:{
+                auto *live=scroll->widget()->findChild<QTextBrowser*>("invoiceDraft");
+                static int attempts=0;
+                if(!live||!live->toPlainText().contains("48.20")){
+                    if(++attempts<6)stage=501;
+                    else ok=false;
+                    break;
+                }
+                grab().save("live-invoice.png");
+                ok=preview("Preview invoice","invoice-preview","48.20")&&
+                    entry("Quantity","1")&&entry("Tax (%)","0")&&entry("Discount (%)","0")&&click("Save bill");stage=51;break;
+            }
             case 51:
                 ok=click("Edit bill")&&entry("Notes","Collect at counter")&&click("Save bill");break;
-            case 52:ok=click("View bill")&&click("Save PDF");break;
+            case 52:ok=click("View bill")&&preview("Preview invoice","saved-invoice","25.50")&&click("Save PDF");break;
             case 53:
                 ok=QDir().entryList({"Lenlu-*.pdf"}).size()==2&&click("Back");break;
             case 54:
@@ -199,7 +238,7 @@
                     click("Create private event");break;
             case 57:
                 ok=message->text().contains("Private event saved")&&click("Receipt studio")&&
-                    click("Add custom text")&&click("Move up")&&click("Save receipt");break;
+                    click("Add custom text")&&click("Move up")&&preview("Preview receipt","studio-preview","105.00")&&click("Save receipt");break;
             case 58:
                 ok=message->text().contains("Settings saved")&&click("Point of sale")&&click("Add to cart");break;
             case 59:{

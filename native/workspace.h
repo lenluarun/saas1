@@ -26,6 +26,16 @@ class Workspace final : public QWidget {
     QWidget *sidebar = nullptr;
     QComboBox *menu = nullptr;
     Obj account, data, packingRequest;
+    Arr cachedBills;
+    QString billsSynced;
+    void forgetBills(){cachedBills={};billsSynced.clear();}
+    void setSnapshot(Obj snapshot){
+        if(data.value("user")["department"]!=snapshot.value("user")["department"] ||
+           data.value("user")["role"]!=snapshot.value("user")["role"] ||
+           !screens().contains("bills"))forgetBills();
+        data=snapshot;
+        data["syncedAt"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    }
     Arr packages, cart;
     Arr readyPackages;
     QString page, profile, feedback, renewEmail;
@@ -92,6 +102,10 @@ class Workspace final : public QWidget {
                 renewEmail=post["email"].toString(); login();
                 notice("License expired. Verify your credentials to request renewal.");return;
             }
+            if(path=="/login" && status==401){
+                notice(obj["error"].toString("Check your email, password and authentication code."));
+                return;
+            }
             if(status==401 || (status==403 && path!="/login")){
                 if(failed)failed(status,obj["error"].toString());
                 signedOut(obj["error"].toString("Access changed. Sign in again.")); return;
@@ -126,6 +140,7 @@ class Workspace final : public QWidget {
         });
     }
     void signedOut(QString why={}) {
+        if(auto *preview=findChild<QDialog*>("paperPreview"))preview->reject();
         if(!profile.isEmpty())outbox().remove(cacheFile());
         saveSession({});rememberDevice=false;restoring=false;savedLogin={};sessionEnd={};offlineEnd={};
         forgetKey();passLists.clear();gateEvent.clear();gateName.clear();gateConflicts.clear();
@@ -133,6 +148,7 @@ class Workspace final : public QWidget {
         net.setCookieJar(new QNetworkCookieJar(&net));
         account={}; packages={}; readyPackages={}; data={}; cart={}; packingRequest={}; page.clear(); profile.clear();
         feedback.clear(); renewEmail.clear();coupon.clear();mobile.clear();customerId.clear();channel.clear();thumbnails.clear();productId.clear();inventoryTerm.clear();inventoryOffset=0;lowOnly=false;showDeleted=false;
+        forgetBills();
         reportStaff.clear();reportChannel.clear();reportMethod.clear();reportDept.clear();
         reportDays=7;reportTab=0;reportFrom={};reportTo={};
         theme(); login(); notice(why);
@@ -164,7 +180,13 @@ class Workspace final : public QWidget {
         QLabel#amount{font-family:"Barlow Condensed ExtraBold";font-size:36px;font-weight:700}
         QLabel#eyebrow{font-size:10px;font-weight:700;letter-spacing:1px;padding-left:12px}
         QFrame#card,QFrame#login{background:%4;border:1px solid %1}
-        QFrame#login{border:2px solid #151613}
+        QFrame#login{border:2px solid %1}
+        QFrame#login QLabel#brand{letter-spacing:0px}
+        QScrollBar:vertical{width:9px;background:%2;border:none}
+        QScrollBar::handle:vertical{background:%5;border-radius:4px;min-height:28px}
+        QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0}
+        QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent}
+        QPushButton:focus{border:2px solid #bf8200}
         QFrame#login QLineEdit{border-radius:7px}
         QFrame#side{background:%6;border-right:2px solid %1}
         QFrame#top{background:%4;border-bottom:2px solid %1}
@@ -242,17 +264,52 @@ class Workspace final : public QWidget {
         if(width()<500)heading->setStyleSheet("font-size:32px");
         label(box,"Your commerce workspace","muted");box->addSpacing(6);
 #ifdef BM_LOCAL_STAGE
-        label(box,"LOCAL TEST · Use test credentials only. Start the staging server on port 37128.","muted");
+        auto *statusLine=row(box);
+        auto *service=label(statusLine,"Checking local workspace…","muted");
+        statusLine->setStretchFactor(service,1);
+        auto probe=[=]{
+            service->setText("Checking local workspace…");
+            QNetworkRequest request{QUrl(origin+"/api/native/ready")};
+            request.setRawHeader("X-BM-Client","native");
+            request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
+            request.setAttribute(QNetworkRequest::CookieLoadControlAttribute,QNetworkRequest::Manual);
+            request.setTransferTimeout(4000);
+            auto *reply=net.get(request);
+            connect(reply,&QNetworkReply::finished,service,[=]{
+                auto check=QJsonDocument::fromJson(reply->readAll()).object();
+                bool ready=!reply->error() && check["storage"]=="sheets" && check["schema"]==1;
+                service->setText(ready?"Local test server ready":"Local test server unavailable");
+                service->setStyleSheet(ready?"background:#e4f1df;color:#24552a;padding:6px;font-weight:700":
+                    "background:#fff0c3;color:#754415;padding:6px;font-weight:700");
+            });
+            connect(reply,&QNetworkReply::finished,reply,&QObject::deleteLater);
+        };
+        button(statusLine,"Check again",probe,"flat");probe();
+#ifdef Q_OS_ANDROID
+        label(box,"This test build uses this device’s loopback address. The PC launcher alone cannot connect a phone. Use test accounts only.","muted");
+#else
+        label(box,"Run Start-Local-Test.ps1 separately and keep it open. Use a test email and the password chosen for this session.","muted");
+#endif
 #endif
         auto *email=field(box,"Email",renewEmail);
+#ifdef BM_LOCAL_STAGE
+        email->setPlaceholderText("owner@example.invalid");
+        auto *roles=row(box);
+        for(QString role:{"Owner","Cashier","Floor"}){
+            auto *pick=button(roles,role,[=]{email->setText(role.toLower()+"@example.invalid");},"flat");
+            pick->setToolTip("Use the "+role.toLower()+" test account");
+        }
+#endif
         email->setInputMethodHints(Qt::ImhEmailCharactersOnly);
         auto *pw=field(box,"Password");pw->setMaxLength(128);pw->setEchoMode(QLineEdit::Password);
         auto *code=field(box,"Authenticator or recovery code (if enabled)");
         code->setMaxLength(32);code->setEchoMode(QLineEdit::Password);
+#ifndef BM_LOCAL_STAGE
         button(box,"Forgot password?",[=]{
             if(email->text().isEmpty()){notice("Enter your email first.");return;}
             api("/auth/forgot",{{"email",email->text().trimmed()}},[this](QJsonValue){notice("Check your email for reset instructions.");});
         },"flat");
+#endif
         QFile file(":/terms.txt");
         if(!file.open(QFile::ReadOnly)){notice("License unavailable. Repair this installation.");return;}
         auto bytes=file.readAll();
@@ -271,8 +328,8 @@ class Workspace final : public QWidget {
             rememberDevice=remember->isChecked()&&!expired;
             payload["remember"]=rememberDevice;
             if(!rememberDevice)saveSession({});
-            pw->clear();code->clear();
             auto authenticate=[=]{
+            pw->clear();code->clear();
             api("/login",payload,[=](QJsonValue answer){
                 if(answer["renewal"].toBool())signedOut("Renewal requested. Sign in after the owner renews your plan.");
                 else {renewEmail.clear();sync();}
@@ -284,7 +341,17 @@ class Workspace final : public QWidget {
             api("/native/ready",{},[=](QJsonValue status){
                 if(status["storage"]=="sheets"&&status["schema"]==1)authenticate();
                 else notice("This server needs the OGD workspace update.");
-            },false,[this](int,QString){notice("Workspace server unavailable. Your credentials were not sent.");});
+            },false,[this](int,QString){
+#ifdef BM_LOCAL_STAGE
+#ifdef Q_OS_ANDROID
+                notice("This Android device cannot reach the local test service. No credentials were sent.");
+#else
+                notice("Open Start-Local-Test.ps1, wait for the ready message, then retry. No credentials were sent.");
+#endif
+#else
+                notice("Workspace server unavailable. Your credentials were not sent.");
+#endif
+            });
 #endif
         },"primary");
         connect(pw,&QLineEdit::returnPressed,submit,&QPushButton::click);
@@ -292,7 +359,7 @@ class Workspace final : public QWidget {
         if(expired)button(box,"Back to sign-in",[this]{signedOut();});
         if(needs) button(box,"Decline and exit",[]{QCoreApplication::quit();});
         else button(box,"View license",[=]{terms->setVisible(!terms->isVisible());});
-        auto *publisher=row(box);label(publisher,"Lenlu BM (Bill Mark)\nA digital product by");
+        auto *publisher=row(box);label(publisher,"Lenlu BM (Bill Mark)\nA digital product by","muted");
         auto *lockup=new QLabel;lockup->setPixmap(QIcon(":/brand/lenlu-groups-lockup.svg").pixmap(110,39));publisher->addWidget(lockup);
         publisher->addStretch();
         scroll->setWidget(shell->parentWidget());
@@ -351,8 +418,7 @@ class Workspace final : public QWidget {
                     }
                     auto snapshot=result.toObject();
                     bool changed=data["sales"]!=snapshot["sales"]||data["products"]!=snapshot["products"];
-                    data=snapshot;
-                    data["syncedAt"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+                    setSnapshot(snapshot);
                     rememberWorkspace();
                     if(changed&&page=="home"&&section){
                         int at=section->verticalScrollBar()->value();
@@ -409,8 +475,7 @@ class Workspace final : public QWidget {
                 notice("Offline · Cached workspace · Pending changes will sync on reconnect.");return;
             }
             api("/data",{},[this](QJsonValue result){
-                data=result.toObject();
-                data["syncedAt"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+                setSnapshot(result.toObject());
                 if(data.value("tenant")["id"]!=str("tenant")||data.value("user")["id"]!=str("actor")){
                     signedOut("Workspace changed. Please sign in.");return;
                 }
@@ -494,6 +559,12 @@ protected:
         if(menu)menu->setVisible(width()<=760);
         if(searchBar)searchBar->setVisible(width()>760);
         if(breadcrumb)breadcrumb->setVisible(width()>760);
+        if(!sidebar&&scroll->widget()){
+            if(auto *live=scroll->widget()->findChild<QTextBrowser*>("invoiceDraft")){
+                live->setVisible(width()>=940);
+                live->setFixedHeight(qBound(380,height()-78,760));
+            }
+        }
         if(body && sidebar)workspaceMargins();
         if((page=="home"||page=="inventory"||page=="sale") && sidebar && !waiting && !scroll->findChild<QCamera*>() && event->oldSize().width()!=width())
             QTimer::singleShot(0,this,[this,key=page]{ if(page==key&&sidebar&&!waiting)showPage(key); });

@@ -23,6 +23,10 @@ bool rememberDevice=false, restoring=false;
                 for(auto it=passLists.cbegin();it!=passLists.cend();++it)passes.insert(it.key(),it.value());
                 Obj snapshot{{"account",account},{"data",data},{"ready",readyPackages},{"passes",passes},
                         {"saved",now.toString(Qt::ISODate)},{"until",offlineEnd.toString(Qt::ISODate)}};
+                if(screens().contains("bills") && !billsSynced.isEmpty()){
+                    snapshot["cachedBills"]=cachedBills;
+                    snapshot["billsSynced"]=billsSynced;
+                }
                 if(saveRequest(cacheFile(),{{"tenant",str("tenant")},{"actor",str("actor")},
                                              {"id",cacheId},{"input",snapshot}})){
                     login["key"]=QString::fromLatin1(journalKey.toHex());
@@ -67,6 +71,8 @@ bool rememberDevice=false, restoring=false;
         }
         savedLogin={};disconnected=true;restoring=true;
         account=cached;data=snapshot["data"].toObject();readyPackages=snapshot["ready"].toArray();
+        cachedBills=snapshot["cachedBills"].toArray();
+        billsSynced=text(snapshot,"billsSynced");
         auto passes=snapshot["passes"].toObject();
         for(const auto &id:passes.keys())passLists[id]=passes[id].toArray();
         deadline.start(int(now.msecsTo(offlineEnd)));
