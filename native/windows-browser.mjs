@@ -69,7 +69,7 @@ async function compare(name, page, reference) {
     });
   });
   await delay(250);
-  if (name === "inventory") {
+  if (name === "grocery-inventory") {
     for (const p of [page, reference]) console.log("Inventory table", await p.evaluate(() => {
       const table = document.querySelector(".inventory-list table");
       return [innerWidth, document.documentElement.clientWidth, table?.clientWidth,
@@ -85,10 +85,16 @@ async function compare(name, page, reference) {
   assert.equal(win.width, site.width);
   assert.equal(win.height, site.height);
   let changed = 0, maxDelta = 0, deltaSum = 0;
+  const bounds = [win.width, win.height, 0, 0];
   const diff = new PNG({ width: win.width, height: win.height });
   for (let i = 0; i < win.data.length; i += 4) {
     if (win.data.readUInt32LE(i) === site.data.readUInt32LE(i)) continue;
     changed++;
+    const x = i/4 % win.width, y = Math.floor(i/4 / win.width);
+    bounds[0] = Math.min(bounds[0], x);
+    bounds[1] = Math.min(bounds[1], y);
+    bounds[2] = Math.max(bounds[2], x);
+    bounds[3] = Math.max(bounds[3], y);
     let delta = 0;
     for (let c = 0; c < 4; c++) delta = Math.max(delta, Math.abs(win.data[i+c] - site.data[i+c]));
     deltaSum += delta;
@@ -102,7 +108,7 @@ async function compare(name, page, reference) {
     console.log("First layout difference", JSON.stringify([a.length,b.length,i,a[i],b[i]]));
     await writeFile("comparisons/" + name + "-controls.json", JSON.stringify({ windows: a, website: b }));
   }
-  const row = { name, maxDelta, meanDelta: deltaSum / win.width / win.height, width: win.width, height: win.height, controls: a.length,
+  const row = { name, bounds: changed ? bounds : null, maxDelta, meanDelta: deltaSum / win.width / win.height, width: win.width, height: win.height, controls: a.length,
     sameLayout, changedPixels: changed, totalPixels: win.width * win.height };
   console.log("Visual check", JSON.stringify(row));
   results.push(row);
@@ -182,16 +188,18 @@ try {
   assert.ok(cookie?.httpOnly && cookie.expires > Date.now()/1000 + 28 * 86400);
   console.log("Invalid password, real local staff API login, 30-day cookie and reload passed");
   for (const [path, selector] of [
-    ["/pos", ".producttile"], ["/inventory", ".inventory-list tbody tr"],
-    ["/orders", ".navitem.active"], ["/events/manage", ".navitem.active"],
-    ["/events/bookings", ".navitem.active"], ["/customers", ".navitem.active"],
-    ["/reports", "main.content h1"], ["/workspace/bills", ".navitem.active"],
-    ["/staff/owner#receipt-studio", ".navitem.active"], ["/settings", "main.content h1"],
+    ["/pos", ".producttile"], ["/grocery/inventory", ".inventory-list tbody tr"],
+    ["/fulfilment/orders", ".navitem.active"], ["/events/manage", ".navitem.active"],
+    ["/events/bookings", ".navitem.active"], ["/staff/owner#customers", ".navitem.active"],
+    ["/staff/owner#reports", "main.content h1"], ["/workspace/bills", ".navitem.active"],
+    ["/staff/owner#receipt-studio", ".navitem.active"], ["/staff/owner#settings", "main.content h1"],
   ]) {
     for (const p of [page, web]) {
       await p.goto(baseURL + path);
       if (p === page) await page.wait(selector);
       else await web.locator(selector).first().waitFor();
+      await p.evaluate(() => document.activeElement?.blur());
+      assert.equal(await p.evaluate(() => location.pathname + location.hash), path);
     }
     await web.mouse.move(2, 2);
     await compare(path.slice(1).replace(/[/#]/g, "-"), page, web);
@@ -219,6 +227,7 @@ try {
   console.log("Sign-out, reload, session revocation and directory separation passed");
   await page.goto(baseURL + "/staff");
   stage = "cashier checkout";
+  await page.wait(submit);
   await page.fill("input[name=email]", clerk);
   await page.fill("input[name=password]", password);
   await page.click(submit);
