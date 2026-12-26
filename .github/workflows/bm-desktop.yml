@@ -112,6 +112,16 @@ jobs:
           if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
           ./native/installer/package-desktop.ps1
           ./native/installer/verify-windows.ps1 -Version $env:VERSION
+      - name: Record sizes and SHA-256 digests
+        shell: bash
+        run: |
+          node native/installer/desktop-manifest.mjs out "$VERSION" --candidate
+          cat out/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bm-desktop-${{ matrix.platform }}
+          if-no-files-found: error
+          path: out/
       - name: Prepare browser tests
         timeout-minutes: 6
         if: always() && runner.os == 'Windows' && hashFiles('build/web-test.exe') != ''
@@ -134,11 +144,3 @@ jobs:
           name: bm-windows-comparison
           if-no-files-found: warn
           path: comparisons/
-      - name: Record sizes and SHA-256 digests
-        shell: bash
-        run: node native/installer/desktop-manifest.mjs out "$VERSION" --candidate
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bm-desktop-${{ matrix.platform }}
-          if-no-files-found: error
-          path: out/

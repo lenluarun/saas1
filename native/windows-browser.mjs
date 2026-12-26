@@ -50,7 +50,16 @@ async function connect(port) {
 async function settle(page) {
   await page.evaluate(async () => {
     await document.fonts.ready;
-    await Promise.all([...document.images].map(img => img.decode().catch(() => {})));
+    // Offscreen product thumbnails are lazy. Waiting for them all blocks
+    // screenshots forever because the register hasn't been scrolled.
+    const visible = [...document.images].filter(img => {
+      const r = img.getBoundingClientRect();
+      return r.top < innerHeight && r.bottom > 0 && r.left < innerWidth && r.right > 0;
+    });
+    await Promise.race([
+      Promise.all(visible.map(img => img.decode().catch(() => {}))),
+      new Promise(done => setTimeout(done, 2000)),
+    ]);
     await Promise.race([
       new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))),
       new Promise(done => setTimeout(done, 750)),
@@ -69,18 +78,34 @@ async function compare(name, page, reference) {
               s.fontSize, s.fontWeight, s.color, s.backgroundColor, s.borderRadius];
     });
   });
+  await delay(250);
   const [a, b] = await Promise.all([page, reference].map(layout));
+  stage = "capture " + name;
   const [left, right] = await Promise.all([page, reference].map((p, i) =>
     p.screenshot({ path: "comparisons/" + name + (i ? "-website" : "-windows") + ".png",
       animations: "disabled", caret: "hide", scale: "css" })));
   const win = PNG.sync.read(left), site = PNG.sync.read(right);
   assert.equal(win.width, site.width);
   assert.equal(win.height, site.height);
-  let changed = 0;
-  for (let i = 0; i < win.data.length; i += 4)
-    if (win.data.readUInt32LE(i) !== site.data.readUInt32LE(i)) changed++;
+  let changed = 0, maxDelta = 0, deltaSum = 0;
+  const diff = new PNG({ width: win.width, height: win.height });
+  for (let i = 0; i < win.data.length; i += 4) {
+    if (win.data.readUInt32LE(i) === site.data.readUInt32LE(i)) continue;
+    changed++;
+    let delta = 0;
+    for (let c = 0; c < 4; c++) delta = Math.max(delta, Math.abs(win.data[i+c] - site.data[i+c]));
+    deltaSum += delta;
+    maxDelta = Math.max(delta, maxDelta);
+    diff.data.writeUInt32LE(0xff2030ff, i);
+  }
+  if (changed) await writeFile("comparisons/" + name + "-diff.png", PNG.sync.write(diff));
   const sameLayout = JSON.stringify(a) === JSON.stringify(b);
-  const row = { name, width: win.width, height: win.height, controls: a.length,
+  if (!sameLayout) {
+    const i = a.findIndex((control, i) => JSON.stringify(control) !== JSON.stringify(b[i]));
+    console.log("First layout difference", JSON.stringify([a.length,b.length,i,a[i],b[i]]));
+    await writeFile("comparisons/" + name + "-controls.json", JSON.stringify({ windows: a, website: b }));
+  }
+  const row = { name, maxDelta, meanDelta: deltaSum / win.width / win.height, width: win.width, height: win.height, controls: a.length,
     sameLayout, changedPixels: changed, totalPixels: win.width * win.height };
   console.log("Visual check", JSON.stringify(row));
   results.push(row);
@@ -115,6 +140,7 @@ try {
   stage = "start Edge";
   browser = await chromium.launch({ channel: "msedge", headless: false });
   const web = await browser.newPage({ baseURL });
+  console.log("Edge / WebView2 versions", browser.version(), desktop.version());
   await web.goto("/staff");
   for (const p of [page, web]) {
     p.setDefaultTimeout(15000);
@@ -172,6 +198,7 @@ try {
       await p.goto(baseURL + path);
       await p.locator(selector).first().waitFor();
     }
+    for (const p of [page, web]) await p.mouse.move(2, 2);
     await compare(path.slice(1).replace(/[/#]/g, "-"), page, web);
   }
   // Exercise the same invitation as the regular website browser suite.
