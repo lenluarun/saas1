@@ -106,6 +106,11 @@ class Workspace final : public QWidget {
                 notice(obj["error"].toString("Check your email, password and authentication code."));
                 return;
             }
+            // Readiness happens before authentication. A gateway challenge here
+            // must not clear the existing private offline session or hide the cause.
+            if(path=="/native/ready" && failed && (status!=200 || reply->error())){
+                failed(status,{});return;
+            }
             if(status==401 || (status==403 && path!="/login")){
                 if(failed)failed(status,obj["error"].toString());
                 signedOut(obj["error"].toString("Access changed. Sign in again.")); return;
@@ -262,7 +267,12 @@ class Workspace final : public QWidget {
         bool expired=!renewEmail.isEmpty();
         auto *heading=label(box,expired?"Renew license":"Staff sign-in","title");
         if(width()<500)heading->setStyleSheet("font-size:32px");
-        label(box,"Your commerce workspace","muted");box->addSpacing(6);
+#ifdef BM_WINDOWS_WEB
+        label(box,"Private Sheets workspace. For website accounts, open Lenlu BM from Start.","muted");
+#else
+        label(box,"Your commerce workspace","muted");
+#endif
+        box->addSpacing(6);
 #ifdef BM_LOCAL_STAGE
         auto *statusLine=row(box);
         auto *service=label(statusLine,"Checking local workspace…","muted");
@@ -341,7 +351,7 @@ class Workspace final : public QWidget {
             api("/native/ready",{},[=](QJsonValue status){
                 if(status["storage"]=="sheets"&&status["schema"]==1)authenticate();
                 else notice("This server needs the OGD workspace update.");
-            },false,[this](int,QString){
+            },false,[this](int status,QString){
 #ifdef BM_LOCAL_STAGE
 #ifdef Q_OS_ANDROID
                 notice("This Android device cannot reach the local test service. No credentials were sent.");
@@ -349,7 +359,9 @@ class Workspace final : public QWidget {
                 notice("Open Start-Local-Test.ps1, wait for the ready message, then retry. No credentials were sent.");
 #endif
 #else
-                notice("Workspace server unavailable. Your credentials were not sent.");
+                if(status==403)notice("The private workspace check was blocked. No credentials were sent.");
+                else if(status==503)notice("Private Sheets sign-in is unavailable. Contact the workspace administrator. No credentials were sent.");
+                else notice("Workspace server unavailable. Your credentials were not sent.");
 #endif
             });
 #endif

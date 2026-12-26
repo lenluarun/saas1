@@ -12,6 +12,8 @@ try {
     $runtime = Join-Path $stage 'runtime'
     $check = Start-Process -FilePath "$runtime/LenluBM.exe" -ArgumentList '--verify-ogd' -PassThru -Wait
     if ($check.ExitCode -ne 0) { throw 'The staged executable does not support desktop licensing' }
+    $web = Start-Process -FilePath "$runtime/LenluBM.exe" -ArgumentList '--verify-web' -PassThru -Wait
+    if ($web.ExitCode -ne 0) { throw 'Windows desktop requires the MSVC website build and WebView2 Runtime' }
     $name = "Lenlu-BM-$version-Windows-x64-Setup"
     if ($Certificate) {
         $signer = Get-Item -LiteralPath "Cert:\CurrentUser\My\$Certificate"

@@ -230,7 +230,12 @@ public:
             busy=false;
             if (!alive) return;
             if (answer.status!=200 || !hexId(QString::fromLatin1(answer.bytes))) {
-                message="OGD could not activate this computer. Check your account or renewal key and try again.";
+                if (answer.status==429) message="Too many OGD requests. Wait a minute before retrying.";
+                else if (!answer.status || answer.status>=500)
+                    message="The OGD activation service is unavailable. Check your connection and try again later.";
+                else if (answer.status==403)
+                    message="OGD blocked activation. Check installer account access or contact ogd@lenlu.me.";
+                else message="Check your verified OGD installer account or renewal key. Sign in to your business after activation.";
             } else if (!save("license",answer.bytes) || (update && !save("key",answer.bytes))) {
                 message="Could not save the device link in your user profile. Retry with the same account or key.";
             } else {
@@ -248,7 +253,7 @@ public:
             send("request",{},{{"action","password"},{"license","1"},{"username",name->text().trimmed()},
                  {"password",password->text()}},[=](Answer grant){
                 if (!alive || grant.status!=200 || !hexId(QString::fromLatin1(grant.bytes))) {
-                    linked({401,{}},false);return;
+                    linked({grant.status,{}},false);return;
                 }
                 send("enroll",grant.bytes,{{"license","1"},{"updates",update?"1":"0"}},
                      [=](Answer key){linked(key,update);});
