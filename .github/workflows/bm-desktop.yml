@@ -86,7 +86,7 @@ jobs:
         if: runner.os == 'Windows'
         with:
           arch: x64
-      - name: Build and validate per-user Windows setup
+      - name: Compile Windows website host
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -97,11 +97,34 @@ jobs:
           $env:PATH="C:\Qt\6.8.3\msvc2022_64\bin;$env:PATH"
           cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/msvc2022_64 -DBM_WEBVIEW2_SDK=C:/sdk/Microsoft.Web.WebView2 "-DBM_RELEASE_VERSION=$env:VERSION" -DBM_TEST_OGD=ON
           cmake --build build --parallel 3 --target web-test
+          "C:\Qt\6.8.3\msvc2022_64\bin" >> $env:GITHUB_PATH
+      - name: Verify the per-user installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           cmake --build build --parallel 3
           node native/ogd-test.mjs build/ogd-test.exe
           if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
           ./native/installer/package-desktop.ps1
           ./native/installer/verify-windows.ps1 -Version $env:VERSION
+      - name: Compare Windows and website using a disposable business
+        if: always() && runner.os == 'Windows' && hashFiles('build/web-test.exe') != ''
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm ci
+          npx --no-install vite build
+          npm install --no-audit --no-fund --prefix "$env:RUNNER_TEMP\browser-tools" mongodb-memory-server-core@10.2.3 pngjs@7.0.0
+          node --import tsx native/windows-browser.mjs "$env:RUNNER_TEMP\browser-tools"
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'Windows'
+        with:
+          name: bm-windows-comparison
+          if-no-files-found: warn
+          path: comparisons/
       - name: Record sizes and SHA-256 digests
         shell: bash
         run: node native/installer/desktop-manifest.mjs out "$VERSION" --candidate

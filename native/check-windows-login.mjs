@@ -10,7 +10,8 @@ async function check(path, expected) {
     credentials: "omit",
     signal: AbortSignal.timeout(15000),
   });
-  console.log(path, response.status);
+  console.log(path, response.status, response.headers.get("content-type"),
+    response.headers.get("cf-mitigated") ?? "");
   assert.equal(response.status, expected);
   return response;
 }
