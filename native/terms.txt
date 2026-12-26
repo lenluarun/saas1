@@ -1,5 +1,7 @@
 Lenlu BM workspace license
 
+On desktop, link your OGD installer account before opening the workspace. The initial desktop term is 10 days with up to 30 hours of signed grace. Reinstalling does not reset this term. OGD verifies the device at launch and periodically. A desktop license does not extend business permissions, session limits or access to offline records.
+
 Use this app only for a business that has authorized you to access its Lenlu BM workspace. Your business agreement and current subscription determine the tools, limits and expiry date. Sign in online to verify access. Never share credentials or recovery codes.
 
 This device downloads the workspace configuration for your assigned role and plan. When access changes, the app refreshes or removes packages. Business records stay in the existing Lenlu BM service. Your workspace administrator manages staff access.

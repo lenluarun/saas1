@@ -606,7 +606,7 @@ public:
         theme();login();
 #ifndef BM_INTEGRATION_TEST
         resumeLogin();
-#ifndef BM_LOCAL_STAGE
+#if !defined(BM_LOCAL_STAGE) && !defined(BM_OGD_DESKTOP)
         checkUpdates(this,origin);
 #endif
 #else
