@@ -41,6 +41,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Compare production login services without credentials
+        if: runner.os == 'Windows'
+        run: node native/check-windows-login.mjs
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
