@@ -1,0 +1,20 @@
+# Lenlu BM on Windows
+
+## Choose a workspace
+
+1. Activate the app with the verified **OGD installer account** on this computer. Review the terms. This step checks the desktop license only.
+2. Open **Lenlu BM** from Start for the website workspace. Use the business email, password and any required authenticator or recovery code from [Staff sign-in](https://bm.lenlu.me/staff). The app uses the same site and session rules as Edge, with its own browser profile. Choose **Remember me for 30 days** only on a trusted computer.
+3. Use **Alt + Space** or right-click the title bar for Back, Staff workspace, Platform owner, Reload, Desktop license and Check for updates. Platform administrators use the website's owner portal. Business owners normally use Staff sign-in.
+4. Open **Lenlu BM (Private Sheets)** only for an existing private workspace. It uses the native Qt client, its own operator directory and owner-paired spreadsheet. If a directory check fails, contact the workspace administrator. A website password reset cannot restore a private directory.
+
+Website and private records, sessions and pending transactions are separate. Keep using the original workspace to reconcile open sales. Switching workspaces does not migrate records. Before uninstalling, verify that each workspace has synced. Never delete the app profile to resolve a login error while changes are pending.
+
+## Build and verify
+
+Use the Windows x64 MSVC 2022 Qt 6.8.3 kit with Multimedia, the Microsoft Edge WebView2 Evergreen Runtime, Microsoft.Web.WebView2 SDK 1.0.2903.40, CMake, Ninja, Node 24 and Inno Setup 6. The [desktop workflow](../.github/workflows/bm-desktop.yml) contains the commands. Use the MSVC developer shell and point `BM_WEBVIEW2_SDK` at the extracted NuGet package. The loader is statically linked. The private-only MinGW build cannot be packaged by the licensed Windows installer script.
+
+The main executable always requires OGD activation. Its website origin is fixed at build time. It exposes no native objects or message bridge to the page. The isolated `web-test` target links the same view to a loopback-only origin and a temporary profile. Its browser debugging switch belongs only to the test run. The installer contains neither test host nor local backend.
+
+The Windows job checks license receipt handling, installed runtime and shortcuts, upgrade protection, repair and uninstall. The browser test runs a separate replica set and disposable credentials. It saves screenshots for both Edge and WebView2 plus per-view geometry, style and pixel comparison results. Review every changed pixel count before claiming an exact match.
+
+For production checks, run `node native/check-windows-login.mjs` and `node native/release-ready.mjs` from the checkout. A Cloudflare challenge is inconclusive about the underlying directory. Confirm real OGD activation, an authorized staff login, sign-out and private sync separately. The inspection installer is unsigned. Stable OGD distribution requires a trusted timestamped Windows certificate, reviewed version and verified assets. Keep inspection filenames and distribution channels separate.

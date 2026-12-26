@@ -112,7 +112,8 @@ jobs:
           if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
           ./native/installer/package-desktop.ps1
           ./native/installer/verify-windows.ps1 -Version $env:VERSION
-      - name: Compare Windows and website using a disposable business
+      - name: Prepare browser tests
+        timeout-minutes: 6
         if: always() && runner.os == 'Windows' && hashFiles('build/web-test.exe') != ''
         shell: pwsh
         run: |
@@ -121,6 +122,11 @@ jobs:
           npm ci
           npx --no-install vite build
           npm install --no-audit --no-fund --prefix "$env:RUNNER_TEMP\browser-tools" mongodb-memory-server-core@10.2.3 pngjs@7.0.0
+      - name: Compare Windows and website using a disposable business
+        timeout-minutes: 5
+        if: always() && runner.os == 'Windows' && hashFiles('build/web-test.exe') != ''
+        shell: pwsh
+        run: |
           node --import tsx native/windows-browser.mjs "$env:RUNNER_TEMP\browser-tools"
       - uses: actions/upload-artifact@v4
         if: always() && runner.os == 'Windows'

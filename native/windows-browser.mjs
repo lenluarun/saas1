@@ -12,6 +12,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import express from "express";
 
+// Fail with a diagnostic even if an embedded browser stops processing frames.
+let stage = "start database";
+setTimeout(() => {
+  console.error("Windows comparison timed out during " + stage);
+  process.exit(1);
+}, 180000).unref();
 const requireTest = createRequire(resolve(process.argv[2], "package.json"));
 const { MongoMemoryReplSet } = requireTest("mongodb-memory-server-core");
 const { PNG } = requireTest("pngjs");
@@ -45,10 +51,14 @@ async function settle(page) {
   await page.evaluate(async () => {
     await document.fonts.ready;
     await Promise.all([...document.images].map(img => img.decode().catch(() => {})));
-    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    await Promise.race([
+      new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))),
+      new Promise(done => setTimeout(done, 750)),
+    ]);
   });
 }
 async function compare(name, page, reference) {
+  stage = "measure " + name;
   await Promise.all([page, reference].map(settle));
   const layout = p => p.evaluate(() => {
     const controls = document.querySelectorAll("h1,h2,label,input,button,a,select,textarea,.card,.topbar,.pagehead");
@@ -90,8 +100,9 @@ try {
   const debug = 37917;
   executable = spawn(resolve("build/web-test.exe"), [String(port), dir], {
     stdio: "inherit",
-    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=" + debug },
+    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=" + debug + " --disable-backgrounding-occluded-windows --disable-background-timer-throttling" },
   });
+  stage = "connect to WebView2";
   desktop = await connect(debug);
   const page = desktop.contexts()[0].pages().find(p => p.url().startsWith(baseURL));
   assert.ok(page, "Expected embedded staff page");
@@ -101,6 +112,7 @@ try {
     if (r.headers()["x-bm-client"] || r.url().includes("/api/native/"))
       errors.push("Unexpected private workspace request");
   });
+  stage = "start Edge";
   browser = await chromium.launch({ channel: "msedge", headless: false });
   const web = await browser.newPage({ baseURL });
   await web.goto("/staff");
@@ -123,6 +135,7 @@ try {
   console.log("Staff validation and password recovery navigation passed");
 
   // Bootstrap a real disposable business using the same signup flow as tests/browser.ts.
+  stage = "create disposable account";
   await web.goto("/signup");
   for (const [key, value] of Object.entries({
       name: "Windows Test", owner: "Test Owner", email, password }))
@@ -130,6 +143,9 @@ try {
   await web.getByLabel("Start with 50 grocery products").check();
   await web.getByRole("button", { name: "Create business account" }).click();
   await web.locator(".producttile").first().waitFor();
+  await connection.db.collection("tenants").updateOne({ name: "Windows Test" },
+    { $set: { plan: "Growth", features: { retail: true, commerce: true, events: true } } });
+  stage = "sign in on Windows";
   await page.fill("input[name=email]", email);
   await page.fill("input[name=password]", "incorrect-test-password");
   await button.click();
@@ -147,24 +163,73 @@ try {
   console.log("Invalid password, real local staff API login, 30-day cookie and reload passed");
   for (const [path, selector] of [
     ["/pos", ".producttile"], ["/inventory", ".inventory-list tbody tr"],
-    ["/reports", "main.content h1"], ["/settings", "main.content h1"],
+    ["/orders", ".navitem.active"], ["/events/manage", ".navitem.active"],
+    ["/events/bookings", ".navitem.active"], ["/customers", ".navitem.active"],
+    ["/reports", "main.content h1"], ["/workspace/bills", ".navitem.active"],
+    ["/staff/owner#receipt-studio", ".navitem.active"], ["/settings", "main.content h1"],
   ]) {
     for (const p of [page, web]) {
       await p.goto(baseURL + path);
       await p.locator(selector).first().waitFor();
     }
-    await compare(path.slice(1), page, web);
+    await compare(path.slice(1).replace(/[/#]/g, "-"), page, web);
   }
+  // Exercise the same invitation as the regular website browser suite.
+  stage = "invite staff";
+  const clerk = "test-cashier@example.invalid";
+  const invited = await browser.newPage({ baseURL });
+  await web.getByText("Team", { exact: true }).click();
+  await web.getByText("Invite staff").click();
+  await web.getByLabel("Employee email").fill(clerk);
+  await web.getByText("Create invitation").click();
+  await invited.goto(await web.getByLabel("Invitation link").inputValue());
+  await invited.getByLabel("Your name").fill("Windows Clerk");
+  await invited.getByLabel("Email", { exact: true }).fill(clerk);
+  await invited.getByLabel(/Password/).fill(password);
+  await invited.getByText("Create staff account").click();
+  await invited.locator(".producttile").first().waitFor();
   await page.locator("button.account").click();
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await button.waitFor();
   await page.reload();
   await button.waitFor();
   assert.equal(await page.evaluate(async () => (await fetch("/api/data")).status), 401);
-  assert.deepEqual(errors, []);
   console.log("Sign-out, reload, session revocation and directory separation passed");
+  await page.goto(baseURL + "/staff");
+  stage = "cashier checkout";
+  await page.fill("input[name=email]", clerk);
+  await page.fill("input[name=password]", password);
+  await button.click();
+  await page.locator(".producttile").first().waitFor();
+  assert.equal(await page.locator(".producttile").count(), 50);
+  assert.equal(await page.getByText("Edit inventory").count(), 0);
+  const snapshot = () => page.evaluate(async () => (await fetch("/api/data")).json());
+  const before = await snapshot();
+  assert.equal(before.user.role, "cashier");
+  await page.locator(".producttile").first().click();
+  await page.getByRole("button", { name: "Checkout", exact: true }).click();
+  await page.getByRole("button", { name: "Preview bill" }).click();
+  for (const size of ["58mm", "80mm", "A4"]) {
+    await page.getByLabel("Preview paper size").selectOption(size);
+    assert.ok(await page.locator(".bill-draft .taxpaper").evaluate(
+      el => el.scrollWidth <= el.clientWidth + 1));
+  }
+  const preview = await snapshot();
+  assert.deepEqual(preview.products, before.products);
+  assert.deepEqual(preview.sales, before.sales);
+  await page.getByRole("button", { name: "Back to payment" }).click();
+  await page.getByRole("button", { name: "Complete sale" }).click();
+  await page.waitForFunction(async () => (await (await fetch("/api/data")).json()).sales.length === 1,
+    undefined, { timeout: 15000, polling: 500 });
+  const after = await snapshot();
+  const units = state => state.products.reduce((sum, p) => sum + p.stock, 0);
+  assert.equal(units(before) - units(after), 1);
+  assert.equal((await (await web.request.get("/api/data")).json()).sales.length, 1);
+  console.log("Cashier access, three receipt previews, cash checkout, stock and website readback passed");
+  assert.deepEqual(errors, []);
   assert.ok(results.every(r => r.sameLayout), "Control bounds or styles differ. Review the comparison artifact.");
 } finally {
+  console.log("Closing test services after", stage);
   await browser?.close();
   await desktop?.close();
   executable?.kill();

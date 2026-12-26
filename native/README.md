@@ -2,7 +2,7 @@
 
 See the [workspace and simulation guide](WORKSPACE.md) and [pending work with a continuation prompt](TODO.md).
 
-The Qt 6.8.3 Widgets application opens staff sign-in in a single window. It uses the same authenticated API as the web workspace. Release binaries use https://bm.lenlu.me. Deploy the matching Worker and client together before rollout. A production deployment is separate from a native preview release.
+The [licensed Windows app](WINDOWS.md) opens the site's staff sign-in in WebView2 after activation. Its Private Sheets shortcut, the other desktop builds and the mobile apps use Qt 6.8.3 Widgets with a separate private directory. Release binaries use https://bm.lenlu.me. Deploy the matching Worker and client together before rollout. A production deployment is separate from a native preview release.
 
 ## Development and verification
 
@@ -25,7 +25,7 @@ npm run test:worker
 npm run edge:check
 ```
 
-The harness uses a test-only localhost origin and temporary profile. It exits and restarts between storing a cash sale and replaying it. It also checks tamper detection, gate entry, exports, package approval, setup and compact layouts. Never ship a harness build. The responsive tests check bounds and capture screens. Manual visual comparison and physical device checks are still required.
+The Qt harness uses a test-only localhost origin and temporary profile. It exits and restarts between storing a cash sale and replaying it. It also checks tamper detection, gate entry, exports, package approval, setup and compact layouts. Never ship a harness build. The responsive tests check bounds and capture screens. Manual visual comparison and physical device checks are still required.
 
 ## Rollout and data protection
 

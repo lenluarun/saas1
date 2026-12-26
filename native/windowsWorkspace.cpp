@@ -32,7 +32,7 @@ class Window final : public QWidget {
     QLabel *install;
     HWND handle;
     enum Command : UINT { Back = 0x100, Home = 0x110, Refresh = 0x120,
-                          License = 0x130, Updates = 0x140 };
+                          License = 0x130, Updates = 0x140, Owner = 0x150 };
 
     bool trusted(const QUrl &url) const {
         return url.isValid() && url.scheme() == origin.scheme() &&
@@ -40,9 +40,19 @@ class Window final : public QWidget {
                url.userInfo().isEmpty();
     }
     void external(const QUrl &url) {
-        if (url.isValid() && !url.host().isEmpty() && url.userInfo().isEmpty()
-            && url.scheme() == "https")
+        if (!url.isValid() || !url.userInfo().isEmpty()) return;
+        if (url.scheme() == "https" && !url.host().isEmpty()) {
             QDesktopServices::openUrl(url);
+        } else if (url.scheme() == "mailto" || url.scheme() == "tel" ||
+                   (url.scheme() == "upi" && url.host() == "pay")) {
+            // Defer modal UI until the WebView2 callback has returned.
+            QTimer::singleShot(0, this, [this, url] {
+                if (QMessageBox::question(this, "Open another app",
+                    "Open this " + url.scheme() + " link in its Windows app?",
+                    QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)
+                    QDesktopServices::openUrl(url);
+            });
+        }
     }
     void fit() {
         if (!controller) return;
@@ -59,6 +69,7 @@ class Window final : public QWidget {
             switch (event->wParam & 0xfff0) {
             case Back: if (view) view->GoBack(); break;
             case Home: home(); break;
+            case Owner: home("/owner"); break;
             case Refresh: if (view) view->Reload(); break;
             case License: if (license) license(); break;
             case Updates: if (updates) updates(); break;
@@ -75,9 +86,9 @@ class Window final : public QWidget {
         install->setVisible(!runtimeAvailable());
         retry->show();
     }
-    void home() {
+    void home(const QString &path = "/staff") {
         if (!view) return;
-        const auto url = origin.resolved(QUrl("/staff")).toString().toStdWString();
+        const auto url = origin.resolved(QUrl(path)).toString().toStdWString();
         if (FAILED(view->Navigate(url.c_str()))) failed();
     }
     bool configure() {
@@ -197,6 +208,7 @@ public:
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, Back, L"Back");
         AppendMenuW(menu, MF_STRING, Home, L"Staff workspace");
+        AppendMenuW(menu, MF_STRING, Owner, L"Platform owner");
         AppendMenuW(menu, MF_STRING, Refresh, L"Reload");
         if (license) AppendMenuW(menu, MF_STRING, License, L"Desktop license");
         if (updates) AppendMenuW(menu, MF_STRING, Updates, L"Check for updates");
