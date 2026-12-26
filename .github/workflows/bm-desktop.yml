@@ -1,5 +1,10 @@
 name: Lenlu BM desktop candidates
 on:
+  push:
+    branches: [review/bm-desktop-licensing]
+    paths:
+      - 'native/**'
+      - '.github/workflows/bm-desktop.yml'
   workflow_dispatch:
     inputs:
       version:
@@ -63,6 +68,9 @@ jobs:
           cmake --build build --parallel 3
           node native/ogd-test.mjs build/ogd-test
           bash native/installer/package-unix.sh build out
+          if [[ $RUNNER_OS == macOS ]]; then
+            bash native/installer/verify-macos.sh "$VERSION" "$ARCH"
+          fi
       - name: Build and validate per-user Windows setup
         if: runner.os == 'Windows'
         shell: pwsh
@@ -77,6 +85,7 @@ jobs:
           node native/ogd-test.mjs build/ogd-test.exe
           if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
           ./native/installer/package-desktop.ps1
+          ./native/installer/verify-windows.ps1 -Version $env:VERSION
       - name: Record sizes and SHA-256 digests
         shell: bash
         run: node native/installer/desktop-manifest.mjs out "$VERSION" --candidate

@@ -39,6 +39,7 @@ case "$(uname -s)" in
     app=$stage/LenluBM.app
     ditto "$build/LenluBM.app" "$app"
     exe="$app/Contents/MacOS/LenluBM"
+    plutil -replace NSCameraUsageDescription -string 'Scan product barcodes and admission codes in Lenlu BM.' "$app/Contents/Info.plist"
     case "$(lipo -archs "$exe")" in
       x86_64) arch=x64;;
       arm64) arch=arm64;;
