@@ -40,7 +40,7 @@ int main(int argc, char **argv) {
         const auto request = QJsonDocument::fromJson(QByteArray::fromStdString(line)).object();
         auto method = request["method"].toString();
         const QStringList allowed{"Runtime.evaluate", "Page.captureScreenshot", "Network.getCookies",
-                                  "Emulation.setDeviceMetricsOverride", "Page.navigate", "Page.reload"};
+                                  "Emulation.setFocusEmulationEnabled", "Emulation.setDeviceMetricsOverride", "Page.navigate", "Page.reload"};
         if (!allowed.contains(method)) { app.exit(3); return; }
         auto args = QString::fromUtf8(QJsonDocument(request["params"].toObject()).toJson(QJsonDocument::Compact));
         busy = true;

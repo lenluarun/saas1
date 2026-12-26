@@ -69,18 +69,14 @@ async function compare(name, page, reference) {
     });
   });
   await delay(250);
-  if (name === "grocery-inventory") {
-    for (const p of [page, reference]) console.log("Inventory table", await p.evaluate(() => {
-      const table = document.querySelector(".inventory-list table");
-      return [innerWidth, document.documentElement.clientWidth, table?.clientWidth,
-              table?.parentElement?.clientWidth, table?.parentElement?.offsetWidth];
-    }));
-  }
   const [a, b] = await Promise.all([page, reference].map(layout));
   stage = "capture " + name;
-  const [left, right] = await Promise.all([page, reference].map((p, i) =>
-    p.screenshot({ path: "comparisons/" + name + (i ? "-website" : "-windows") + ".png",
-      animations: "disabled", caret: "hide", scale: "css" })));
+  // Both renderers should be active at capture time. Background windows
+  // use different system colors for native scrollbar arrows on Windows.
+  const focus = await Promise.all([page, reference].map(p => p.evaluate(() => document.hasFocus())));
+  const left = await page.screenshot({ path: "comparisons/" + name + "-windows.png" });
+  const right = await reference.screenshot({ path: "comparisons/" + name + "-website.png",
+    animations: "disabled", caret: "hide", scale: "css" });
   const win = PNG.sync.read(left), site = PNG.sync.read(right);
   assert.equal(win.width, site.width);
   assert.equal(win.height, site.height);
@@ -89,6 +85,8 @@ async function compare(name, page, reference) {
   const diff = new PNG({ width: win.width, height: win.height });
   for (let i = 0; i < win.data.length; i += 4) {
     if (win.data.readUInt32LE(i) === site.data.readUInt32LE(i)) continue;
+    if (!changed) console.log("First differing RGBA", name, win.data.readUInt32BE(i).toString(16),
+      site.data.readUInt32BE(i).toString(16));
     changed++;
     const x = i/4 % win.width, y = Math.floor(i/4 / win.width);
     bounds[0] = Math.min(bounds[0], x);
@@ -108,7 +106,7 @@ async function compare(name, page, reference) {
     console.log("First layout difference", JSON.stringify([a.length,b.length,i,a[i],b[i]]));
     await writeFile("comparisons/" + name + "-controls.json", JSON.stringify({ windows: a, website: b }));
   }
-  const row = { name, bounds: changed ? bounds : null, maxDelta, meanDelta: deltaSum / win.width / win.height, width: win.width, height: win.height, controls: a.length,
+  const row = { name, focus, bounds: changed ? bounds : null, maxDelta, meanDelta: deltaSum / win.width / win.height, width: win.width, height: win.height, controls: a.length,
     sameLayout, changedPixels: changed, totalPixels: win.width * win.height };
   console.log("Visual check", JSON.stringify(row));
   results.push(row);
@@ -141,6 +139,9 @@ try {
   browser = await chromium.launch({ channel: "msedge", headless: false });
   const web = await browser.newPage({ baseURL });
   console.log("Edge / WebView2 versions", browser.version(), await page.evaluate(() => navigator.userAgent));
+  const edge = await web.context().newCDPSession(web);
+  await edge.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await page.command("Emulation.setFocusEmulationEnabled", { enabled: true });
   await web.goto("/staff");
   web.setDefaultTimeout(15000);
   await web.getByRole("heading", { name: "Staff sign-in" }).waitFor();
