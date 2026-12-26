@@ -1,0 +1,121 @@
+# Lenlu BM pending work
+
+**Checkpoint · 26 December 2026 · Production build inspection · Publication blocked**
+
+## Production checklist
+
+- [x] Checked the live native readiness endpoint on 26 December without sending login credentials. It returned HTTP 503. The app requires an active workspace directory. Website accounts and the simulator cannot substitute for it.
+- [x] Added an unsigned production build check and tested the readiness probe against healthy, unavailable, redirected, malformed, incompatible and offline responses. Rechecked the live failure. Verification builds do not sign or publish.
+- [ ] Verify the new commit's Windows runtime, Android ARM64 APK and iOS app against the production origin and version. Confirm unsigned status, application IDs, no test launcher or loopback service, complete runtime files and checksums. Match uploaded artifacts to this exact run.
+- [ ] Recheck the live handshake with `node native/release-ready.mjs`. Resolve the directory outage only with new authorization. Require HTTP 200, Sheets storage and schema 1. Then verify authorized owner and staff sign-in, sign-out, scope, expiry, offline restore and revocation.
+- [ ] Verify actual private spreadsheet pairing and reconciliation when authorized. Keep the website unchanged. Check live readback, network interruption, retries and recovery with two devices before a production rollout.
+- [ ] Check each document format against its PDF or actual printer output, including custom fields, QR placement, discounts, coupons, taxes, long and multilingual descriptions, credits, split tender and page breaks. Verify stale drafts, queued bills, old pending records and offline cache eviction.
+- [ ] Confirm the intended production distribution channel and signing availability. Current manual publication creates a public prerelease with Android preview signing. It does not meet the production-only requirement. Keep unsigned Android for inspection. Do not release any preview, unsigned inspection artifact or simulator.
+- [ ] Before any separately authorized rollout, verify downloads and provenance against the approved commit. Test a rollback using the prior verified runtime and preserved encrypted data. Stop distribution on any sign-in, sync or reconciliation failure. Preserve records and pending writes for recovery.
+
+## App checks completed on Windows
+
+- [x] Verified the separate launcher, readiness feedback, three synthetic staff roles, a simulated spreadsheet save and read, and reopening a ₹25.50 invoice after an offline restart with protected session storage.
+- [x] Confirmed the ₹48.20 live draft total, unpaid checkout preview, completed and pending receipts, saved invoices and receipt studio sample. Exercised 58 mm, 80 mm and A4 selectors at compact widths. Protected recent bill copies are capped at 50 entries and 512 KiB.
+- [x] Tested 19 Qt views across 13 widths and compared 12 workspace screens at three widths with the unchanged local website. These desktop tests do not establish phone hardware behavior.
+- [x] Reviewed [verification run 51822890495](https://github.com/lenluarun/saas1/actions/runs/51822890495) for BM `8863cf5`. Version, verification, Windows, Android and iOS passed. Signing and publication were skipped.
+
+Use the [continuation prompt](#continuation-prompt) with this checklist. Record the evidence and the remaining gaps for each task. Continue independent local tests while release or live-service work is blocked.
+
+## What has already passed locally
+
+- [x] Diagnosed the Android Qt context problem from [run 51813204184](https://github.com/lenluarun/saas1/actions/runs/51813204184) and built the corrected unsigned ARM64 APK. Confirmed the separate application ID, optional camera features, loopback HTTP policy and 16 KB alignment for 21 libraries.
+- [x] Passed 50 BM backend tests, website browser and responsive suites, edge build and compiled Worker checks. The Qt harness covered checkout, refund, exchange, gate sync, packing replay, recovery, reporting and compact layouts.
+- [x] Verified local simulated Sheets pairing, staff access, invalid keys, tenant isolation, duplicate suppression, restart recovery, stock and authenticated document formats. No live Google result exists.
+- [x] Verified unsigned Windows CLI and wizard payloads, startup, license decline, simulated upgrade from a 1.0.4 marker, repair, downgrade refusal and disposable uninstall. The prior preview stayed installed.
+
+## 1. Verify the current source
+
+- [ ] Match the latest Actions run to the exact BM feature-branch SHA. Inspect version, verification, Windows, unsigned Android and iOS jobs. Confirm preview signing and publication were skipped. Record job links, failing steps and artifact digests. The old failed run is historical evidence only.
+- [ ] Reproduce any new failure locally. Rerun the affected suite and a full regression on the candidate revision, including website behavior, native UI, setup resources and the compiled Worker with a separate control database.
+- [ ] Compare compiled artifacts to their source revision and build flags. Inspect the fresh iOS archive, its bundle ID, privacy declarations and staging endpoint. The previous iOS download originated at `1f00a98`.
+- [ ] Review the current readiness and manifest checks. Reject incompatible servers before credentials are submitted. Preserve role, tenant, operator, package and Sheets storage checks.
+
+## 2. Offline work, staff and documents
+
+- [ ] Exercise cash checkout from a synchronized cache with quantities, weights, discounts, tax, local references and receipts. Prevent offline electronic-payment confirmation. Check saved and pending bills, invoice editing, stock reservations, manual bills, customers, authorized passes and package state after a forced restart.
+- [ ] Interrupt each write before and after server commit. Retry with the same operation ID after reconnect, expiry and reauthentication. Check for one sale, receipt, stock movement or admission, visible conflicts and retained encrypted pending records.
+- [ ] Test two staff devices competing for the last units, moving partial quantities, using unassigned stock and crossing midnight in India. Compare lot and bin history, expiry warnings and sellable stock with the server. Check that repeated moves never create negative or duplicate allocations.
+- [ ] Test owner-managed staff creation, edits, module, role and department changes, disabling, removal and session revocation. Confirm owner protections, denied self-elevation and cross-business access, historical invoices, stable seller identity and activity visibility. Review attendance only where supported.
+- [ ] Verify private bill and receipt permissions for owner, manager, cashier, wrong department and another tenant. Check 58 mm, 80 mm and A4 layouts, local receipt recovery and real ESC/POS output. Review any remaining public QR or invoice links in private workspace mode.
+
+## 3. Reports and storage limits
+
+- [ ] Reconcile reports and CSVs against a multi-day fixture with multiple sellers, split payments, discounts, taxes, partial and full refunds, exchanges, unsettled balances and duplicate retries. Check gross, net, average, units, payment totals and Z-report cash variance.
+- [ ] Check India-time day, week and month boundaries, crossing midnight, peak and quiet hours, staff renames and removals, late credits and sales outside the 62-day snapshot. Cover all date presets, custom ranges, staff, department, payment and channel filters. Confirm that pending sales are excluded and last sync is visible.
+- [ ] Add bounded history queries or pagination where older bills or late credits fall outside the snapshot. Verify role-based report access, export safety and parity between cached and online reports.
+- [ ] Test every supported operation through the Sheets adapter, including orders, packing, returns, tickets, loyalty, manual billing and inventory. Review Mingo query and aggregation behavior in the Worker, permitted inputs, memory and latency. Keep queries server-defined.
+- [ ] Stress the snapshot limits, concurrent revisions, interrupted writes, recovery, retries and corruption handling. Measure when incremental storage or a smaller snapshot is required. Keep business records out of website and control databases.
+
+## 4. Desktop and mobile readiness
+
+- [ ] Run the packaged Windows app through real local simulator sign-in, module installation, checkout, sync and restart. Check clean-machine dependencies, optional Qt translation and DirectX warnings, original logos, CLI progress, shortcuts and coexistence with the earlier preview.
+- [ ] Test a genuine isolated prior-version upgrade with encrypted data and pending operations. Verify recovery from a damaged download, interrupted update, repair and uninstall without erasing history. Keep application updates separate from add-ons.
+- [ ] Validate version comparison, installed and available versions, update notifications, explicit download, offline and up-to-date messages, integrity and channel checks. Never auto-run untrusted code or replace a local test build with a public preview.
+- [ ] Review phone, tablet and desktop layouts in light and dark themes. Check sign-in, scrolling, sidebar, forms, inventory details, staff, add-ons, reports, offline status, camera size, touch targets and keyboard overlap.
+- [ ] On authorized disposable profiles, test protected session persistence across restart, process termination, account switching, logout, revocation, missing keys, corrupted cache, expired license, invalid TLS and network loss. Cover Windows DPAPI, Android Keystore and iOS Keychain. Enforce the shortest of the 12-hour offline limit, session expiry and license expiry.
+- [ ] After device testing is approved, verify continuous barcode and QR scanning at POS, lookup, product creation, receiving, shelves, batches, packing, receipts, loyalty and gate entry. Check rapid code changes, stationary repeats, removal and re-entry, rear camera preference, permission denial, background and resume, manual keyboard only, vibration and visual feedback. Record emulator and physical-device results separately.
+- [ ] Test gate review against a second scan, stale or transferred tickets, cancellation and competing offline admissions. Verify packing retries preserve the original item and operation after navigation or an app restart.
+
+## 5. Owner approvals, packages and installer
+
+- [ ] Test the complete authenticated owner dashboard through Express and Worker routes with isolated synthetic accounts. Verify disabled and misconfigured directory handling, schema initialization, platform-owner checks, denied staff access and absence of credentials or pairing keys in responses.
+- [ ] Exercise search, pending-only filtering, empty results and independent pagination beyond 40 businesses, requests and audit entries. Test concurrent approval and rejection, stale revisions, unavailable plans and the decision history.
+- [ ] Follow a real native request through owner review, approval, refresh, explicit package install, resource integrity checks, updated navigation and staff entitlements. Verify denial, removal, plan downgrade, suspension and renewal across two clients.
+- [ ] Check the full product menu, original branding and existing product flows using fixtures. Test missing, wrong-digest and interrupted downloads and recovery. Verify the correct CLI asset from the approved distribution channel only when available.
+
+## 6. External dependencies and release gates
+
+These items require separate authorization. The checklist itself grants no permission.
+
+- [ ] **Google**. Keep using simulation until changes are authorized. For an approved private test, verify the owner-only empty sheet, bound script, required scopes, owner consent, approved endpoint access and pairing. Never use public sharing to get around a sign-in requirement.
+- [ ] **Live reconciliation**. Verify actual sheet revisions, read-after-write, concurrency, invalid keys, tenant isolation, duplicate submissions, quota behavior and recovery under contention. Reconcile staff bills, refunds and stock changes against real sheet data. Record results separately from simulations.
+- [ ] **Reachable staging**. Obtain approval for any external environment. Confirm the intended endpoint, TLS, control directory, login, package installation, two-device offline replay and private documents. A device's loopback address cannot reach a server on another computer.
+- [ ] **Mobile signing and installation**. Android remains unsigned and inspection-only. After specific approval, verify the intended package ID and signing continuity, phone and tablet installs, upgrades and preservation of data. Keep test and preview identities separate. Confirm iOS signing and provisioning separately.
+- [ ] **Release review**. Recheck the next available version and the source SHA, CI results, latest installers, eligible mobile archives, checksums and provenance. Verify that distributable builds use the approved reachable endpoint. Include rollback and recovery instructions. Never publish the loopback build.
+- [ ] **Production distribution** requires working native sign-in, verified storage, appropriate release credentials and authorized delivery. Current scope covers production builds for inspection only. Keep Cloudflare and credentials unchanged.
+
+## Test entry points
+
+Use [the workspace guide](WORKSPACE.md) for the simulator and [the native build notes](README.md) for the Qt harness, backend, browser and Worker tests. Use the existing `feature/native-workspace` branch. A push runs verification only.
+
+## Continuation prompt
+
+```text
+Continue Lenlu BM from feature/native-workspace in lenluarun/saas1.
+Read native/TODO.md end to end, native/WORKSPACE.md and native/README.md.
+Treat every unchecked item, including each subtask in partly tested areas, as pending.
+Compare local and remote heads and review Actions for the exact commit, including
+version, native and website tests, platform logs, artifact hashes and skipped jobs.
+The earlier Android compile failure in run 51813204184 was fixed. The previous
+successful verification of 8863cf5 is historical, not evidence for a newer commit.
+Preserve unrelated edits, the existing Qt design, installed apps and offline records.
+
+The current target is production binaries for verification only. Keep the website
+and its accounts unchanged. Do not modify Cloudflare, credentials, signing material
+or Google. Android is an unsigned APK for inspection only. No installation, key use,
+preview publication, deployment, tag, sharing, new push or irreversible deletion
+without specific authorization. Keep the simulator and existing test login separate.
+Never substitute a local build or website database for a production workspace.
+
+Run node native/release-ready.mjs to check the public native handshake without login.
+The last check returned HTTP 503. Keep publication blocked until the approved
+directory is available, real authentication and private storage are validated and
+suitable production signing and distribution are available. The manual workflow
+with publish enabled produces a prerelease and invokes signing. Do not use it for
+the current production inspection request. Follow the production checklist first.
+
+Continue independent tests with isolated synthetic data and simulated Sheets.
+Test owner review and package changes through to the native client, offline replay,
+competing devices, staff isolation, inventory and reports. Compare invoice and
+receipt previews against the website, exported files and authorized printer output.
+Review phone and tablet layout, camera, session recovery, upgrades and rollback.
+Use the remaining checklist sections for full acceptance criteria. Record evidence
+and unfinished subtasks separately. Keep this prompt with the list and report exact
+revisions, test failures, artifact checks, current blockers and next steps.
+```

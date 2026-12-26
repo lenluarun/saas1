@@ -18,7 +18,8 @@
         return outbox().entryList({"edit-*.bm"},QDir::Files|QDir::NoSymLinks,QDir::Name);
     }
     bool adjustBins(Arr &lots,Obj input) {
-        auto from=text(input,"from"),to=text(input,"location").trimmed().toUpper();
+        auto from=text(input,"from").trimmed().toUpper(),to=text(input,"location").trimmed().toUpper();
+        if(to.size()>60||to.contains(QRegularExpression("[\\x00-\\x1f]")))return false;
         double n=input["quantity"].toDouble();
         if(to.isEmpty()||to==from||!(n>0)||n>1000000||qRound64(n*1000)/1000.0!=n)return false;
         for(QJsonValue p:data["products"].toArray())
@@ -59,6 +60,7 @@
             feedback=title+" "+result["reference"].toString();
             if(!replay&&path=="/studio/bills")showPage(page);else sync();
         },replay,[=](int status,QString error){
+            if(status==401||status==403)return; // Sign-in will resume the same encrypted request.
             if(status>=400 && status<500 && status!=408 && status!=429){
                 if(replay)rejected.insert(name);else outbox().remove(name);
                 notice(error);return;
@@ -88,6 +90,7 @@
         const auto name=queue.first();
         auto request=readRequest(name);
         if(request.isEmpty()){notice("Unable to read a pending checkout. Check the local queue.");return;}
+        request.remove("localReceipt");
         api("/action/sale",request,[=](QJsonValue answer){
             if(!outbox().remove(name)){rejected.insert(name);notice("Synced. Unable to remove the local copy.");return;}
             feedback="Sale synchronized. "+answer["reference"].toString();
@@ -112,7 +115,7 @@
                 reserved[line["product_id"].toString()]+=qRound64(line["qty"].toDouble()*1000);
         }
         Arr items;
-        double tax=0,total=0;
+        double tax=0,total=0,subtotal=0,discount=0;
         for(QJsonValue line:lines){
             auto id=line["product_id"].toString();
             Obj product;
@@ -122,9 +125,13 @@
                (product["unit"]!="kg"&&std::floor(n)!=n)){
                 notice("Invalid item or quantity");return {};
             }
-            if(qRound64(product["stock"].toDouble()*1000)-reserved[id]<qRound64(n*1000)){
-                notice("Insufficient cached stock for "+text(product,"name"));return {};
+            if(!product.contains("stockDay")){
+                notice("Reconnect to check batch expiry before selling from this cache.");return {};
             }
+            if(qRound64(availableStock(product)*1000)-reserved[id]<qRound64(n*1000)){
+                notice("Insufficient unexpired stock for "+text(product,"name"));return {};
+            }
+            reserved[id]+=qRound64(n*1000);
             auto promo=product["promo"].toObject();
             double price=product["price"].toDouble(),gross=std::round(price*n);
             double saving=promo["type"]=="bogo"?std::floor(n/2)*price:0;
@@ -133,12 +140,13 @@
                 saving=std::floor(n/count)*qMax(0.,price*count-promo["price"].toDouble());
             double net=gross-qMin(gross,saving+std::round((gross-saving)*percent/100));
             double vat=std::round(net*product["tax"].toDouble()/10000);
-            items.append(Obj{{"name",product["name"]},{"qty",n},{"total",net+vat}});
+            items.append(Obj{{"name",product["name"]},{"qty",n},{"price",price},{"total",net+vat}});
+            subtotal+=gross;discount+=gross-net;
             tax+=vat;total+=net+vat;
         }
-        return {{"items",items},{"tax",tax},{"total",total}};
+        return {{"items",items},{"tax",tax},{"total",total},{"subtotal",subtotal},{"discount",discount}};
     }
-    void submitSale(Obj input,QString id){
+    void submitSale(Obj input,QString id,Obj quoted){
         if(profile.isEmpty()||!screens().contains("sale"))return;
         if(disconnected){
             for(QJsonValue tender:input["payments"].toArray())
@@ -152,7 +160,14 @@
         Obj request{{"actor",str("actor")},{"tenant",str("tenant")},{"id",id},{"input",input}};
         auto folder=outbox();
         auto name="sale-"+QString::number(QDateTime::currentMSecsSinceEpoch())+"-"+id+".bm";
-        if(!saveRequest(name,request)){
+        // A pending receipt must use the original quote even if the catalog changes.
+        Obj receipt{{"reference","LOCAL-"+id.left(8).toUpper()},{"cashier",str("operator")},
+                    {"payments",input["payments"]},{"created_at",QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}};
+        for(QString key:{"items","subtotal","discount","tax","total"})
+            if(quoted.contains(key))receipt[key]=quoted.value(key);
+        auto local=request;
+        local["localReceipt"]=receipt;
+        if(!saveRequest(name,local)){
             notice("Cannot secure this sale. Check storage and workspace server version.");return;
         }
         auto pending=[=](QString reason){
@@ -173,6 +188,7 @@
             QFile::remove(folder.filePath(name));clearSale();
             feedback="Sale completed. "+result["reference"].toString();sync();
         },false,[=](int status,QString error){
+            if(status==401||status==403)return; // Keep the operation until this operator is authorized again.
             if(status>=400 && status<500 && status!=408 && status!=429){QFile::remove(folder.filePath(name));notice(error);return;}
             pending("Confirmation unavailable. Do not charge again");
         });

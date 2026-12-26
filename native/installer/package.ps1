@@ -1,10 +1,11 @@
-param([Parameter(Mandatory)][string]$Build,[Parameter(Mandatory)][string]$Ogd,[Parameter(Mandatory)][string]$Output,[string]$Certificate)
+param([Parameter(Mandatory)][string]$Build,[Parameter(Mandatory)][string]$Ogd,[Parameter(Mandatory)][string]$Output,[string]$Certificate,[switch]$InspectOnly)
 $ErrorActionPreference = "Stop"
 $project = Split-Path $PSScriptRoot
 $version = [regex]::Match((Get-Content "$Build/CMakeCache.txt" -Raw),'CMAKE_PROJECT_VERSION:STATIC=(\d+\.\d+\.\d+)').Groups[1].Value
 if (!$version) {throw 'Build version unavailable'}
 $bundle = Join-Path $Output 'bundle'
 $runtime = Join-Path $Output 'runtime'
+if ($InspectOnly -and ($Certificate -or $env:BM_LOCAL_STAGE -ne '0')) { throw 'Expected an unsigned production inspection build' }
 if (Test-Path -LiteralPath $Output) { throw 'Choose a fresh packaging directory' }
 if ((Get-Content "$Build/CMakeCache.txt" -Raw) -notmatch 'BM_INTEGRATION_TEST:BOOL=OFF') { throw 'Release builds only' }
 New-Item -ItemType Directory -Path $runtime,$bundle | Out-Null
@@ -15,6 +16,18 @@ foreach ($dll in 'libgcc_s_seh-1.dll','libstdc++-6.dll','libwinpthread-1.dll'){
     Copy-Item -LiteralPath (Join-Path (Split-Path (Get-Command g++.exe).Source) $dll) -Destination $runtime
 }
 Copy-Item "$project/../public/DM-Sans-LICENSE.txt","$project/terms.txt","$project/Notices/*" -Destination $runtime
+if ($InspectOnly) {
+    Set-Content "$runtime/version.txt" $version -Encoding ASCII
+    $originalPath = $env:PATH
+    try {
+        $env:PATH = "$env:WINDIR\System32;$env:WINDIR"
+        $test = Start-Process -FilePath "$runtime/LenluBM.exe" -ArgumentList '--verify-install' -WorkingDirectory $runtime -WindowStyle Hidden -PassThru
+        if (!$test.WaitForExit(30000)) { $test.Kill(); throw 'Startup check timed out' }
+        if ($test.ExitCode -ne 0) { throw 'Startup check failed' }
+    } finally { $env:PATH = $originalPath }
+    Compress-Archive -Path "$runtime/*" -DestinationPath "$Output/Lenlu-BM-Windows-x64-unsigned.zip"
+    return
+}
 node "$PSScriptRoot/render.mjs" helper $runtime
 if ($LASTEXITCODE) {throw 'Updater generation failed'}
 Set-Content "$runtime/version.txt" $version -Encoding ASCII

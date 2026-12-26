@@ -5,7 +5,7 @@
         actions->addWidget(period);
         connect(period,&QComboBox::activated,this,[=]{if(!waiting){days=period->currentData().toInt();showPage("home");}});
         if(screens().contains("sale"))button(actions,"Open POS",[this]{showPage("sale");},"primary")->setIcon(glyph("scanner"));
-        QDate start=QDate::currentDate().addDays(1-days);
+        QDate start=reportEnd().addDays(1-days);
         struct Bucket {
             double total=0;
             int count=0;
@@ -27,7 +27,7 @@
             if(sale["status"]=="Refunded")continue;
             QString source=sale["channel"].toString();
             if(!channel.isEmpty()&&channel!=source)continue;
-            int day=start.daysTo(QDateTime::fromString(sale["created_at"].toString(),Qt::ISODate).toLocalTime().date());
+            int day=start.daysTo(businessTime(sale["created_at"].toString()).date());
             if(day< -days||day>=days)continue;
             double net=sale["total"].toDouble()-sale["refundTotal"].toDouble();
             auto &b=day<0?prev:cur;b.total+=net;b.count++;
@@ -50,8 +50,18 @@
             if(width()<420)metric->setContentsMargins(8,10,8,10);
             if(!n)metric->parentWidget()->setStyleSheet("QFrame#card{background:#ffdd36;border:1px solid #151612} QLabel{color:#151612}");
             auto *head=row(metric);
-            auto *symbol=new QLabel;symbol->setPixmap(glyph(icons[n]).pixmap(17,17));head->addWidget(symbol);
-            label(head,labels[n])->setStyleSheet(width()<420?"font-weight:700;font-size:10px":"font-weight:700;font-size:12px");
+            auto *symbol=new QLabel;
+            QPixmap icon=glyph(icons[n]).pixmap(17,17);
+            QStringList fills{"#262823","#f0eaf5","#e8f1e5","#e9eff5"};
+            QStringList inks{"#fffefa","#89569f","#357743","#48799d"};
+            QPainter tint(&icon);tint.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            tint.fillRect(icon.rect(),QColor(inks[n]));tint.end();
+            symbol->setPixmap(icon);symbol->setAlignment(Qt::AlignCenter);
+            int side=width()<480?21:30;symbol->setFixedSize(side,side);
+            symbol->setStyleSheet("background:"+fills[n]);head->addWidget(symbol);
+            auto *caption=label(head,labels[n]);
+            caption->setStyleSheet(width()<420?"font-weight:700;font-size:10px":"font-weight:700;font-size:12px");
+            head->setStretchFactor(caption,1);
             double value=cur.value(n),before=prev.value(n);
             double delta=before?(value-before)/before*100:0;
             auto *amount=label(metric,n%2?number(value):money(value),"amount");
@@ -63,8 +73,12 @@
                     amount->setStyleSheet("font-size:"+QString::number(size)+"px");break;
                 }
             }
-            auto *change=label(metric,QString::number(delta,'f',1)+"%   vs. prior period","muted");
-            change->setStyleSheet("font-size:11px;color:"+QString(delta<0?"#b44833":dark()&&n?"#a8d7a8":"#296348"));
+            auto *deltaRow=row(metric);deltaRow->setSpacing(5);
+            auto *change=label(deltaRow,(delta<0?QString("-"):delta>0?QString("+"):QString())+QString::number(std::abs(delta),'f',1)+"%");
+            change->setStyleSheet(QString("font-size:10px;border-radius:5px;padding:2px 5px;")+
+                (delta<0?"background:#fce6de;color:#952f18":"background:#eaf4e5;color:#246344"));
+            if(width()>480)label(deltaRow,"vs. prior period","muted")->setStyleSheet("font-size:10px");
+            deltaRow->addStretch();
         }
         auto pair=[&]{
             auto *layout=new QBoxLayout(width()>=1040?QBoxLayout::LeftToRight:QBoxLayout::TopToBottom);
@@ -85,7 +99,9 @@
         auto *ring=new ChannelChart;ring->totals=totals;distribution->addWidget(ring);
         if(width()>=1040){plots->setStretch(0,64);plots->setStretch(1,36);}
         for(int j=0;j<channels.size();j++){
-            auto *r=row(distribution);
+            auto *r=row(distribution);r->setSpacing(4);
+            auto *dot=label(r,"");dot->setFixedSize(8,8);
+            dot->setStyleSheet("border-radius:4px;background:"+QStringList{"#df7049","#737773","#c8bea9"}[j]);
             auto *filter=button(r,channels[j],[=]{channel=channel==channels[j]?"":channels[j];showPage("home");},"flat");
             if(channel==channels[j])filter->setStyleSheet("text-decoration:underline");
             r->addStretch();label(r,number(cur.total?qRound(100*totals[j]/cur.total):0)+"%");
@@ -102,7 +118,13 @@
         std::stable_sort(rows.begin(),rows.end(),[&](const Obj&a,const Obj&b){return sold.value(text(a,"id"))>sold.value(text(b,"id"));});
         int n=0;
         for(auto p:rows){
-            auto *r=row(popular);label(r,text(p,"name"));r->addStretch();
+            auto *r=row(popular);
+            if(!text(p,"image").isEmpty()){
+                auto *pic=new QLabel;pic->setFixedWidth(34);r->addWidget(pic);photo(pic,text(p,"image"),{32,32});
+            }
+            auto *labels=new QVBoxLayout;r->addLayout(labels,1);labels->setSpacing(1);
+            label(labels,text(p,"name"))->setStyleSheet("font-weight:700");
+            label(labels,text(p,"category"),"muted");
             label(r,number(sold.value(text(p,"id")))+" sold","muted");
             if(++n==4)break;
         }

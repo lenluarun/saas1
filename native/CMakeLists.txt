@@ -69,15 +69,34 @@ if(ANDROID)
   # Scanning uses Android's camera directly. Exclude the optional FFmpeg
   # backend and its libavformat dependency from the deployed plugin set.
   qt_import_plugins(LenluBM INCLUDE_BY_TYPE multimedia Qt6::QAndroidMediaPlugin)
+  set(bm_android_source "${CMAKE_CURRENT_SOURCE_DIR}/android")
+  set(bm_package "me.lenlu.bm")
+  set(bm_label "Lenlu BM")
+  if("$ENV{BM_LOCAL_STAGE}" STREQUAL "1" AND NOT BM_INTEGRATION_TEST)
+    # Generate a separate package template. Never modify the release manifest.
+    set(bm_package "me.lenlu.bm.localtest")
+    set(bm_label "Lenlu BM (Local Test)")
+    set(bm_android_source "${CMAKE_CURRENT_BINARY_DIR}/local-android")
+    file(GLOB_RECURSE assets CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/android" android/res/* android/src/*)
+    foreach(asset IN LISTS assets)
+      configure_file("android/${asset}" "${bm_android_source}/${asset}" COPYONLY)
+    endforeach()
+    configure_file(local-network.xml "${bm_android_source}/res/xml/local_network.xml" COPYONLY)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/android/AndroidManifest.xml")
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/android/AndroidManifest.xml" manifest)
+    string(REPLACE "package=\"me.lenlu.bm\"" "package=\"${bm_package}\"" manifest "${manifest}")
+    string(REPLACE "android:label=\"Lenlu BM\"" "android:label=\"${bm_label}\" android:networkSecurityConfig=\"@xml/local_network\"" manifest "${manifest}")
+    file(WRITE "${bm_android_source}/AndroidManifest.xml" "${manifest}")
+  endif()
   set_target_properties(LenluBM PROPERTIES
-    QT_ANDROID_PACKAGE_NAME "me.lenlu.bm"
-    QT_ANDROID_APP_NAME "Lenlu BM"
+    QT_ANDROID_PACKAGE_NAME "${bm_package}"
+    QT_ANDROID_APP_NAME "${bm_label}"
     QT_ANDROID_VERSION_CODE "${BM_BUILD_NUMBER}"
     QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
     QT_ANDROID_MIN_SDK_VERSION 28
     QT_ANDROID_SDK_BUILD_TOOLS_REVISION "35.0.0"
     QT_ANDROID_TARGET_SDK_VERSION 35
-    QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android")
+    QT_ANDROID_PACKAGE_SOURCE_DIR "${bm_android_source}")
   include("${ANDROID_OPENSSL}/android_openssl.cmake")
   add_android_openssl_libraries(LenluBM)
 endif()

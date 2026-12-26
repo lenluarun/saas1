@@ -1,5 +1,7 @@
 # Lenlu BM native workspace
 
+See the [workspace and simulation guide](WORKSPACE.md) and [pending work with a continuation prompt](TODO.md).
+
 The Qt 6.8.3 Widgets application opens staff sign-in in a single window. It uses the same authenticated API as the web workspace. Release binaries use https://bm.lenlu.me. Deploy the matching Worker and client together before rollout. A production deployment is separate from a native preview release.
 
 ## Development and verification
@@ -35,7 +37,7 @@ The harness uses a test-only localhost origin and temporary profile. It exits an
 
 ## Release and signing
 
-Push to `feature/native-workspace`. The workflow queues builds, embeds the next published version, verifies all platforms and publishes a prerelease. Failed builds consume no version. A retry after a different release took the version must rerun all jobs to rebuild the binaries. Never retag an existing release. Download the assets together and run `sha256sum -c SHA256SUMS`. Verify each file with `gh attestation verify FILE --repo lenluarun/saas1 --source-digest COMMIT_SHA`.
+Pushes to `feature/native-workspace` normally queue local verification builds. A push with `[production check]` in the head commit message instead builds an unsigned Windows runtime, Android ARM64 APK and iOS archive for inspection using the production origin. It does not use release credentials or publish. Run `node --test native/release-ready.test.mjs` for the isolated handshake tests and `node native/release-ready.mjs` to check the live endpoint without credentials. The latter must succeed before a future release build and again before uploading. A successful handshake still requires a separate operator login test. Manual runs also default to verification. Signing and prerelease publication require an explicitly authorized manual run with `publish` enabled on this branch. Publication is on hold. Failed builds consume no version. If a different release took the version, rebuild all binaries before a future release. Never retag an existing release. Verify the downloaded assets with `sha256sum -c SHA256SUMS` and `gh attestation verify FILE --repo lenluarun/saas1 --source-digest COMMIT_SHA`.
 
 ### Installing previews
 

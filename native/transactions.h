@@ -37,6 +37,11 @@
         for(QJsonValue pay:sale["payments"].toArray())label(box,pay["method"].toString()+" · "+money(pay["amount"].toDouble()));
         for(QJsonValue credit:sale["credits"].toArray())label(box,credit["reference"].toString()+" · −"+money(credit["total"].toDouble()));
         auto *paper=new QComboBox;paper->addItems({"80mm","58mm","A4"});paper->setAccessibleName("Paper width");box->addWidget(paper);
+        button(box,"Preview receipt",[=]{
+            Obj doc=sale;
+            doc["footer"]=sale["seller"]["brand"]["footer"].toString(data.value("tenant")["brand"]["footer"].toString());
+            previewDocument(doc,sale["status"].toString("Receipt"),paper->currentText());
+        });
         auto *formats=row(box);
         button(formats,"Save PDF",[=]{exportReceipt(sale,paper->currentText(),false);});
         button(formats,"ESC/POS",[=]{exportReceipt(sale,paper->currentText(),true);});

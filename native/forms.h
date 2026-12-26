@@ -153,14 +153,45 @@
             if(page=="bills"){
                 for(auto file:pendingEdits()){
                     auto queued=readRequest(file);
-                    if(queued["path"]=="/studio/bills")
-                        label(box,queued.value("input")["document"]["customer"].toString()+
-                            " · "+text(queued,"id").left(8)+" · Pending sync","muted");
+                    if(queued["path"]=="/studio/bills"){
+                        auto doc=queued.value("input")["document"].toObject();
+                        auto ref=text(queued,"id").left(8);
+                        button(box,text(doc,"customer").left(18)+" · "+ref+" · Pending sync",[=]{
+                            auto quote=invoiceQuote(doc,doc["coupon"].toString().trimmed().isEmpty()?0:
+                                data.value("tenant")["brand"]["couponPercent"].toDouble());
+                            previewDocument(quote,"Pending sync · estimate","A4");
+                        });
+                    }
                 }
-                if(disconnected){label(box,"Offline · New bills will sync after reconnecting.");return;}
+                if(disconnected){
+                    label(box,billsSynced.isEmpty()?"Offline · Open bills online once to cache them.":
+                        "Offline · Saved on this device "+date(billsSynced),"muted");
+                    for(QJsonValue saved:cachedBills){
+                        auto doc=saved["document"].toObject();
+                        button(box,saved["reference"].toString()+" · "+money(saved["total"].toDouble()),[=]{
+                            auto quote=invoiceQuote(doc,doc["couponPercent"].toDouble());
+                            quote["total"]=saved["total"];quote["reference"]=saved["reference"];
+                            previewDocument(quote,"Offline copy","A4");
+                        });
+                    }
+                    return;
+                }
             }
             api("/studio/"+page,{},[=](QJsonValue rows){
-                if(rows.toArray().isEmpty())label(box,"No records yet.","muted");
+                if(page=="bills"){
+                    forgetBills();
+                    int bytes=0;
+                    for(QJsonValue row:rows.toArray()){
+                        auto clean=row.toObject();clean.remove("token");
+                        auto doc=clean["document"].toObject();doc.remove("payment");clean["document"]=doc;
+                        bytes+=QJsonDocument(clean).toJson(QJsonDocument::Compact).size();
+                        if(bytes>512*1024 || cachedBills.size()>=50)break;
+                        cachedBills.append(clean);
+                    }
+                    billsSynced=QDateTime::currentDateTimeUtc().toString(Qt::ISODate);rememberWorkspace();
+                    label(box,"Open a bill to preview or save a copy. Up to 50 recent bills are available offline with remembered sign-in.","muted");
+                }
+                if(rows.toArray().isEmpty())label(box,page=="bills"?"Create your first bill.":"No records yet.","muted");
                 for(QJsonValue v:rows.toArray()){
                     auto *r=width()<670?static_cast<QBoxLayout*>(box):row(box);
                     label(r,page=="bills"?v["reference"].toString()+" · "+v["document"]["customer"].toString():
@@ -220,6 +251,27 @@
                 if(fields->currentItem()&&fields->currentItem()->data(Qt::UserRole).toString()=="custom")
                     delete fields->takeItem(fields->currentRow());
             });
+            button(box,"Preview receipt",[=]{
+                const QMap<QString,QString> sample{
+                    {"legal",legal->text()},{"store",str("name")},{"address",text(t,"address")},
+                    {"registration",cin->text()},{"food",fssai->text()},{"supply",place->text()},
+                    {"reference","SAMPLE-01"},{"order","SAMPLE"},{"counter",store->text()+" / "+pos->text()},
+                    {"customer","Sample customer"},{"items","Sample item\n2 × "+money(5000)},
+                    {"quantity","2"},{"gross",money(10000)},{"before",money(10000)},
+                    {"tax",money(500)},{"net",money(10500)},{"payment","Cash"},
+                    {"paid",money(10500)},{"due",money(0)},{"breakdown","5% · "+money(500)},
+                    {"terms",terms->text()},{"support",support->text()},{"footer",text(brand,"footer")}
+                };
+                Arr rows;
+                for(int i=0;i<fields->count();i++){
+                    auto *item=fields->item(i);
+                    if(item->checkState()!=Qt::Checked)continue;
+                    auto key=item->data(Qt::UserRole).toString(),value=sample.value(key);
+                    if(!value.isEmpty()||key=="custom"||key=="title")
+                        rows.append(Obj{{"key",key},{"label",item->text()},{"value",value}});
+                }
+                previewDocument({{"merchant",""},{"studioRows",rows}},"Sample receipt");
+            });
             button(box,"Save receipt",[=]()mutable{
                 Arr order;
                 for(int i=0;i<fields->count();i++){
@@ -239,7 +291,17 @@
         if(str("role")=="owner")branding(brand);
         auto *team=card(body,"Team");
         for(QJsonValue member:data["staff"].toArray()){
-            label(team,member["name"].toString()+" · "+member["role"].toString());
+            label(team,member["name"].toString()+" · "+member["role"].toString()+" · "+member["department"].toString("all"));
+            if(owner()){
+                auto activity=[=](QString key){
+                    auto value=member[key].toString();return value.isEmpty()?QString("No record"):date(value);
+                };
+                label(team,"Last login · "+activity("last_login")+"\nLast active · "+activity("last_seen"),"muted");
+                if(screens().contains("receipts"))button(team,"View sales",[=]{
+                    reportStaff=member["id"].toString();reportChannel.clear();reportMethod.clear();
+                    reportDept.clear();reportTab=1;showPage("receipts");
+                });
+            }
             if(owner()&&member["role"]!="owner"&&!member["agency"].toBool()&&
                member["id"]!=account["actor"]&&!member["event_id"].isString())
                 button(team,"Edit staff",[=]{editStaff(member.toObject());});

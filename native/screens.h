@@ -62,7 +62,9 @@
         });
         sidebar->setVisible(width()>760);menu->setVisible(width()<=760);
         {
-            auto *caption=label(head,"Workspace    ›    "+titles[page],"muted");head->setStretchFactor(caption,1);
+            auto *caption=label(head,"","muted");head->setStretchFactor(caption,1);
+            caption->setTextFormat(Qt::RichText);
+            caption->setText("Workspace &nbsp; › &nbsp; <b>"+titles[page].toHtmlEscaped()+"</b>");
             breadcrumb=caption;caption->setVisible(width()>760);
             auto *search=new QLineEdit;search->setPlaceholderText("Search anything...");search->setFixedWidth(195);
             searchBar=search;search->setVisible(width()>760);
@@ -98,7 +100,7 @@
         auto *title=label(copy,page=="home"?"Business overview":titles[page],"title");
         int titleSize=width()<=950?42:qBound(40,qRound(width()*0.043),68);
         title->setStyleSheet("font-size:"+number(titleSize)+"px");
-        QMap<QString,QString> subs{{"home","A real-time snapshot of your commerce operations."},{"inventory","Manage product pricing, stock levels and barcode labels."},{"receipts","Sales, cashier performance and register reconciliation."},{"settings","Manage your workspace preferences and team."},{"sale","F2 search · F8 checkout"}};
+        QMap<QString,QString> subs{{"home","A real-time snapshot of your commerce operations."},{"inventory","Manage product pricing, stock levels and barcode labels."},{"receipts","Sales, cashier performance and register reconciliation."},{"settings","Manage your workspace preferences and team."},{"sale","F2 search · F4 scan · F8 checkout"}};
         if(subs.contains(page))label(copy,subs[page],"muted");
         actions=row(heading);
         if(page=="home")overview();
@@ -112,6 +114,18 @@
         else if(page=="settings"||page=="studio"||page=="scanner"||page=="bookings"||page=="bills")toolsPage();
         else records();
         body->addStretch();
+        auto *footer=row(body);
+        auto *state=label(footer,disconnected?"Offline · Saved on device":"Connected","muted");
+        state->setStyleSheet(disconnected?"font-size:11px;color:#af6015":dark()?"font-size:11px;color:#b5d9ac":"font-size:11px;color:#287344");
+        footer->addStretch();
+        if(width()>=600){
+            QString now=text(data,"syncedAt");
+            label(footer,now.isEmpty()?"Lenlu BM workspace":"Last sync · "+date(now),"muted");
+            footer->addStretch();
+        }
+        auto *brandMark=new QLabel;brandMark->setPixmap(QIcon(":/brand/lenlu-groups-lockup.svg").pixmap(78,29));
+        if(dark())brandMark->setStyleSheet("background:#fffefa;padding:4px");
+        footer->addWidget(brandMark);
         section->setWidget(content);
         scroll->setWidget(shell->parentWidget());
     }
@@ -169,7 +183,9 @@
         label(box,number(pendingSales().size()+pendingEdits().size()+pendingGates().size())+" pending changes","muted");
         button(box,"Check for updates",[this]{
             feedback="Checked workspace access and available packages.";
-#ifndef BM_INTEGRATION_TEST
+#ifdef BM_LOCAL_STAGE
+            feedback="Local Test " BM_VERSION " · Public app updates are disabled. Checking packages.";
+#elif !defined(BM_INTEGRATION_TEST)
             checkPreview(this);
 #endif
             sync();
@@ -264,6 +280,7 @@
         list->setStyleSheet("QListWidget{padding:0} QListWidget::item{padding:6px}");
         if(page=="receipts")button(actions,"Export CSV",[=]{exportSales(list);});
         auto items=data[page=="receipts"?"sales":page].toArray();
+        auto staff=teamIndex();
         bool deleted=page=="events"&&showDeleted&&screens().contains("bookings");
         if(page=="events"&&screens().contains("bookings"))
             button(box,deleted?"Active events":"Deleted events",[=]{showDeleted=!deleted;showPage("events");});
@@ -271,9 +288,9 @@
             Obj o=v.toObject();
             QString title,detail;
             if(page=="receipts"){
-                if(QDateTime::fromString(text(o,"created_at"),Qt::ISODate).toLocalTime().date()<QDate::currentDate().addDays(1-reportDays))continue;
+                if(!inReport(o,staff))continue;
                 title=text(o,"reference")+"   ·   "+money(netTotal(o));
-                detail=date(text(o,"created_at"))+"   ·   "+text(o,"customer")+"   ·   "+text(o,"status")+"   ·   "+text(o,"channel");
+                detail=businessTime(text(o,"created_at")).toString("dd MMM HH:mm")+" IST   ·   "+text(o,"cashier")+"   ·   "+text(o,"customer")+"   ·   "+text(o,"status")+"   ·   "+text(o,"channel");
             }else if(page=="customers"){
                 title=text(o,"name")+"   ·   "+text(o,"phone");
                 detail=number(o["points"].toDouble())+" points   ·   Store credit "+money(o["wallet"].toDouble());
@@ -309,6 +326,7 @@
 
 #include "camera.h"
 #include "codes.h"
+#include "documentpreview.h"
 #include "forms.h"
 #include "transactions.h"
 #include "account.h"
@@ -432,17 +450,41 @@
             if(!e["deleted_at"].isString())event->addItem(e["name"].toString(),e["id"].toString());
         box->addWidget(event);event->setVisible(!pack);
         if(!pack){gateControls(box,first,second,event);return;}
-        auto pendingId=std::make_shared<QString>();
+        // A lost acknowledgement must retry the original payload, even after a
+        // page refresh. The server deduplicates using this exact operation ID.
+        auto lockItem=[=](bool locked){
+            first->setReadOnly(locked);
+            second->setProperty("reviewing",locked);
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+            second->setReadOnly(true);second->setFocusPolicy(Qt::NoFocus);
+#else
+            second->setReadOnly(locked);
+#endif
+            if(locked){
+                first->setText(packingRequest.value("input")["tracking"].toString());
+                second->setText(packingRequest.value("input")["code"].toString());
+            }else second->clear();
+        };
+        if(!packingRequest.isEmpty()){
+            lockItem(true);
+            label(box,"Unconfirmed item. Retry this item before scanning the next one.","muted");
+        }
         auto *submit=button(box,"Verify and pack one item",[=]{
-            if(pendingId->isEmpty())*pendingId=uuid();
-            Obj input{{"tracking",first->text().trimmed()},{"code",itemCode(second->text())}};
-            api("/action/pack",{{"actor",str("actor")},{"tenant",str("tenant")},{"id",*pendingId},{"input",input}},
-                [=](QJsonValue v){pendingId->clear();first->setReadOnly(false);second->setProperty("reviewing",false);second->clear();notice("Item packed. "+v["status"].toString());},
-                false,[=](int status,QString why){
-                    if(status>=400&&status<500)pendingId->clear();
-                    else{first->setReadOnly(true);second->setReadOnly(true);second->setProperty("reviewing",true);}
-                    notice(why);
-                });
+            if(packingRequest.isEmpty()){
+                Obj input{{"tracking",first->text().trimmed()},{"code",itemCode(second->text())}};
+                if(text(input,"tracking").isEmpty()||text(input,"code").isEmpty()){
+                    notice("Enter the tracking number and product code.");return;
+                }
+                packingRequest={{"actor",str("actor")},{"tenant",str("tenant")},{"id",uuid()},{"input",input}};
+            }
+            lockItem(true);
+            api("/action/pack",packingRequest,[=](QJsonValue v){
+                packingRequest={};lockItem(false);notice(v["done"].toBool()?"Item packed. Ready for dispatch.":"Item packed. Scan the next item.");
+            },false,[=](int status,QString why){
+                if(status==400||status==409||status==422){
+                    packingRequest={};lockItem(false);notice(why);
+                }else notice("Packing unconfirmed. Retry the same item. "+why);
+            });
         },"primary");
         connect(second,&QLineEdit::returnPressed,submit,&QPushButton::click);
     }
