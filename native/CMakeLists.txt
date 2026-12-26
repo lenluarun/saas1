@@ -129,3 +129,26 @@ if(NOT BM_INTEGRATION_TEST AND NOT "$ENV{BM_LOCAL_STAGE}" STREQUAL "1" AND NOT I
     target_link_libraries(ogd-test PRIVATE Qt6::Widgets Qt6::Network)
   endif()
 endif()
+
+# The licensed Windows installer uses Microsoft's WebView2 SDK with the
+# MSVC Qt kit. Do not include this frontend in mobile or simulator binaries.
+if(WIN32 AND MSVC AND NOT BM_INTEGRATION_TEST AND NOT "$ENV{BM_LOCAL_STAGE}" STREQUAL "1")
+  set(BM_WEBVIEW2_SDK "" CACHE PATH "Extracted Microsoft.Web.WebView2 NuGet package")
+  if(NOT EXISTS "${BM_WEBVIEW2_SDK}/build/native/include/WebView2.h")
+    message(FATAL_ERROR "Pass -DBM_WEBVIEW2_SDK=<Microsoft.Web.WebView2 package root>")
+  endif()
+  add_library(bm-web STATIC windowsWorkspace.cpp)
+  target_include_directories(bm-web PRIVATE "${BM_WEBVIEW2_SDK}/build/native/include")
+  target_compile_options(bm-web PRIVATE /utf-8)
+  target_compile_definitions(bm-web PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  target_link_libraries(bm-web PUBLIC Qt6::Widgets
+    "${BM_WEBVIEW2_SDK}/build/native/x64/WebView2LoaderStatic.lib"
+    ole32 oleaut32 shlwapi shell32 version advapi32 user32)
+  target_compile_definitions(LenluBM PRIVATE BM_WINDOWS_WEB NOMINMAX)
+  target_compile_options(LenluBM PRIVATE /bigobj)
+  target_link_libraries(LenluBM PRIVATE bm-web)
+  if(BM_TEST_OGD)
+    add_executable(web-test windows-test.cpp)
+    target_link_libraries(web-test PRIVATE bm-web)
+  endif()
+endif()
