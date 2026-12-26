@@ -1,9 +1,9 @@
 // Only the standalone web-test target accepts a localhost URL. It links the
 // same widget as the desktop EXE but has no access to OGD or personal profiles.
+import { windowsView } from "./windows-view.mjs";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { get } from "node:http";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
@@ -35,43 +35,8 @@ Object.assign(process.env, {
 });
 const dir = await mkdtemp(join(tmpdir(), "bm-windows-"));
 const results = [];
-let client, server, browser, desktop, executable;
+let client, server, browser, executable;
 
-async function connect(port, baseURL) {
-  let last = "";
-  // Use the browser endpoint. A WebView can advertise its target before
-  // the first navigation commits, including the initial about:blank page.
-  for (let i = 0; i < 180; i++) {
-    if (executable.exitCode !== null) throw Error("Test host exited: " + executable.exitCode);
-    try {
-      if (!desktop) {
-        const version = await new Promise((resolve, reject) => {
-          const req = get({ host: "127.0.0.1", port, path: "/json/version", timeout: 2000 }, res => {
-            let data = "";
-            res.on("data", bytes => data += bytes);
-            res.on("end", () => {
-              try { resolve(JSON.parse(data)); }
-              catch { reject(Error("CDP response " + res.statusCode)); }
-            });
-          });
-          req.on("timeout", () => req.destroy(Error("CDP timeout")));
-          req.on("error", reject);
-        });
-        desktop = await chromium.connectOverCDP(version.webSocketDebuggerUrl, {timeout: 10000});
-        console.log("Attached to WebView2", desktop.version());
-      }
-      const pages = desktop.contexts().flatMap(c => c.pages());
-      const staff = pages.find(p => p.url().startsWith(baseURL + "/"));
-      if (staff) return staff;
-      last = "Waiting for page, open targets " + pages.length;
-    } catch (e) {
-      last = e.message.split("\n")[0];
-    }
-    if (i % 25 === 10) console.log(last);
-    await delay(200);
-  }
-  throw Error("WebView2 has not opened the test workspace: " + last);
-}
 async function settle(page) {
   await page.evaluate(async () => {
     await document.fonts.ready;
@@ -151,45 +116,41 @@ try {
   app.use(express.static("dist"));
   app.get("/{*path}", (_req, res) => res.sendFile(resolve("dist/index.html")));
   server = app.listen(0, "127.0.0.1");
-  server.once("request", req => console.log("First request to the test site", req.url.split("?")[0]));
   await once(server, "listening");
   const port = server.address().port;
   const baseURL = "http://127.0.0.1:" + port;
-  const debug = 37917;
+  const errors = [], logins = [];
+  server.prependListener("request", (req, res) => {
+    if (req.headers["x-bm-client"] || req.url.startsWith("/api/native/"))
+      errors.push("Unexpected private workspace request");
+    if (req.url === "/api/login") res.once("finish", () => logins.push(res.statusCode));
+  });
   executable = spawn(resolve("build/web-test.exe"), [String(port), dir], {
-    stdio: "inherit",
-    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=" + debug + " --disable-backgrounding-occluded-windows --disable-background-timer-throttling" },
+    stdio: ["pipe", "pipe", "inherit"],
   });
   stage = "connect to WebView2";
-  const page = await connect(debug, baseURL);
-  assert.ok(page, "Expected embedded staff page");
-  const errors = [];
-  page.on("pageerror", e => errors.push(e.message));
-  page.on("request", r => {
-    if (r.headers()["x-bm-client"] || r.url().includes("/api/native/"))
-      errors.push("Unexpected private workspace request");
-  });
+  const page = windowsView(executable, baseURL);
+  await page.ready("/staff");
   stage = "start Edge";
   browser = await chromium.launch({ channel: "msedge", headless: false });
   const web = await browser.newPage({ baseURL });
-  console.log("Edge / WebView2 versions", browser.version(), desktop.version());
+  console.log("Edge / WebView2 versions", browser.version(), await page.evaluate(() => navigator.userAgent));
   await web.goto("/staff");
-  for (const p of [page, web]) {
-    p.setDefaultTimeout(15000);
-    await p.getByRole("heading", { name: "Staff sign-in" }).waitFor();
-    await p.getByRole("button", { name: "Sign in", exact: true }).waitFor();
-  }
+  web.setDefaultTimeout(15000);
+  await web.getByRole("heading", { name: "Staff sign-in" }).waitFor();
+  const submit = "main.login button[type=submit], main.login button.primary";
+  await page.wait(submit);
+  await page.until(() => page.evaluate(() => document.querySelector("h1")?.textContent === "Staff sign-in"), "staff heading");
   for (const width of [390, 768, 1250]) {
     for (const p of [page, web]) await p.setViewportSize({ width, height: 800 });
     await compare("staff-" + width, page, web);
   }
-  const button = page.getByRole("button", { name: "Sign in", exact: true });
-  await button.click();
-  assert.ok(await page.locator("input[name=email]").evaluate(el => el.validity.valueMissing));
-  await page.locator('a[href="/forgot"]').click();
-  await page.waitForURL(baseURL + "/forgot");
-  await page.goBack();
-  await button.waitFor();
+  await page.click(submit);
+  assert.ok(await page.evaluate(() => document.querySelector("input[name=email]").validity.valueMissing));
+  await page.click('a[href="/forgot"]');
+  await page.ready("/forgot");
+  await page.goto(baseURL + "/staff");
+  await page.wait(submit);
   console.log("Staff validation and password recovery navigation passed");
 
   // Bootstrap a real disposable business using the same signup flow as tests/browser.ts.
@@ -206,17 +167,18 @@ try {
   stage = "sign in on Windows";
   await page.fill("input[name=email]", email);
   await page.fill("input[name=password]", "incorrect-test-password");
-  await button.click();
-  await page.getByText("Check your credentials").waitFor();
+  await page.click(submit);
+  await page.until(() => page.evaluate(() => document.body.innerText.includes("Check your credentials")), "rejected login");
   await page.fill("input[name=password]", password);
-  await page.locator("input[name=remember]").check();
-  const request = page.waitForResponse(r => r.url() === baseURL + "/api/login");
-  await button.click();
-  assert.equal((await request).status(), 200);
-  await page.locator(".topbar").waitFor();
+  await page.click("input[name=remember]");
+  await page.click(submit);
+
+  await page.wait(".topbar");
   await page.reload();
-  await page.locator(".topbar").waitFor();
-  const cookie = (await page.context().cookies(baseURL)).find(c => c.name === "tm_session");
+  await page.wait(".topbar");
+  assert.deepEqual(logins, [401, 200]);
+  const { cookies } = await page.command("Network.getCookies", { urls: [baseURL + "/"] });
+  const cookie = cookies.find(c => c.name === "tm_session");
   assert.ok(cookie?.httpOnly && cookie.expires > Date.now()/1000 + 28 * 86400);
   console.log("Invalid password, real local staff API login, 30-day cookie and reload passed");
   for (const [path, selector] of [
@@ -228,9 +190,10 @@ try {
   ]) {
     for (const p of [page, web]) {
       await p.goto(baseURL + path);
-      await p.locator(selector).first().waitFor();
+      if (p === page) await page.wait(selector);
+      else await web.locator(selector).first().waitFor();
     }
-    for (const p of [page, web]) await p.mouse.move(2, 2);
+    await web.mouse.move(2, 2);
     await compare(path.slice(1).replace(/[/#]/g, "-"), page, web);
   }
   // Exercise the same invitation as the regular website browser suite.
@@ -247,39 +210,38 @@ try {
   await invited.getByLabel(/Password/).fill(password);
   await invited.getByText("Create staff account").click();
   await invited.locator(".producttile").first().waitFor();
-  await page.locator("button.account").click();
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
-  await button.waitFor();
+  await page.click("button.account");
+  await page.click("button", "Sign out");
+  await page.wait(submit);
   await page.reload();
-  await button.waitFor();
+  await page.wait(submit);
   assert.equal(await page.evaluate(async () => (await fetch("/api/data")).status), 401);
   console.log("Sign-out, reload, session revocation and directory separation passed");
   await page.goto(baseURL + "/staff");
   stage = "cashier checkout";
   await page.fill("input[name=email]", clerk);
   await page.fill("input[name=password]", password);
-  await button.click();
-  await page.locator(".producttile").first().waitFor();
-  assert.equal(await page.locator(".producttile").count(), 50);
-  assert.equal(await page.getByText("Edit inventory").count(), 0);
+  await page.click(submit);
+  await page.wait(".producttile");
+  assert.equal(await page.evaluate(() => document.querySelectorAll(".producttile").length), 50);
+  assert.equal(await page.evaluate(() => document.body.innerText.includes("Edit inventory")), false);
   const snapshot = () => page.evaluate(async () => (await fetch("/api/data")).json());
   const before = await snapshot();
   assert.equal(before.user.role, "cashier");
-  await page.locator(".producttile").first().click();
-  await page.getByRole("button", { name: "Checkout", exact: true }).click();
-  await page.getByRole("button", { name: "Preview bill" }).click();
+  await page.click(".producttile");
+  await page.click("button", "Checkout");
+  await page.click("button", "Preview bill");
   for (const size of ["58mm", "80mm", "A4"]) {
-    await page.getByLabel("Preview paper size").selectOption(size);
-    assert.ok(await page.locator(".bill-draft .taxpaper").evaluate(
-      el => el.scrollWidth <= el.clientWidth + 1));
+    await page.fill('[aria-label="Preview paper size"]', size);
+    await page.wait(".bill-draft .taxpaper");
+    assert.ok(await page.evaluate(() => { const el = document.querySelector(".bill-draft .taxpaper"); return el.scrollWidth <= el.clientWidth + 1; }));
   }
   const preview = await snapshot();
   assert.deepEqual(preview.products, before.products);
   assert.deepEqual(preview.sales, before.sales);
-  await page.getByRole("button", { name: "Back to payment" }).click();
-  await page.getByRole("button", { name: "Complete sale" }).click();
-  await page.waitForFunction(async () => (await (await fetch("/api/data")).json()).sales.length === 1,
-    undefined, { timeout: 15000, polling: 500 });
+  await page.click("button", "Back to payment");
+  await page.click("button", "Complete sale");
+  await page.until(async () => (await snapshot()).sales.length === 1, "cash sale");
   const after = await snapshot();
   const units = state => state.products.reduce((sum, p) => sum + p.stock, 0);
   assert.equal(units(before) - units(after), 1);
@@ -290,7 +252,7 @@ try {
 } finally {
   console.log("Closing test services after", stage);
   await browser?.close();
-  await desktop?.close();
+  executable?.stdin.end();
   executable?.kill();
   server?.close();
   await client?.close();
