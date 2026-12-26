@@ -1,0 +1,87 @@
+name: Lenlu BM desktop candidates
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Candidate version in y.x.n format
+        default: '1.0.5'
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - 'native/**'
+      - '.github/workflows/bm-desktop.yml'
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, platform: linux, arch: x86_64}
+          - {os: windows-2022, platform: win, arch: x86_64}
+          - {os: macos-15, platform: macarm, arch: arm64}
+          - {os: macos-15-intel, platform: macintel, arch: x86_64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      BM_LOCAL_STAGE: '0'
+      VERSION: ${{ inputs.version || '1.0.5' }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install aqtinstall==3.3.0 ninja
+      - name: Build and validate Linux or macOS
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=()
+          if [[ $RUNNER_OS == Linux ]]; then
+            sudo apt-get update
+            sudo apt-get install -y libgl-dev libegl-dev libpulse0 libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0
+            aqt install-qt linux desktop 6.8.3 linux_gcc_64 -O "$RUNNER_TEMP/Qt" -m qtmultimedia
+            qt="$RUNNER_TEMP/Qt/6.8.3/gcc_64"
+            export QT_PLUGIN_DIR="$qt/plugins" QT_LIBRARY_DIR="$qt/lib"
+            export QT_QPA_PLATFORM=offscreen
+          else
+            aqt install-qt mac desktop 6.8.3 clang_64 -O "$RUNNER_TEMP/Qt" -m qtmultimedia
+            qt="$RUNNER_TEMP/Qt/6.8.3/macos"
+            options+=("-DCMAKE_OSX_ARCHITECTURES=$ARCH")
+          fi
+          export PATH="$qt/bin:$PATH"
+          cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBM_RELEASE_VERSION="$VERSION" -DCMAKE_PREFIX_PATH="$qt" -DBM_TEST_OGD=ON "${options[@]}"
+          cmake --build build --parallel 3
+          node native/ogd-test.mjs build/ogd-test
+          bash native/installer/package-unix.sh build out
+      - name: Build and validate per-user Windows setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          aqt install-qt windows desktop 6.8.3 win64_mingw -O C:/Qt -m qtmultimedia
+          aqt install-tool windows desktop tools_mingw1310 qt.tools.win64_mingw1310 -O C:/Qt
+          $env:PATH="C:\Qt\Tools\mingw1310_64\bin;C:\Qt\6.8.3\mingw_64\bin;$env:PATH"
+          cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DCMAKE_C_COMPILER=gcc -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64 "-DBM_RELEASE_VERSION=$env:VERSION" -DBM_TEST_OGD=ON
+          cmake --build build --parallel 3
+          node native/ogd-test.mjs build/ogd-test.exe
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          ./native/installer/package-desktop.ps1
+      - name: Record sizes and SHA-256 digests
+        shell: bash
+        run: node native/installer/desktop-manifest.mjs out "$VERSION" --candidate
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bm-desktop-${{ matrix.platform }}
+          if-no-files-found: error
+          path: out/

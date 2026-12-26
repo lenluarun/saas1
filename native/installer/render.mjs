@@ -14,7 +14,7 @@ const runtime = template("Runtime.ps1");
 if (step === "helper") {
   write(
     "Update.ps1",
-    template("Update.ps1").replace("__RUNTIME__", () => runtime),
+    template("Update.ps1"),
   );
 } else if (step === "installer") {
   if (!/^\d+\.\d\.\d$/.test(version) || (publisher && !/^[0-9A-F]{40}$/i.test(publisher)))

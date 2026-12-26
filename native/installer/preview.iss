@@ -1,5 +1,11 @@
-; Standalone per-user preview. No script host or administrator rights required.
+; Per-user preview and licensed desktop installer. No script host or administrator rights required.
 ; Keep the signed channel's shortcut, version history and updater independent.
+#ifdef OgdDesktop
+  #define InstallRoot "{localappdata}\Programs\Lenlu Groups\Lenlu BM"
+  #define Shortcut "{userprograms}\Lenlu BM"
+  #define StartupCheck "--verify-ogd"
+#else
+  #define StartupCheck "--verify-install"
 #ifdef TestRoot
   #define InstallRoot TestRoot + "\program"
   #define Shortcut TestRoot + "\Lenlu BM (Preview)"
@@ -12,21 +18,31 @@
   #define Shortcut "{userprograms}\Lenlu BM (Preview)"
  #endif
 #endif
+#endif
 
 [Setup]
+#ifdef OgdDesktop
+AppId=LenluBMDesktop
+AppName=Lenlu BM
+OutputBaseFilename={#OutputName}
+SetupMutex=LenluBMDesktopSetup
+#else
 #ifdef LocalStage
 AppName=Lenlu BM (Local Test)
 #else
 AppName=Lenlu BM (Preview)
 #endif
+OutputBaseFilename=Lenlu-BM-Windows-x64-Setup
+SetupMutex=LenluBMPreviewSetup
+#endif
 AppVersion={#Version}
 VersionInfoVersion={#Version}.0
 AppPublisher=Lenlu Groups
 SetupIconFile={#Icon}
-OutputBaseFilename=Lenlu-BM-Windows-x64-Setup
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
+#ifndef OgdDesktop
 #ifdef TestRoot
 AppId=LenluBMPreviewTest
 CreateUninstallRegKey=no
@@ -37,6 +53,7 @@ AppId=LenluBMLocalTest
 AppId=LenluBMPreview
  #endif
 #endif
+#endif
 DefaultDirName={#InstallRoot}
 UsePreviousAppDir=no
 DisableDirPage=yes
@@ -46,14 +63,21 @@ LicenseFile={#Runtime}\terms.txt
 UninstallDisplayIcon={app}\LenluBM.ico
 Compression=lzma2/fast
 SolidCompression=yes
-SetupMutex=LenluBMPreviewSetup
 CloseApplications=no
 
 [Files]
 Source: "{#Runtime}\*"; Excludes: "*.ps1"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 Source: "{#Icon}"; DestDir: "{app}"; DestName: "LenluBM.ico"; Flags: ignoreversion
 
+#ifdef OgdDesktop
+[Tasks]
+Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
+#endif
+
 [Icons]
+#ifdef OgdDesktop
+Name: "{userdesktop}\Lenlu BM"; Filename: "{app}\LenluBM.exe"; WorkingDir: "{app}"; IconFilename: "{app}\LenluBM.ico"; Tasks: desktopicon
+#endif
 Name: "{#Shortcut}"; Filename: "{app}\LenluBM.exe"; WorkingDir: "{app}"; IconFilename: "{app}\LenluBM.ico"
 
 [Run]
@@ -89,7 +113,7 @@ var
   ExitCode: Integer;
   Stage: String;
 begin
-  Result := 'Cannot unpack the Lenlu BM preview.';
+  Result := 'Cannot unpack the Lenlu BM package.';
   Stage := ExpandConstant('{tmp}') + '\{app}';
   try
     ExtractTemporaryFiles('{app}\*');
@@ -97,7 +121,7 @@ begin
     Result := GetExceptionMessage;
     Exit;
   end;
-  if not Exec(Stage + '\LenluBM.exe', '--verify-install', Stage,
+  if not Exec(Stage + '\LenluBM.exe', '{#StartupCheck}', Stage,
       SW_HIDE, ewWaitUntilTerminated, ExitCode) then begin
     Result := 'Windows could not start Lenlu BM. ' + SysErrorMessage(ExitCode);
     Exit;
@@ -120,15 +144,15 @@ var
 begin
   Result := '';
   if CompareText(ExpandConstant('{app}'), ExpandConstant('{#InstallRoot}')) <> 0 then
-    Result := 'Use the default Lenlu BM preview folder.'
+    Result := 'Use the default Lenlu BM installation folder.'
   else if FileExists(ExpandConstant('{app}\version.txt')) then begin
     OldVersion := -1;
     if LoadStringFromFile(ExpandConstant('{app}\version.txt'), Previous) then
       OldVersion := VersionCode(Trim(String(Previous)));
     if OldVersion < 100 then
-      Result := 'Cannot check the installed version. Remove the preview in Windows Settings first.'
+      Result := 'Cannot check the installed version. Remove this installation in Windows Settings first.'
     else if OldVersion > VersionCode('{#Version}') then
-      Result := 'A newer Lenlu BM preview is already installed.';
+      Result := 'A newer Lenlu BM version is already installed.';
   end;
   if Result = '' then Result := VerifyWorkspace();
 end;

@@ -1,4 +1,8 @@
+#import <Foundation/Foundation.h>
+#import <TargetConditionals.h>
+#if TARGET_OS_IOS
 #import <UIKit/UIKit.h>
+#endif
 #import <Security/Security.h>
 #include <string>
 
@@ -26,6 +30,7 @@ std::string loadIOSSession() {
     return data;
 }
 
+#if TARGET_OS_IOS
 void iosScanFeedback() {
     UIImpactFeedbackGenerator *tap = [[UIImpactFeedbackGenerator alloc]
         initWithStyle:UIImpactFeedbackStyleLight];
@@ -34,3 +39,5 @@ void iosScanFeedback() {
     [tap release];
 #endif
 }
+
+#endif

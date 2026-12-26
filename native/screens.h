@@ -181,10 +181,15 @@
         for(auto key:limits.keys())if(limits[key].isDouble())label(box,key+"   ·   "+number(limits[key].toDouble())+" included");
         button(box,"Account security",[this]{accountSecurity();});
         label(box,number(pendingSales().size()+pendingEdits().size()+pendingGates().size())+" pending changes","muted");
+#ifdef BM_OGD_DESKTOP
+        button(box,"Desktop license",[this]{Ogd::desktop().activate(this);});
+#endif
         button(box,"Check for updates",[this]{
             feedback="Checked workspace access and available packages.";
 #ifdef BM_LOCAL_STAGE
             feedback="Local Test " BM_VERSION " · Public app updates are disabled. Checking packages.";
+#elif defined(BM_OGD_DESKTOP)
+            Ogd::desktop().checkUpdates(this);
 #elif !defined(BM_INTEGRATION_TEST)
             checkPreview(this);
 #endif
