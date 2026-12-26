@@ -79,6 +79,13 @@ async function compare(name, page, reference) {
     });
   });
   await delay(250);
+  if (name === "inventory") {
+    for (const p of [page, reference]) console.log("Inventory table", await p.evaluate(() => {
+      const table = document.querySelector(".inventory-list table");
+      return [innerWidth, document.documentElement.clientWidth, table?.clientWidth,
+              table?.parentElement?.clientWidth, table?.parentElement?.offsetWidth];
+    }));
+  }
   const [a, b] = await Promise.all([page, reference].map(layout));
   stage = "capture " + name;
   const [left, right] = await Promise.all([page, reference].map((p, i) =>
@@ -262,5 +269,5 @@ try {
   executable?.kill();
   server?.close();
   await client?.close();
-  await replica.stop();
+  await replica.stop({ doCleanup: true, force: true });
 }

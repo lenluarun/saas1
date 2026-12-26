@@ -101,6 +101,20 @@ jobs:
           cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/msvc2022_64 -DBM_WEBVIEW2_SDK=C:/sdk/Microsoft.Web.WebView2 "-DBM_RELEASE_VERSION=$env:VERSION" -DBM_TEST_OGD=ON
           cmake --build build --parallel 3 --target web-test
           "C:\Qt\6.8.3\msvc2022_64\bin" >> $env:GITHUB_PATH
+      - name: Update the disposable Windows runner to WebView2 Evergreen
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Join-Path $env:RUNNER_TEMP "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+          Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $setup -TimeoutSec 120
+          $signature = Get-AuthenticodeSignature -FilePath $setup
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|, )CN=Microsoft Corporation(,|$)') {
+            throw 'Microsoft WebView2 installer publisher check failed'
+          }
+          $install = Start-Process -FilePath $setup -ArgumentList '/silent','/install' -PassThru -Wait
+          if ($install.ExitCode) { throw "WebView2 setup returned $($install.ExitCode)" }
       - name: Verify the per-user installer
         if: runner.os == 'Windows'
         shell: pwsh
