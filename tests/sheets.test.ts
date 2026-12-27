@@ -117,6 +117,29 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
       assert.deepEqual([...bytes.subarray(0,2)],[27,64]);
       assert.deepEqual([...bytes.subarray(-3)],[29,86,0]);
     }
+    // Route historical reports through the same sheet as checkout. No secondary sale store.
+    const {dayStart}=await import("../server/db");
+    const history=await openSheet(pair,"shop");
+    const old=dayStart(120);
+    const date=new Date(+old+19800000).toISOString().slice(0,10);
+    for(let i=0;i<51;i++){
+      const id="past-"+String(i).padStart(2,"0");
+      await history.collection("sales").insertOne({tenant_id:"shop",id,reference:id,
+        channel:"Retail POS",created_at:old,total:500,credits:i?[]:[{
+          created_at:dayStart().toISOString(),payments:[{method:"Cash",amount:40},{method:"Card",amount:10}]
+        }]});
+    }
+    await history.publish();
+    const range={from:date,through:date};
+    await request("/native/report-history",range,staff,403);
+    const page=(await request("/native/report-history",range,owner)).value;
+    assert.equal(page.sales.length,50);
+    const rest=(await request("/native/report-history",{...range,cursor:page.next},owner)).value;
+    assert.deepEqual(rest.sales.map((r:any)=>r.id),["past-50"]);
+    assert.equal(rest.next,null);
+    const snap=(await request("/data",undefined,owner)).value;
+    assert.equal(snap.sales.length,1);
+    assert.deepEqual(Object.fromEntries(snap.lateCreditPayments.map((r:any)=>[r.method,r.amount])),{Cash:40,Card:10});
     // No register records should be written to either MongoDB, even on retry.
     const move={id:randomUUID(),tenant:"shop",actor:"owner",input:{
       product_id:view.products[0].id,lot:result.lots[0].id,location:"A2",quantity:3}};

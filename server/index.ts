@@ -684,7 +684,7 @@ app.get("/api/data", async (req, res) => {
     res.locals.user.platform_role === "SUPER_ADMIN"
   )
     return res.json({ ownerOnly: true, user, tenant });
-  const view = await snapshot(user, tenant);
+  const view = await snapshot(user, tenant, req.get("X-BM-Client") === "native");
   if (req.get("X-BM-Client") === "native" && tenant.features.retail &&
       ["owner", "manager", "floor", "cashier", "packer"].includes(user.role)) {
     const detail = ["owner", "manager", "floor"].includes(user.role);

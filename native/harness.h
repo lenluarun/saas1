@@ -180,14 +180,22 @@
                 reportDays=-1;showPage("receipts");
                 ok=!click("Staff CSV");
                 reportDays=0;reportFrom=reportTo=reportEnd();reportMethod="Cash";showPage("receipts");
-                ok=ok&&click("View transactions")&&click("Export CSV")&&click("Clear filters")&&click("Z-report")&&
-                    entry("Counted cash (₹)","10.00")&&click("Export CSV");
+                ok=ok&&click("View transactions")&&click("Export CSV")&&click("Clear filters");
+                auto edits=scroll->widget()->findChildren<QDateEdit*>();
+                for(auto *edit:edits)edit->setDate(reportEnd().addDays(-90));
+                ok=ok&&edits.size()==2&&click("Apply dates");
+                stage=470;break;
+            }
+            case 470:{
+                ok=hasHistory()&&reportSales().size()==51&&reportSales().last()["id"]=="archive-50"&&
+                    click("Performance")&&click("Z-report")&&
+                    entry("Counted cash (₹)","10.00")&&click("Export CSV");stage=48;
                 break;
             }
             case 48:
                 ok=QDir().entryList({"Lenlu-z-report*.csv"}).size()==1&&click("Inventory")&&click("Edit")&&
                     entry("HSN / SAC","1905")&&click("Save product");break;
-            case 49:ok=message->text().contains("Product saved")&&click("Bill generator");break;
+            case 49:ok=!historyLoaded.isValid()&&message->text().contains("Product saved")&&click("Bill generator");break;
             case 50:{
                 ok=click("New bill")&&entry("Customer","Cedar")&&entry("Description","Delivery")&&
                     entry("Unit price (₹)","25.50")&&entry("Quantity","2")&&entry("Tax (%)","5")&&

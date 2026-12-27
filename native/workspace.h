@@ -33,6 +33,8 @@ class Workspace final : public QWidget {
         if(data.value("user")["department"]!=snapshot.value("user")["department"] ||
            data.value("user")["role"]!=snapshot.value("user")["role"] ||
            !screens().contains("bills"))forgetBills();
+        if(!owner()||data.value("user")["department"]!=snapshot.value("user")["department"]||
+           !screens().contains("receipts"))forgetHistory();
         data=snapshot;
         data["syncedAt"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
     }
@@ -150,7 +152,7 @@ class Workspace final : public QWidget {
         feedback.clear(); renewEmail.clear();coupon.clear();mobile.clear();customerId.clear();channel.clear();thumbnails.clear();productId.clear();inventoryTerm.clear();inventoryOffset=0;lowOnly=false;showDeleted=false;
         forgetBills();
         reportStaff.clear();reportChannel.clear();reportMethod.clear();reportDept.clear();
-        reportDays=7;reportTab=0;reportFrom={};reportTo={};
+        forgetHistory();reportDays=7;reportTab=0;reportFrom={};reportTo={};
         theme(); login(); notice(why);
     }
 
@@ -402,6 +404,7 @@ class Workspace final : public QWidget {
             auto key=QByteArray::fromHex(next.take("journalKey").toString().toLatin1());
             if(key!=journalKey){forgetKey();journalKey=key;}
             if(account["assignedEvent"]!=next["assignedEvent"] || account["packages"]!=next["packages"]){
+                forgetHistory();
                 passLists.clear();gateEvent.clear();gateName.clear();gateConflicts.clear();
             }
             bool recovered=disconnected;

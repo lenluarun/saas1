@@ -174,6 +174,43 @@ test("workspace login, packages, stock, add-on approvals and renewal", async (t)
   const [returned]=await lots();
   assert.equal(returned.quantity,lot.quantity);
   assert.equal(pending(returned.quantity,returned.bins),lot.quantity-2);
+  // Same-millisecond receipts must not be skipped at page boundaries.
+  const {dayStart}=await import("../server/db");
+  const old=dayStart(90),today=dayStart();
+  const ist=(at:Date)=>new Date(+at+19800000).toISOString().slice(0,10);
+  const range={from:ist(old),through:ist(old)};
+  const history=(body:object,status=200)=>call("/native/report-history",body,status);
+  const historyReceipt=(id:string)=>({id,reference:id,tenant_id:tenant.id,created_at:old,
+    channel:"Retail POS",total:1000,tax:0,subtotal:1000,discount:0,customer:"Shopper"});
+  const note=(offset:number,amount:number)=>({created_at:new Date(+today+offset).toISOString(),
+    payments:[{method:"Cash",amount}]});
+  const seed=Array.from({length:51},(_,i)=>historyReceipt("old-"+String(i).padStart(2,"0")));
+  const fixtures=[
+    ...seed.slice(1),{...seed[0],credits:[note(-1,50),note(0,20),note(day-1,40),note(day,70)]},
+    {...historyReceipt("earlier"),created_at:new Date(+old-1)},
+    {...historyReceipt("later"),created_at:new Date(+old+day)},
+    {...historyReceipt("disabled"),channel:"Events",credits:[note(0,800)]},
+    {...historyReceipt("other"),tenant_id:"another-shop",credits:[note(0,900)]},
+    {...historyReceipt("recent"),created_at:dayStart(61),credits:[note(0,10)]},
+  ];
+  const inserted=await db.collection("sales").insertMany(fixtures);
+  const page=await history(range);
+  assert.equal(page.tenant,tenant.id);
+  assert.equal(page.actor,user.id);
+  assert.equal(page.sales.length,50);
+  const last=await history({...range,cursor:page.next});
+  assert.equal(last.next,null);
+  assert.deepEqual([...page.sales,...last.sales].map(r=>r.id),seed.map(r=>r.id));
+  const recent=await call("/data");
+  assert.equal(recent.reportDay,ist(today));
+  assert.deepEqual(recent.lateCreditPayments,[{method:"Cash",amount:60}]);
+  assert.ok(!recent.sales.some((r:any)=>r.id.startsWith("old-")));
+  assert.ok(recent.sales.some((r:any)=>r.id==="recent"));
+  for(const body of [{...range,tenant:"another-shop"},{...range,from:"2026-02-30"},
+    {...range,through:ist(dayStart(91))},{...range,through:ist(dayStart(59))},
+    {from:ist(dayStart(-1)),through:ist(dayStart(-1))},
+    {...range,cursor:{...page.next,at:today.toISOString()}}])await history(body,400);
+  await db.collection("sales").deleteMany({_id:{$in:Object.values(inserted.insertedIds)}});
   const role=async(role:string)=>db.collection("staff").updateOne(
     {tenant_id:tenant.id,id:user.id},{$set:{role}},
   );
@@ -185,6 +222,8 @@ test("workspace login, packages, stock, add-on approvals and renewal", async (t)
   assert.equal((await manifest()).journalKey,m.journalKey);
   await role("cashier");
   await call("/native/hsn",period,403);
+  await history(range,403);
+  assert.equal((await call("/data")).lateCreditPayments,undefined);
   await call("/native/setup",{field:"name",action:"skip"},403);
   await action("putAway",placement,requestId,403);
   await call("/lots/"+p.id,undefined,403);

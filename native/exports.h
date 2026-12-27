@@ -77,7 +77,8 @@
 #include "performance.h"
     void reportFilters(const QMap<QString,Obj> &staff){
         auto today=reportEnd();
-        auto earliest=today.addDays(-61);
+        auto localStart=today.addDays(-61);
+        auto earliest=owner()&&data["reportDay"].isString()?QDate(1752,9,14):localStart;
         if(reportDays>0){reportFrom=today.addDays(1-reportDays);reportTo=today;}
         else if(reportDays==-1){reportFrom=reportTo=today.addDays(-1);}
         else {
@@ -90,7 +91,7 @@
         for(int n:{7,14,30})period->addItem("Last "+number(n)+" days",n);
         period->addItem("Custom dates",0);period->setCurrentIndex(period->findData(reportDays));
         box->addWidget(period);
-        connect(period,&QComboBox::activated,this,[=]{reportDays=period->currentData().toInt();showPage("receipts");});
+        connect(period,&QComboBox::activated,this,[=]{forgetHistory();reportDays=period->currentData().toInt();showPage("receipts");});
         if(reportDays==0){
             auto *dates=width()<620?static_cast<QBoxLayout*>(box):row(box);
             auto picker=[=](QDate d,QString name){
@@ -100,12 +101,13 @@
             auto *from=picker(reportFrom,"From"),*to=picker(reportTo,"Through");
             button(dates,"Apply dates",[=]{
                 if(from->date()>to->date()){notice("Choose an end date on or after the start date.");return;}
-                reportFrom=from->date();reportTo=to->date();showPage("receipts");
+                if(from->date()<localStart){loadHistory(from->date(),to->date());return;}
+                forgetHistory();reportFrom=from->date();reportTo=to->date();showPage("receipts");
             });
         }
         QMap<QString,QString> people,departments,channels,methods;
         for(auto id:staff.keys())people[id]=text(staff.value(id),"name")+" · "+id;
-        for(QJsonValue sale:data["sales"].toArray()){
+        for(QJsonValue sale:reportSales()){
             auto id=sellerId(sale),dept=saleDepartment(sale,staff),channel=sale["channel"].toString();
             if(!people.contains(id))people[id]=sale["cashier"].toString("Historical")+" · "+id;
             departments[dept]=dept;channels[channel]=channel;
@@ -124,7 +126,9 @@
         };
         filter("All staff",people,&reportStaff);filter("All departments",departments,&reportDept);
         filter("All payments",methods,&reportMethod);filter("All channels",channels,&reportChannel);
-        label(box,reportFrom.toString("dd MMM yyyy")+" – "+reportTo.toString("dd MMM yyyy")+" IST · History starts "+earliest.toString("dd MMM yyyy"),"muted");
+        label(box,reportFrom.toString("dd MMM yyyy")+" – "+reportTo.toString("dd MMM yyyy")+" IST","muted");
+        if(reportDays==0&&earliest<localStart)
+            label(box,"Offline history starts "+localStart.toString("dd MMM yyyy")+". Earlier dates require a connection. Select up to 31 days.","muted");
         if(!reportMethod.isEmpty())label(box,"Includes the entire bill when a split payment uses "+reportMethod+".","muted");
         if(!reportStaff.isEmpty()||!reportChannel.isEmpty()||!reportDept.isEmpty()||!reportMethod.isEmpty())
             button(box,"Clear filters",[this]{reportStaff.clear();reportChannel.clear();reportDept.clear();reportMethod.clear();showPage("receipts");});
@@ -136,7 +140,10 @@
             button(tabs,names[i],[=]{reportTab=i;showPage("receipts");},reportTab==i?"primary":"");
         auto staff=teamIndex();
         if(reportTab!=2)reportFilters(staff);
-        if(!text(data,"syncedAt").isEmpty())
+        if(reportTab!=2&&needsHistory()){
+            if(!hasHistory()){label(body,"Apply dates to load earlier sales.");return true;}
+            label(body,"History loaded "+historyLoaded.toOffsetFromUtc(19800).toString("dd MMM yyyy HH:mm")+" IST","muted");
+        }else if(!text(data,"syncedAt").isEmpty())
             label(body,(disconnected?QString("Offline · Last sync "):QString("Last sync "))+businessTime(text(data,"syncedAt")).toString("dd MMM yyyy HH:mm")+" IST","muted");
         if(!pendingSales().isEmpty())label(body,number(pendingSales().size())+" local sales pending · Excluded from confirmed totals.","muted");
         if(reportTab!=2&&reportDays>0&&reportStaff.isEmpty()&&reportDept.isEmpty()&&reportChannel.isEmpty()&&reportMethod.isEmpty()&&!disconnected)
@@ -155,6 +162,8 @@
         // Reconcile payments and returns on the day they actually happened.
         QMap<QString,qint64> payments;
         int count=0;
+        for(QJsonValue part:data["lateCreditPayments"].toArray())
+            payments[part["method"].toString()]-=part["amount"].toInteger();
         for(QJsonValue sale:data["sales"].toArray()){
             if(businessTime(sale["created_at"].toString()).date()==reportEnd()&&
                !(sale["status"]=="Refunded"&&sale["credits"].toArray().isEmpty())){
@@ -169,7 +178,9 @@
         {
             auto *box=card(body,"End-of-day reconciliation");
             auto day=reportEnd().toString(Qt::ISODate);
-            label(box,day+" IST · All staff · Based on the available receipt history","muted");
+            label(box,day+" IST · All staff","muted");
+            if(!data["lateCreditPayments"].isArray())
+                label(box,"Credits on sales before the offline history window may be missing.","muted");
             if(!payments.contains("Cash"))payments["Cash"]=0;
             for(auto method:payments.keys())label(box,method+" · "+money(payments[method]));
             auto expected=payments["Cash"];
