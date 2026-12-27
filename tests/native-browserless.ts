@@ -22,6 +22,27 @@ gateway.use((req,_res,next)=>{
   if (existsSync(resolve(cwd,"offline"))) req.socket.destroy();
   else next();
 });
+// The Qt harness uses an isolated website fixture. Exercise the production
+// preflight before allowing any native login to reach that fixture.
+let probes=0, nativeLogins=0;
+gateway.get("/api/native/ready",(req,res)=>{
+  assert.equal(req.get("X-BM-Client"),"native");
+  assert.equal(req.get("cookie"),undefined);
+  assert.equal(req.get("authorization"),undefined);
+  assert.equal(req.get("cache-control"),"no-store");
+  probes++;
+  if(probes===1)return res.status(503).json({error:"Unavailable"});
+  if(probes===2)return res.json({storage:"sheets",schema:2});
+  if(probes===3)return res.json({storage:"site",schema:1});
+  res.json({storage:"sheets",schema:1});
+});
+gateway.post("/api/login",(req,_res,next)=>{
+  if(req.get("X-BM-Client")==="native"){
+    nativeLogins++;
+    assert.equal(probes,3+nativeLogins);
+  }
+  next();
+});
 // Commit the first pack, then lose its response. The device must retry the
 // original operation, even if a subsequent scan or navigation changes input.
 const packAttempts:string[]=[];
@@ -102,6 +123,8 @@ try {
     return exit;
   };
   assert.equal(await run(), 42);
+  assert.equal(nativeLogins,1);
+  assert.equal(probes,4);
   const journal = resolve(cwd, "outbox");
   const files = readdirSync(journal, {recursive:true}).map(String).filter(f => f.endsWith(".bm"));
   assert.equal(files.length, 1);

@@ -31,6 +31,15 @@ These hashes cover the GitHub Actions archives. They do not identify individual 
 - [x] Simulated two staff sessions after a restart. Only one sale consumed the remaining units. Retrying a partial return produced one credit and restored three units. The current report matched the synced receipt list.
 - [x] Verified private receipt access for the seller, owner and retail manager. A different cashier, a manager in another department and an anonymous client could not read it.
 
+## Native sign-in
+
+- [x] Tested protected CSV cells containing formula prefixes, whitespace, invisible Unicode characters and quotes. Numeric negative amounts remain usable. The cached report date respects midnight in India and the last server business day. Older snapshots display the actual dates in the period picker.
+- [x] The compiled Worker rejects website-only, empty, disabled and orphaned directory records. A configured business login returns HTTP 200 with Sheets storage and schema 1. Missing and malformed bindings return a retryable 503 without consuming a login attempt or echoing connection information.
+- [x] Exercised the first business setup from OGD in Chromium with an isolated database. The readiness probe moved from 503 to 200. The owner and a newly added cashier signed in with separate BM credentials, received the expected roles and lost access after logout. The OGD passcode could not sign in to BM.
+- [x] Passed 54 backend tests, the compiled Worker suite, the production configuration check and a deployment dry run. The Qt test rejected HTTP 503, a different schema and the wrong storage type before sending a login. Invalid role, account and package metadata blocked workspace loading.
+
+For an authorized deployment, configure a dedicated directory credential in the BM Worker secret store. Both services must name the same isolated directory. Never substitute the website connection or seed a production directory with a test account. If the directory is new, the platform owner can set up the first Free business under **Owner tools → Desktop licenses → Lenlu BM** in OGD. Recheck with `node native/release-ready.mjs` and verify actual owner and staff sign-in before distribution.
+
 ## Open release checks
 
 - [ ] The service readiness probe returned HTTP 503 on 27 December. Verify owner and staff sign-in after the service is available.

@@ -21,7 +21,7 @@ import { agreements } from "./agreements";
 import { homepage, media } from "./homepage";
 import { owner, plans } from "./owner";
 import { native, billingOwner, requestPlan } from "./native";
-import { nativeControl, nativeBusiness, pairSheet, isSheetFailure } from "./nativeSheets";
+import { nativeControl, nativeBusiness, pairSheet, isSheetFailure, nativeStaffAvailable, directoryUnavailable } from "./nativeSheets";
 import { sessions } from "./sessions";
 import { security, resets, verifyFactor, limited, ip } from "./security";
 
@@ -308,10 +308,9 @@ app.post("/api/contact", async (req, res) => {
 });
 app.use("/api", nativeControl);
 app.get("/api/native/ready",async (req,res)=>{
-  if(req.get("X-BM-Client")!=="native" || !process.env.BM_CONTROL_DB || !process.env.BM_CONTROL_URI ||
-     !await database().collection("staff").findOne({disabled:{$ne:true}},{projection:{_id:1}}))
-    return res.status(503).json({error:"Directory unavailable"});
-  res.json({storage:"sheets",schema:1});
+  if(req.get("X-BM-Client")!=="native" || !await nativeStaffAvailable())
+    return directoryUnavailable(res);
+  res.set("Cache-Control","no-store").json({storage:"sheets",schema:1});
 });
 app.use("/api/auth", resets);
 app.use("/api", enrollment(session), phone);

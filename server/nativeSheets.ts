@@ -12,16 +12,40 @@ const credentials = z.object({url:address, key:z.string().regex(/^[a-f0-9]{64}$/
 type Pair = z.infer<typeof credentials>;
 class SyncFailure extends Error {}
 
+export const directoryUnavailable = (res: import("express").Response) =>
+  res.set({"Cache-Control":"no-store","Retry-After":"15"}).status(503)
+    .json({error:"The OGD workspace directory is unavailable. Please try again shortly."});
+
+// A website account, platform admin or disabled record cannot sign into BM.
+// Keep expired owners eligible to request renewal after authentication.
+export async function nativeStaffAvailable() {
+  if (!connection().control) return false;
+  const match = await database().collection("staff").aggregate([
+    {$match:{disabled:{$ne:true},agency:{$ne:true},tenant_id:{$type:"string"},
+      email:{$type:"string"},password:{$type:"string",$ne:""}}},
+    {$project:{tenant_id:1}},
+    {$lookup:{from:"tenants",localField:"tenant_id",foreignField:"id",
+      pipeline:[{$match:{status:"active"}},{$project:{_id:1}}],as:"business"}},
+    {$match:{"business.0":{$exists:true}}},
+    {$limit:1},
+    {$project:{_id:1}}
+  ],{maxTimeMS:3000}).toArray();
+  return match.length > 0;
+}
+
 export const nativeControl: RequestHandler = (req,res,next) => {
   if (req.get("X-BM-Client") !== "native") return next();
-  if (!process.env.BM_CONTROL_URI && !process.env.BM_CONTROL_DB) {
-    if (process.env.NODE_ENV === "production")
-      return res.status(503).json({error:"The OGD workspace directory is not configured."});
+  if (process.env.NODE_ENV !== "production" && !process.env.BM_CONTROL_URI && !process.env.BM_CONTROL_DB)
     return next(); // local UI fixture
-  }
+  if (!process.env.BM_CONTROL_URI || !process.env.BM_CONTROL_DB) return directoryUnavailable(res);
   if (!/^\/(?:login|logout|auth|native|data|action|studio|team|security|register|settings|lots|passlist|tokens|verify-ticket|loyalty|barcode)(?:\/|$)/.test(req.path))
     return res.status(404).json({error:"Unavailable in the private workspace"});
-  return withControl(next);
+  try {
+    return withControl(next);
+  } catch {
+    // Invalid connection strings can include credentials in parser errors.
+    return directoryUnavailable(res);
+  }
 };
 
 // Credentials go only to the owner-specified Apps Script HTTPS origin. Never

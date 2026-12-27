@@ -56,14 +56,19 @@
             saveExport(name,printer?"bin":"pdf",bytes);
         });
     }
+    static QString csvCell(QString cell){
+        // Some importers ignore leading whitespace, byte-order marks and
+        // invisible formatting. Keep genuine negative amounts numeric.
+        static const QRegularExpression formula(
+            R"(^[\s\p{Z}\p{Cf}\p{Cc}]*[=+@＝＋＠－-])");
+        static const QRegularExpression amount(R"(^-[0-9]+(?:[.][0-9]+)?\z)");
+        if(formula.match(cell).hasMatch()&&!amount.match(cell).hasMatch())cell.prepend("'");
+        return "\""+cell.replace("\"","\"\"")+"\"";
+    }
     void csvFile(QString name,QList<QStringList> rows){
         QByteArray bytes;
         for(auto row:rows){
-            for(QString &cell:row){
-                // Neutralize spreadsheet formulas from user-entered text.
-                if(cell.contains(QRegularExpression("^\\s*[=+@-]"))&&!cell.contains(QRegularExpression("^-\\d+([.]\\d+)?$")))cell.prepend("'");
-                cell="\""+cell.replace("\"","\"\"")+"\"";
-            }
+            for(QString &cell:row)cell=csvCell(cell);
             bytes+=row.join(",").toUtf8()+"\r\n";
         }
         saveExport(name,"csv",bytes);
@@ -87,7 +92,9 @@
         }
         auto *box=card(body,"Report filters");
         auto *period=new QComboBox;period->setAccessibleName("Sales period");
-        period->addItem("Today",1);period->addItem("Yesterday",-1);
+        const bool stale=today!=stockDate();
+        period->addItem(stale?today.toString("dd MMM yyyy"):"Today",1);
+        period->addItem(stale?today.addDays(-1).toString("dd MMM yyyy"):"Yesterday",-1);
         for(int n:{7,14,30})period->addItem("Last "+number(n)+" days",n);
         period->addItem("Custom dates",0);period->setCurrentIndex(period->findData(reportDays));
         box->addWidget(period);

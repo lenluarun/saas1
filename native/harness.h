@@ -41,6 +41,37 @@
             switch(stage++){
             case 0:
                 {
+                    for(QString input:{"=1+1","\t+1","\r\n@item"," -1+1","\u200B=1","\uFEFF+1","　＝1"}){
+                        if(csvCell(input)!="\"'"+input+"\""){ok=false;break;}
+                    }
+                    if(!ok || csvCell("-12.30")!="\"-12.30\"" || csvCell("A,\"B\"")!="\"A,\"\"B\"\"\""){
+                        ok=false;break;
+                    }
+                    const auto original=data;
+                    data={{"syncedAt","2026-12-31T18:29:59.999Z"}};
+                    ok=reportEnd()==QDate(2026,12,31);
+                    data["syncedAt"]="2026-12-31T18:30:00.000Z";
+                    ok=ok&&reportEnd()==QDate(2027,1,1);
+                    data["reportDay"]="2026-12-31";
+                    ok=ok&&reportEnd()==QDate(2026,12,31);
+                    data=original;
+                    if(!ok)break;
+                    Obj pkg{{"id","retail"},{"sha256",QString(64,'a')},{"resourceSha256",QString(64,'b')}};
+                    Obj grant{{"tenant","sample"},{"actor","staff"},{"operator","A"},{"owner",false},
+                              {"role","cashier"},{"schema",1},{"license","active"},{"packages",Arr{pkg}},
+                              {"storage","sheets"},{"paired",true}};
+                    if(!validManifest(grant)){ok=false;break;}
+                    for(QString field:{"tenant","actor","operator","role","license","owner","schema","packages"}){
+                        auto invalid=grant;invalid.remove(field);
+                        if(validManifest(invalid)){ok=false;break;}
+                    }
+                    if(!ok)break;
+                    grant["packages"]=Arr{pkg,pkg};
+                    if(validManifest(grant)){ok=false;break;}
+                    pkg["id"]="reports";grant["packages"]=Arr{pkg};
+                    if(validManifest(grant)){ok=false;break;}
+                    pkg["id"]="retail";pkg["resourceSha256"]="bad";grant["packages"]=Arr{pkg};
+                    if(validManifest(grant)){ok=false;break;}
                     Obj stock{{"stock",10},{"availableToday",6},{"availableTomorrow",2},
                               {"stockDay",stockDate().toString(Qt::ISODate)}};
                     if(availableStock(stock)!=6){ok=false;break;}
@@ -61,7 +92,14 @@
                 entry("Authenticator or recovery code (if enabled)",qEnvironmentVariable("BM_TEST_FACTOR"));
                 scroll->widget()->findChild<QCheckBox*>()->setChecked(true);
                 ok=click("Accept and continue")||click("Sign in");
-                if(qEnvironmentVariableIsSet("BM_TEST_RESUME"))stage=41;
+                stage=qEnvironmentVariableIsSet("BM_TEST_RESUME")?41:100;
+                break;
+            case 100:
+            case 101:
+            case 102:
+                ok=message->text().contains(stage==101?"credentials were not sent":"OGD workspace update")
+                    && (click("Accept and continue")||click("Sign in"));
+                if(stage==103)stage=1;
                 break;
             case 1:ok=page=="setup"&&click("Skip");break;
             case 2:ok=click("Set up later");break;
