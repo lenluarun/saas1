@@ -79,6 +79,14 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
     const manifest=(await request("/native/manifest",undefined,staff)).value;
     assert.equal(manifest.paired,true);
     assert.ok(!JSON.stringify(manifest).includes(pair.key));
+    const operator=async (id:string,role:string,department:string)=>{
+      await control.db.collection("staff").insertOne({tenant_id:"shop",id,role,department,
+        name:id,email:id+"@example.invalid",password:await hashPassword(password)});
+      return (await login(id)).cookie;
+    };
+    const secondStaff=await operator("other","cashier","grocery");
+    const retailManager=await operator("manager","manager","grocery");
+    const eventsManager=await operator("events","manager","events");
     const earlier=await openSheet(pair,"shop");
     const product={name:"Coffee",barcode:"A-1",sku:"A-1",stock:5,batch:"B1",unit:"ea",price:500,
       tax:0,category:"General",symbology:"code128",reorder:1};
@@ -106,6 +114,12 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
       return fetchLocal(url,{headers:{"X-BM-Client":"native",cookie}});
     };
     assert.equal((await document("A4","pdf","")).status,401);
+    assert.equal((await document("A4","pdf",retailManager)).status,200);
+    for(const denied of [secondStaff,eventsManager]){
+      const res=await document("A4","pdf",denied);
+      assert.equal(res.status,400);
+      assert.match(res.headers.get("content-type")||"",/json/);
+    }
     for(const width of ["58mm","80mm","A4"]){
       const pdf=await document(width,"pdf",width==="A4"?owner:staff);
       assert.equal(pdf.status,200);
@@ -165,6 +179,55 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
     await request("/action/putAway",{...transfer,id:randomUUID(),input:{...transfer.input,quantity:3}},owner,400);
     const moved=(await request("/data",undefined,owner)).value.lots.find((l:any)=>l.id===move.input.lot);
     assert.deepEqual(moved.bins,[{location:"A2",quantity:2},{location:"B3",quantity:1}]);
+    // The second sale is for the same item. Its lines, payment split and
+    // refund allocation must never be taken from the first receipt.
+    const items=[{product_id:view.products[0].id,qty:3}];
+    const split={...sale,id:randomUUID(),input:{items,payments:[
+      {method:"Cash",amount:400},{method:"Card",amount:1100}
+    ]}};
+    const second=(await request("/action/sale",split,staff)).value;
+    const before=(await request("/data",undefined,owner)).value.sales;
+    assert.equal(before.length,2);
+    for(const [id,qty,amounts] of [[first.id,1,[500]],[second.id,3,[400,1100]]] as const){
+      const row=before.find((s:any)=>s.id===id);
+      assert.deepEqual(row.items.map((line:any)=>line.qty),[qty]);
+      assert.deepEqual(row.payments.map((p:any)=>p.amount),amounts);
+    }
+    const partial={id:second.id,items:[{...items[0],qty:2}]};
+    const quote=(await request("/native/return-quote",partial,owner)).value;
+    assert.equal(quote.total,1000);
+    const refund={tenant:"shop",actor:"owner",id:randomUUID(),
+      input:{...partial,confirmed:true,amount:quote.total,revision:quote.revision}};
+    await request("/action/returnItems",refund,owner);
+    await request("/action/returnItems",refund,owner);
+    const after=(await request("/data",undefined,owner)).value;
+    assert.equal(after.products[0].stock,register.products[0].stock-1);
+    assert.equal(after.sales.find((s:any)=>s.id===second.id).credits.length,1);
+    assert.equal(after.sales.find((s:any)=>s.id===first.id).status,"Completed");
+    const current={from:after.reportDay,through:after.reportDay};
+    assert.deepEqual((await request("/native/report-history",current,owner)).value.sales,after.sales);
+    // Two devices submit different operations for the last sellable units.
+    const count=after.products[0].availableToday;
+    assert.equal(count,5);
+    const contenders=[["cashier",staff],["other",secondStaff]].map(([actor,cookie])=>({
+      cookie,body:{actor,tenant:"shop",id:randomUUID(),input:{
+        items:[{product_id:items[0].product_id,qty:count}],payments:[{method:"Cash",amount:count*500}]}}
+    }));
+    const tries=await Promise.all(contenders.map(({cookie,body})=>fetchLocal(endpoint+"/action/sale",{
+      method:"POST",headers:{cookie,"X-BM-Client":"native","content-type":"application/json"},
+      body:JSON.stringify(body)
+    })));
+    const winner=tries.findIndex(r=>r.status===200);
+    assert.ok(winner>=0);
+    // A stale sheet revision is retriable. A request after the write sees no stock.
+    assert.ok([400,503].includes(tries[1-winner].status));
+    const replay=await request("/action/sale",contenders[winner].body,contenders[winner].cookie);
+    assert.equal(replay.value.id,(await tries[winner].json()).id);
+    await request("/action/sale",contenders[1-winner].body,contenders[1-winner].cookie,400);
+    const end=(await request("/data",undefined,owner)).value;
+    assert.equal(end.sales.length,3);
+    assert.equal(end.products[0].availableToday,0);
+    assert.equal(end.products[0].stock,3); // Expired stock remains untouched.
     for (const db of [site.db,control.db])
       for (const name of ["sales","products","lots","payments","sale_lines"])
         assert.equal(await db.collection(name).countDocuments(),0);
@@ -179,4 +242,18 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
     if(site.db.databaseName.startsWith("lenlu_test_"))await site.db.dropDatabase();
     await control.client.close();await site.client.close();
   }
+});
+
+test("sheet lookups group only matching event tickets and leave empty events empty",async()=>{
+  const events=["one","two","empty"].map(id=>({tenant_id:"shop",id}));
+  const tickets=["one","two","two","two"].map((event_id,i)=>({
+    id:String(i),tenant_id:"shop",digest:String(i),event_id,admit:i+1,voided_at:i===3?"2026-01-01":null,
+  }));
+  const store=new SheetStore("shop",{events,tickets},async()=>assert.fail("Read-only query"));
+  const result=await store.collection("events").aggregate([{
+    $lookup:{from:"tickets",localField:"id",foreignField:"event_id",let:{tenant:"$tenant_id"},
+      pipeline:[{$match:{voided_at:null,$expr:{$eq:["$tenant_id","$$tenant"]}}},
+        {$group:{_id:null,admit:{$sum:"$admit"}}}],as:"sold"}
+  }]).toArray();
+  assert.deepEqual(result.map(row=>row.sold),[[{_id:null,admit:1}],[{_id:null,admit:5}],[]]);
 });
