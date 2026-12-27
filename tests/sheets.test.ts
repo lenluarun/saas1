@@ -7,7 +7,7 @@ import { once } from "node:events";
 import { SheetStore } from "../server/sheetStore";
 
 // Run the actual connector in an isolated stand-in for the Apps Script globals.
-function connector(key:string) {
+function connector(key:string,flush:()=>void=()=>{}) {
   const properties = new Map([["key",key],["book","book"]]);
   const tabs = new Map<string,any>();
   const book = {
@@ -23,13 +23,13 @@ function connector(key:string) {
   return runInNewContext(readFileSync("native/Lenlu-BM-Workspace.gs","utf8")+"\ndoPost",{
     PropertiesService:{getScriptProperties:()=>({getProperty:(k:string)=>properties.get(k),
       setProperty:(k:string,v:string)=>properties.set(k,v)})},
-    SpreadsheetApp:{openById:()=>book,flush:()=>{}},
+    SpreadsheetApp:{openById:()=>book,flush},
     LockService:{getScriptLock:()=>({waitLock:()=>{},hasLock:()=>true,releaseLock:()=>{}})},
     ContentService:{MimeType:{JSON:"json"},createTextOutput:(text:string)=>({setMimeType:()=>text})}
   });
 }
 
-test("owner pairing isolates staff, handles concurrent changes, and never mirrors sales to Mongo", async () => {
+test("owner pairing isolates staff, handles concurrent changes, and never mirrors sales to Mongo", async t => {
   const uri=process.env.MONGODB_TEST_URI || "mongodb://127.0.0.1:27017/?replicaSet=rs0";
   const dbName="lenlu_bm_control_"+randomUUID().replaceAll("-","");
   Object.assign(process.env,{NODE_ENV:"test",BM_CONTROL_URI:uri,BM_CONTROL_DB:dbName,
@@ -45,10 +45,21 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
   const endpoint="http://127.0.0.1:"+(server.address() as any).port+"/api";
   const fetchLocal=globalThis.fetch;
   const pair={key:"a".repeat(64),url:"https://script.google.com/macros/s/"+"a".repeat(60)+"/exec"};
-  const post=connector(pair.key);
+  const faults={flush:false,dropAck:false,corruptRead:false};
+  const post=connector(pair.key,()=>{if(faults.flush)throw Error("Interrupted flush")});
   globalThis.fetch=async (input,options)=>{
     assert.equal(input,pair.url);
-    return new Response(post({postData:{contents:options?.body}}));
+    const reply=post({postData:{contents:options?.body}});
+    if(faults.dropAck||faults.corruptRead){
+      const name=JSON.parse(String(options?.body)).params.name;
+      if(faults.dropAck&&name==="workspace_commit")throw Error("Response lost");
+      if(faults.corruptRead&&name==="workspace_read"){
+        const envelope=JSON.parse(reply);
+        envelope.result.structuredContent.payload="{}";
+        return Response.json(envelope);
+      }
+    }
+    return new Response(reply);
   };
   const request=async(path:string,body?:any,cookie="",status=200,native=true)=>{
     const res=await fetchLocal(endpoint+path,{method:body?"POST":"GET",
@@ -97,6 +108,21 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
     assert.equal(view.products.length,1);
     const sale={id:randomUUID(),tenant:"shop",actor:"cashier",input:{
       items:[{product_id:view.products[0].id,qty:1}],payments:[{method:"Cash",amount:500}]}};
+    await t.test("failed flush preserves the previous revision and lost acknowledgement retains one sale",async()=>{
+      faults.flush=true;
+      await request("/action/sale",sale,staff,503);
+      faults.flush=false;
+      const before=(await request("/data",undefined,owner)).value;
+      assert.equal(before.sales.length,0);
+      assert.equal(before.products[0].stock,5);
+      faults.dropAck=true;
+      await request("/action/sale",sale,staff,503);
+      faults.dropAck=false;
+      assert.equal((await request("/data",undefined,owner)).value.sales.length,1);
+      faults.corruptRead=true;
+      await request("/data",undefined,owner,503);
+      faults.corruptRead=false;
+    });
     const first=(await request("/action/sale",sale,staff)).value;
     const retry=(await request("/action/sale",sale,staff)).value;
     assert.equal(first.reference,retry.reference);
@@ -231,6 +257,22 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
     for (const db of [site.db,control.db])
       for (const name of ["sales","products","lots","payments","sale_lines"])
         assert.equal(await db.collection(name).countDocuments(),0);
+    await t.test("chunked snapshots survive readback and an oversized write cannot replace them",async()=>{
+      const store=await openSheet(pair,"shop");
+      const record={tenant_id:"shop",id:randomUUID(),subject:"₹📦".repeat(1024*1024)};
+      await store.collection("audit").insertOne(record);
+      await store.publish();
+      const restored=await openSheet(pair,"shop");
+      const match=async (sheet:SheetStore)=>(await sheet.collection("audit").find({id:record.id}).toArray())[0];
+      assert.ok((await match(restored))?.subject===record.subject);
+      const rejectedId=randomUUID();
+      await restored.collection("audit").insertOne({...record,id:rejectedId,subject:"x".repeat(2*1024*1024)});
+      await assert.rejects(restored.publish());
+      const previous=await openSheet(pair,"shop");
+      assert.ok((await match(previous))?.subject===record.subject);
+      assert.equal((await previous.collection("audit").find({id:rejectedId}).toArray()).length,0);
+      assert.equal((await previous.collection("sales").find({id:replay.value.id}).toArray()).length,1);
+    });
     await request("/team/member",{id:"cashier",action:"remove",confirm:true},owner);
     await request("/data",undefined,staff,401);
     await login("cashier",401);

@@ -24,8 +24,8 @@ These hashes cover the GitHub Actions archives. They do not identify individual 
 
 ## Receipts and reconciliation
 
-- [x] After the adapter fix, all 51 backend tests, the Qt harness, the resource check and compiled Worker tests passed locally. The website browser and responsive checks passed on the desktop candidate.
-
+- [x] After the adapter fix, all 53 backend tests, the Qt harness, the resource check and compiled Worker tests passed locally. The website browser and responsive checks passed on the desktop candidate.
+- [x] Simulated an interrupted write, lost acknowledgement and corrupted read. Retrying produced a single receipt. A 7 MiB multilingual test field survived chunked storage. Adding 2 MiB exceeded the 8 MiB request limit and preserved the prior revision. JSON encoding and other business records count towards the limit.
 - [x] Owner reports page through older receipts in batches of 50. The Qt test loaded 51 receipts from the same instant. A credit on an old sale reduced the current register total to ₹9.60. Counting ₹10.00 produced a ₹0.40 variance.
 - [x] Reproduced a Sheets join that put two sales' items on both receipts. The regression tests cover separate payment splits and items, a retried partial refund, competing sales for the last available units, expired stock, and event ticket totals.
 - [x] Simulated two staff sessions after a restart. Only one sale consumed the remaining units. Retrying a partial return produced one credit and restored three units. The current report matched the synced receipt list.
