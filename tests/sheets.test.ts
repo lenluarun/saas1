@@ -98,6 +98,45 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
     const secondStaff=await operator("other","cashier","grocery");
     const retailManager=await operator("manager","manager","grocery");
     const eventsManager=await operator("events","manager","events");
+    await t.test("private manual bills survive an acknowledgement loss and enforce business and department access",async()=>{
+      const draft={operation:randomUUID(),version:0,document:{
+        title:"Invoice",customer:"Studio",address:"",date:"2026-12-01",due:"2026-12-31",
+        currency:"INR",template:"Grid",notes:"",payment:"",
+        items:[{label:"Frames",quantity:2,price:5000,tax:10}]
+      }};
+      await request("/studio/bills",draft,staff,403);
+      faults.dropAck=true;
+      try {await request("/studio/bills",draft,retailManager,503);}
+      finally {faults.dropAck=false;}
+      const bill=(await request("/studio/bills",draft,retailManager)).value;
+      assert.equal(bill.total,11000);
+      assert.equal(bill.version,1);
+      const rows=(await request("/studio/bills",undefined,owner)).value;
+      assert.deepEqual(rows.map((row:any)=>row.id),[bill.id]);
+      assert.deepEqual((await request("/studio/bills",undefined,eventsManager)).value,[]);
+      const read=(cookie:string,token=bill.token)=>fetchLocal(
+        endpoint+"/native/document/bill/"+encodeURIComponent(token),{headers:{"X-BM-Client":"native",cookie}});
+      for(const cookie of [owner,retailManager]){
+        const pdf=await read(cookie);
+        assert.equal(pdf.status,200);
+        assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0,5).toString(),"%PDF-");
+      }
+      assert.equal((await read("")).status,401);
+      assert.equal((await read(staff)).status,403);
+      assert.equal((await read(eventsManager)).status,400);
+      const {billToken}=await import("../server/digital");
+      assert.equal((await read(owner,billToken("other",bill.id))).status,400);
+      const edit={...draft,operation:randomUUID(),id:bill.id,version:1,
+        document:{...draft.document,items:[{...draft.document.items[0],quantity:3}]}};
+      await request("/studio/bills",edit,eventsManager,400);
+      for(let i=0;i<2;i++){
+        const updated=(await request("/studio/bills",edit,retailManager)).value;
+        assert.equal(updated.version,2);
+        assert.equal(updated.total,16500);
+      }
+      await request("/studio/bills",{...edit,operation:randomUUID()},retailManager,400);
+      for(const db of [site.db,control.db])assert.equal(await db.collection("bills").countDocuments(),0);
+    });
     const earlier=await openSheet(pair,"shop");
     const product={name:"Coffee",barcode:"A-1",sku:"A-1",stock:5,batch:"B1",unit:"ea",price:500,
       tax:0,category:"General",symbology:"code128",reorder:1};
@@ -254,6 +293,40 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
     assert.equal(end.sales.length,3);
     assert.equal(end.products[0].availableToday,0);
     assert.equal(end.products[0].stock,3); // Expired stock remains untouched.
+    await t.test("a packer reconnects and retries a scan without duplicating stock or dispatch",async()=>{
+      const packer=await operator("packer","packer","all");
+      const item={id:randomUUID(),tenant:"shop",actor:"owner",
+        input:{...product,name:"Packing sample",sku:"PACK-1",barcode:"PACK-1",stock:3}};
+      await request("/action/product",item,owner);
+      const itemId=(await request("/data",undefined,owner)).value.products.find((p:any)=>p.sku==="PACK-1").id;
+      const order={id:randomUUID(),tenant:"shop",actor:"owner",input:{
+        customer:"Sample buyer",address:"Collection desk",items:[{product_id:itemId,qty:2}]}};
+      for(let i=0;i<2;i++)await request("/action/newOrder",order,owner);
+      const assigned=(await request("/data",undefined,packer)).value.orders;
+      assert.equal(assigned.length,1);
+      const tracking=assigned[0].tracking;
+      const scan={id:randomUUID(),tenant:"shop",actor:"packer",input:{tracking,code:"PACK-1"}};
+      await request("/action/pack",{...scan,input:{tracking,code:"A-1"}},packer,400);
+      await request("/action/pack",{...scan,actor:"cashier"},staff,403);
+      faults.dropAck=true;
+      try {await request("/action/pack",scan,packer,503);}
+      finally {faults.dropAck=false;}
+      await request("/logout",{},packer);
+      await request("/action/pack",scan,packer,401);
+      const restored=(await login("packer")).cookie;
+      assert.equal((await request("/action/pack",scan,restored)).value.done,false);
+      const last={...scan,id:randomUUID()};
+      for(let i=0;i<2;i++)assert.equal((await request("/action/pack",last,restored)).value.done,true);
+      await request("/action/pack",{...scan,id:randomUUID()},restored,400);
+      const sheet=await openSheet(pair,"shop");
+      const orders=await sheet.collection("orders").find({tracking}).toArray();
+      assert.equal(orders.length,1);
+      assert.equal(orders[0].status,"Ready for dispatch");
+      assert.deepEqual(orders[0].packed,{[itemId]:2});
+      assert.equal((await sheet.collection("products").find({id:itemId}).toArray())[0].stock,1);
+      assert.equal((await sheet.collection("outbox").find({kind:"Dispatch"}).toArray()).length,1);
+      for(const db of [site.db,control.db])assert.equal(await db.collection("orders").countDocuments(),0);
+    });
     for (const db of [site.db,control.db])
       for (const name of ["sales","products","lots","payments","sale_lines"])
         assert.equal(await db.collection(name).countDocuments(),0);

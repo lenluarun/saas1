@@ -1,6 +1,6 @@
 # Lenlu BM 1.0.5 verification, 27 December 2026
 
-The [desktop checks](https://github.com/lenluarun/saas1/actions/runs/52081534931) and [native inspection](https://github.com/lenluarun/saas1/actions/runs/52081534946) built [9987e1d](https://github.com/lenluarun/saas1/commit/9987e1df9abc10a666becd0ce51f2f60c2ff9af0). Preview signing and release jobs were skipped. The follow-up Sheets fix changes the server, tests and this record. The native source tree remains `891fb684846947aebb725e0fb8babfa7dce92cb5`.
+The [desktop checks](https://github.com/lenluarun/saas1/actions/runs/52130413263) and [native inspection](https://github.com/lenluarun/saas1/actions/runs/52130413137) passed on [5e49802](https://github.com/lenluarun/saas1/commit/5e49802865fa2b01074ada48052afecb151b96fe). Preview signing and publication were skipped. The follow-up commit adds tests and this verification record. The native source tree remains `b8e0d34478057c82c47e4e02841ad38d3ad89e7b`.
 
 ## Installer checks
 
@@ -14,17 +14,28 @@ These hashes cover the GitHub Actions archives. They do not identify individual 
 
 | CI job and artifact | Archive bytes | Archive SHA-256 |
 | --- | ---: | --- |
-| [bm-desktop-win](https://github.com/lenluarun/saas1/actions/runs/52081534931/job/161039245480) | 24103306 | `23d6d8cd58b415eac99adfc95df6e2f42bf5d59688cc2a35c466ccef64ac76f4` |
-| [bm-desktop-macarm](https://github.com/lenluarun/saas1/actions/runs/52081534931/job/161039245363) | 41801711 | `be76e2208f23490c2e5a9fd96be2178291b5bd5c8e99fd0533bc9d8593108886` |
-| [bm-desktop-macintel](https://github.com/lenluarun/saas1/actions/runs/52081534931/job/161039245539) | 41920415 | `626de48ecc2a1cb0b0b46823a5e023c3e2258a26823c4969881063741c8f94c0` |
-| [bm-desktop-linux](https://github.com/lenluarun/saas1/actions/runs/52081534931/job/161039245146) | 44476644 | `e09c30f832fd0d1b59d0002dfcf9dc30ecd7eb052deb9b46339e784b6b5c5fdc` |
-| [native-windows](https://github.com/lenluarun/saas1/actions/runs/52081534946/job/161039316735) | 26710835 | `702c145f15ab0a8cb4bb100287026d014ecc97609fd6db163c5e9863429f8a07` |
-| [native-android](https://github.com/lenluarun/saas1/actions/runs/52081534946/job/161039316766) | 16504555 | `c2b372216129b1a2ed653533af76d5fd51f1d3d515952b8c4a745ebe5b3f0a43` |
-| [native-ios](https://github.com/lenluarun/saas1/actions/runs/52081534946/job/161039316730) | 8899672 | `b90abe2e9b358092cd62f9ff602a503b0653649f5ab9cbe09616e61474f61db6` |
+| [bm-desktop-macintel](https://github.com/lenluarun/saas1/actions/runs/52130413263/job/161195722360) | 41925044 | `083520c6f8d9d74299f0c331c0f2243b0bb7c7c5805c5638903ddc0286837f54` |
+| [bm-desktop-macarm](https://github.com/lenluarun/saas1/actions/runs/52130413263/job/161195722561) | 41806152 | `509d74ef07143ee92cacab9d580b3bca852ba0b77ea2bc9f752d278b77c3826f` |
+| [bm-desktop-win](https://github.com/lenluarun/saas1/actions/runs/52130413263/job/161195722676) | 24110355 | `49e47c52051d5ec6f00ac345028dede70a4469a2504ba46a591917042e25dade` |
+| [bm-desktop-linux](https://github.com/lenluarun/saas1/actions/runs/52130413263/job/161195722552) | 44480008 | `c0350b6b5a03bfa72be1442bf4e80186cea46ef7f677134a848b405b7550915d` |
+| [native-windows](https://github.com/lenluarun/saas1/actions/runs/52130413137/job/161195818541) | 26719347 | `4ed19094cfd2e53baa9b3aebce4fbc5535d62ccb5450f4d6e00fa3646c3d6d7b` |
+| [native-android](https://github.com/lenluarun/saas1/actions/runs/52130413137/job/161195818577) | 16512927 | `fb3f2edf669ecb552e0b7de3ae75a61d3243863f9efaebf2b61ac72c16ade295` |
+| [native-ios](https://github.com/lenluarun/saas1/actions/runs/52130413137/job/161195818646) | 8903323 | `7732052f7168989decdc88a7bc6d93ac933e60a0c8e525629d5276d27ffa5a62` |
+
+All seven downloaded archives matched the checksums above. The three installer package digests below also matched the manifest and checksum files inside each desktop archive.
+
+| Inspection package | SHA-256 |
+| --- | --- |
+| Windows x64 setup | `f2e0ac91063cdbdca264c2227001e3b9b02e902d57a7ac84b37f68f7cccae2a5` |
+| macOS Apple silicon | `684ab8ed23d735c39b022291e747259c9c6f8b58a71f72a21e52c620d6cbcfbe` |
+| macOS Intel | `b61742bd385342b9ab976ca31ff8539d9eb6ece8f09571953af32e2f64c0d962` |
 
 ## Receipts and reconciliation
 
-- [x] After the adapter fix, all 53 backend tests, the Qt harness, the resource check and compiled Worker tests passed locally. The website browser and responsive checks passed on the desktop candidate.
+- [x] A manual bill survived a lost response and a retry with the same operation ID. Repeated edits produced a single new version. Verified PDF access for the owner and issuing manager, with denial for a cashier, an anonymous reader, the wrong department and a token for another tenant.
+- [x] Retried an order and interrupted packing after commit. After signing back in, the packer completed two scans with one dispatch and one remaining unit from three. The website and directory databases held no orders or manual bills.
+
+- [x] All 56 backend tests, the Qt harness, the resource check and compiled Worker tests passed locally. The website browser and responsive checks passed on the desktop candidate.
 - [x] Simulated an interrupted write, lost acknowledgement and corrupted read. Retrying produced a single receipt. A 7 MiB multilingual test field survived chunked storage. Adding 2 MiB exceeded the 8 MiB request limit and preserved the prior revision. JSON encoding and other business records count towards the limit.
 - [x] Owner reports page through older receipts in batches of 50. The Qt test loaded 51 receipts from the same instant. A credit on an old sale reduced the current register total to ₹9.60. Counting ₹10.00 produced a ₹0.40 variance.
 - [x] Reproduced a Sheets join that put two sales' items on both receipts. The regression tests cover separate payment splits and items, a retried partial refund, competing sales for the last available units, expired stock, and event ticket totals.
@@ -36,7 +47,7 @@ These hashes cover the GitHub Actions archives. They do not identify individual 
 - [x] Tested protected CSV cells containing formula prefixes, whitespace, invisible Unicode characters and quotes. Numeric negative amounts remain usable. The cached report date respects midnight in India and the last server business day. Older snapshots display the actual dates in the period picker.
 - [x] The compiled Worker rejects website-only, empty, disabled and orphaned directory records. A configured business login returns HTTP 200 with Sheets storage and schema 1. Missing and malformed bindings return a retryable 503 without consuming a login attempt or echoing connection information.
 - [x] Exercised the first business setup from OGD in Chromium with an isolated database. The readiness probe moved from 503 to 200. The owner and a newly added cashier signed in with separate BM credentials, received the expected roles and lost access after logout. The OGD passcode could not sign in to BM.
-- [x] Passed 54 backend tests, the compiled Worker suite, the production configuration check and a deployment dry run. The Qt test rejected HTTP 503, a different schema and the wrong storage type before sending a login. Invalid role, account and package metadata blocked workspace loading.
+- [x] Passed the compiled Worker suite, the production configuration check and a deployment dry run. The Qt test rejected HTTP 503, a different schema and the wrong storage type before sending a login. Invalid role, account and package metadata blocked workspace loading.
 
 For an authorized deployment, configure a dedicated directory credential in the BM Worker secret store. Both services must name the same isolated directory. Never substitute the website connection or seed a production directory with a test account. If the directory is new, the platform owner can set up the first Free business under **Owner tools → Desktop licenses → Lenlu BM** in OGD. Recheck with `node native/release-ready.mjs` and verify actual owner and staff sign-in before distribution.
 
