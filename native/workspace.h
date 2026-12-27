@@ -347,6 +347,10 @@ class Workspace final : public QWidget {
                 if(status["storage"]=="sheets"&&status["schema"]==1)authenticate();
                 else notice("This server needs the OGD workspace update.");
             },false,[this](int status,QString){
+                if(status==409){
+                    notice("The OGD owner must create the first BM workspace in Owner tools → Desktop licenses → Lenlu BM. Your credentials were not sent.");
+                    return;
+                }
 #ifdef BM_LOCAL_STAGE
 #ifdef Q_OS_ANDROID
                 notice("This Android device cannot reach the local test service. No credentials were sent.");

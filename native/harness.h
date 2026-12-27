@@ -97,9 +97,11 @@
             case 100:
             case 101:
             case 102:
-                ok=message->text().contains(stage==101?"credentials were not sent":"OGD workspace update")
+            case 103:
+                ok=message->text().contains(stage==101?"credentials were not sent":
+                    stage==104?"create the first BM workspace":"OGD workspace update")
                     && (click("Accept and continue")||click("Sign in"));
-                if(stage==103)stage=1;
+                if(stage==104)stage=1;
                 break;
             case 1:ok=page=="setup"&&click("Skip");break;
             case 2:ok=click("Set up later");break;

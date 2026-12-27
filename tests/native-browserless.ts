@@ -34,12 +34,13 @@ gateway.get("/api/native/ready",(req,res)=>{
   if(probes===1)return res.status(503).json({error:"Unavailable"});
   if(probes===2)return res.json({storage:"sheets",schema:2});
   if(probes===3)return res.json({storage:"site",schema:1});
+  if(probes===4)return res.status(409).json({code:"BM_SETUP_REQUIRED"});
   res.json({storage:"sheets",schema:1});
 });
 gateway.post("/api/login",(req,_res,next)=>{
   if(req.get("X-BM-Client")==="native"){
     nativeLogins++;
-    assert.equal(probes,3+nativeLogins);
+    assert.equal(probes,4+nativeLogins);
   }
   next();
 });
@@ -124,7 +125,7 @@ try {
   };
   assert.equal(await run(), 42);
   assert.equal(nativeLogins,1);
-  assert.equal(probes,4);
+  assert.equal(probes,5);
   const journal = resolve(cwd, "outbox");
   const files = readdirSync(journal, {recursive:true}).map(String).filter(f => f.endsWith(".bm"));
   assert.equal(files.length, 1);

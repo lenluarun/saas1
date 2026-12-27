@@ -16,6 +16,22 @@ export const directoryUnavailable = (res: import("express").Response) =>
   res.set({"Cache-Control":"no-store","Retry-After":"15"}).status(503)
     .json({error:"The OGD workspace directory is unavailable. Please try again shortly."});
 
+// Match OGD's first-business gate. An empty directory requires the platform
+// owner, while a disabled or inconsistent directory requires service recovery.
+export async function nativeDirectoryBlocked(res: import("express").Response) {
+  if (!connection().control) return directoryUnavailable(res);
+  for (const table of ["staff", "tenants", "audit"]) {
+    const record = await database().collection(table).findOne({}, {
+      projection: {_id: 1}, maxTimeMS: 3000,
+    });
+    if (record) return directoryUnavailable(res);
+  }
+  return res.set("Cache-Control", "no-store").status(409).json({
+    code: "BM_SETUP_REQUIRED",
+    error: "The OGD owner must create the first BM workspace in Owner tools → Desktop licenses → Lenlu BM.",
+  });
+}
+
 // A website account, platform admin or disabled record cannot sign into BM.
 // Keep expired owners eligible to request renewal after authentication.
 export async function nativeStaffAvailable() {

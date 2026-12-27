@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { checkReleaseReady } from "./release-ready.mjs";
 
+test("owner setup blocks release without treating it as an outage", async () => {
+  await assert.rejects(checkReleaseReady(async () =>
+    Response.json({code:"BM_SETUP_REQUIRED"}, {status:409})), /create the first BM workspace/);
+});
+
 test("probe uses the native endpoint without credentials or redirects", async () => {
   await checkReleaseReady(async (url, init) => {
     assert.equal(url, "https://bm.lenlu.me/api/native/ready");

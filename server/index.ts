@@ -21,7 +21,7 @@ import { agreements } from "./agreements";
 import { homepage, media } from "./homepage";
 import { owner, plans } from "./owner";
 import { native, billingOwner, requestPlan } from "./native";
-import { nativeControl, nativeBusiness, pairSheet, isSheetFailure, nativeStaffAvailable, directoryUnavailable } from "./nativeSheets";
+import { nativeControl, nativeBusiness, pairSheet, isSheetFailure, nativeStaffAvailable, nativeDirectoryBlocked, directoryUnavailable } from "./nativeSheets";
 import { sessions } from "./sessions";
 import { security, resets, verifyFactor, limited, ip } from "./security";
 
@@ -308,8 +308,8 @@ app.post("/api/contact", async (req, res) => {
 });
 app.use("/api", nativeControl);
 app.get("/api/native/ready",async (req,res)=>{
-  if(req.get("X-BM-Client")!=="native" || !await nativeStaffAvailable())
-    return directoryUnavailable(res);
+  if(req.get("X-BM-Client")!=="native") return directoryUnavailable(res);
+  if(!await nativeStaffAvailable()) return nativeDirectoryBlocked(res);
   res.set("Cache-Control","no-store").json({storage:"sheets",schema:1});
 });
 app.use("/api/auth", resets);
@@ -317,10 +317,12 @@ app.use("/api", enrollment(session), phone);
 app.post("/api/login", async (req, res) => {
   // No credential can work in an empty directory. Don't record a bad
   // password or consume login attempts while operators restore access.
-  if (!(await staffAvailable()))
+  if (!(await staffAvailable())) {
+    if (req.get("X-BM-Client") === "native") return nativeDirectoryBlocked(res);
     return res.set("Retry-After", "15").status(503).json({
       error: "Sign-in is temporarily unavailable. Please try again shortly.",
     });
+  }
   const input = z
     .object({
       email: z.string().trim().max(250).toLowerCase(),

@@ -133,15 +133,27 @@ try {
     assert.equal(r.status, expected);
     assert.match(r.headers.get("cache-control"), /no-store/);
     if (expected === 200) assert.deepEqual(await r.json(), {storage:"sheets", schema:1});
+    else if (expected === 409) {
+      assert.equal((await r.json()).code, "BM_SETUP_REQUIRED");
+      assert.equal(r.headers.get("retry-after"), null);
+      assert.equal(r.headers.get("set-cookie"), null);
+    }
     else assert.equal(r.headers.get("retry-after"), "15");
   }
-  await probe(503); // Website accounts must not make the private directory ready.
+  await probe(409); // A website account cannot finish private enrollment.
   const emptyLogin = await call("/api/login", {method:"POST",headers:{
     ...nativeHeaders, "content-type":"application/json"
   },body:JSON.stringify({email:"employee@example.invalid",password})});
-  assert.equal(emptyLogin.status,503);
+  assert.equal(emptyLogin.status,409);
+  assert.equal((await emptyLogin.json()).code, "BM_SETUP_REQUIRED");
+  assert.equal(emptyLogin.headers.get("set-cookie"), null);
   for (const col of ["sessions","login_history","limits"])
     assert.equal(await control.collection(col).countDocuments(),0);
+  for (const col of ["audit", "tenants"]) {
+    const {insertedId} = await control.collection(col).insertOne({id: "prior"});
+    await probe(503); // A partially cleared directory must not reopen setup.
+    await control.collection(col).deleteOne({_id: insertedId});
+  }
   await control.collection("staff").insertMany(await db.collection("staff").find({}).toArray());
   await probe(503); // Orphan staff
   await control.collection("staff").updateOne({id:"qa"},{$set:{disabled:true}});
