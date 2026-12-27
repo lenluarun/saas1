@@ -1,6 +1,6 @@
 # Lenlu BM 1.0.5 verification, 27 December 2026
 
-The [desktop checks](https://github.com/lenluarun/saas1/actions/runs/52130413263) and [native inspection](https://github.com/lenluarun/saas1/actions/runs/52130413137) passed on [5e49802](https://github.com/lenluarun/saas1/commit/5e49802865fa2b01074ada48052afecb151b96fe). Preview signing and publication were skipped. The follow-up commit adds tests and this verification record. The native source tree remains `b8e0d34478057c82c47e4e02841ad38d3ad89e7b`.
+The [desktop checks](https://github.com/lenluarun/saas1/actions/runs/52130413263) and [native inspection](https://github.com/lenluarun/saas1/actions/runs/52130413137) passed on [5e49802](https://github.com/lenluarun/saas1/commit/5e49802865fa2b01074ada48052afecb151b96fe). Preview signing and publication were skipped. The follow-up commits add tests and this verification record. The native source tree remains `b8e0d34478057c82c47e4e02841ad38d3ad89e7b`.
 
 ## Installer checks
 
@@ -41,6 +41,12 @@ All seven downloaded archives matched the checksums above. The three installer p
 - [x] Reproduced a Sheets join that put two sales' items on both receipts. The regression tests cover separate payment splits and items, a retried partial refund, competing sales for the last available units, expired stock, and event ticket totals.
 - [x] Simulated two staff sessions after a restart. Only one sale consumed the remaining units. Retrying a partial return produced one credit and restored three units. The current report matched the synced receipt list.
 - [x] Verified private receipt access for the seller, owner and retail manager. A different cashier, a manager in another department and an anonymous client could not read it.
+
+## Printed receipt checks
+
+- [x] Ran `node --import tsx tests/receipt-output.mjs` with Python 3 and PyMuPDF 1.26.6. A 96-item receipt spanned seven A4 pages, two 58 mm pages and two 80 mm pages. Verified the item order, wrapped accented Latin text, custom text, discounts, coupon, split tax, cash and card payments, credit note and ₹897.75 retained after the return.
+- [x] All extracted words and QR images were within page bounds. Each receipt had one QR code clear of the text. Decoding a 203 dpi raster of the printed code returned the original synthetic URL in each format.
+- [ ] The embedded regular and bold fonts lack the glyphs for the Tamil and Hindi samples. The current renderer replaces those characters with question marks. Verify script coverage and shaping before relying on these PDFs for such orders. Physical printing remains untested.
 
 ## Native sign-in
 
