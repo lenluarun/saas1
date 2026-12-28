@@ -156,6 +156,15 @@ try {
   assert.ok(await page.evaluate(() => document.querySelector("input[name=email]").validity.valueMissing));
   await page.click('a[href="/forgot"]');
   await page.ready("/forgot");
+  await page.wait(".bm-security input[name=email]");
+  await web.goto("/forgot");
+  await web.locator(".bm-security input[name=email]").waitFor();
+  await compare("forgot-password", page, web);
+  for (const p of [page, web]) await p.goto(baseURL + "/owner");
+  await page.wait("main.login input[name=password]:enabled");
+  await web.locator("main.login input[name=password]:enabled").waitFor();
+  assert.equal(await page.evaluate(() => document.querySelector("h1").textContent), "Owner sign-in");
+  await compare("platform-sign-in", page, web);
   await page.goto(baseURL + "/staff");
   await page.wait(submit);
   console.log("Staff validation and password recovery navigation passed");
@@ -204,6 +213,30 @@ try {
     }
     await web.mouse.move(2, 2);
     await compare(path.slice(1).replace(/[/#]/g, "-"), page, web);
+    if (path === "/pos") {
+      // Exercise the actual scrollbar via pointer events. DOM scrolling alone
+      // would miss a style change that removed the button's hit target.
+      const mouse = (type, extra = {}) => page.command("Input.dispatchMouseEvent",
+        { type, x: 1242, y: 790, ...extra });
+      assert.equal(await page.evaluate(() => innerWidth - document.documentElement.clientWidth), 15);
+      await mouse("mousePressed", { button: "left", buttons: 1, clickCount: 1 });
+      await mouse("mouseReleased", { button: "left", buttons: 0, clickCount: 1 });
+      await page.until(() => page.evaluate(() => scrollY > 0), "scrollbar down button");
+      await mouse("mouseMoved", { x: 2, y: 2 });
+      await delay(400);
+      await page.evaluate(() => scrollTo(0, 0));
+      await page.until(() => page.evaluate(() => scrollY === 0), "register at top");
+      for (const p of [page, web]) {
+        await p.setViewportSize({ width: 1250, height: 900 });
+        await p.evaluate(() => document.querySelector("button.theme").click());
+      }
+      await compare("pos-dark", page, web);
+      for (const p of [page, web]) {
+        assert.equal(await p.evaluate(() => document.documentElement.dataset.theme), "dark");
+        await p.evaluate(() => document.querySelector("button.theme").click());
+        await p.setViewportSize({ width: 1250, height: 800 });
+      }
+    }
   }
   // Exercise the same invitation as the regular website browser suite.
   stage = "invite staff";
@@ -257,6 +290,34 @@ try {
   assert.equal(units(before) - units(after), 1);
   assert.equal((await (await web.request.get("/api/data")).json()).sales.length, 1);
   console.log("Cashier access, three receipt previews, cash checkout, stock and website readback passed");
+  // Enroll the disposable business owner from the website. The Windows
+  // client must honor the very same factor and the server's session rules.
+  stage = "two-factor sign-in";
+  const { otp } = await import("../server/security.ts");
+  const enrollment = await web.request.post("/api/security/enroll", { data: { current: password } });
+  assert.ok(enrollment.ok(), "Owner enrollment failed");
+  const authenticator = otp((await enrollment.json()).key);
+  const verified = await web.request.post("/api/security/verify", {
+    data: { current: password, code: authenticator.generate() },
+  });
+  assert.ok(verified.ok(), "Factor confirmation failed");
+  await page.click("button.account");
+  await page.click("button", "Sign out");
+  await page.wait(submit);
+  await page.goto(baseURL + "/staff");
+  await page.fill("input[name=email]", email);
+  await page.fill("input[name=password]", password);
+  await page.click(submit);
+  await page.until(() => page.evaluate(() => document.body.innerText.includes("Enter your authenticator")), "factor required");
+  await page.fill("input[name=code]", authenticator.generate());
+  await page.click(submit);
+  await page.wait(".topbar");
+  assert.equal((await snapshot()).user.role, "owner");
+  await page.click("button.account");
+  await page.click("button", "Sign out");
+  await page.wait(submit);
+  assert.equal(await page.evaluate(async () => (await fetch("/api/data")).status), 401);
+  console.log("Website two-factor enrollment, Windows challenge, authenticator sign-in and sign-out passed");
   assert.deepEqual(errors, []);
   assert.ok(results.every(r => r.changedPixels === 0), "Pixels differ. Review the comparison artifact.");
   assert.ok(results.every(r => r.sameLayout), "Control bounds or styles differ. Review the comparison artifact.");
@@ -265,7 +326,12 @@ try {
   await browser?.close();
   executable?.stdin.end();
   executable?.kill();
-  server?.close();
+  if (server?.listening) {
+    const closed = once(server, "close");
+    server.close();
+    server.closeAllConnections();
+    await closed;
+  }
   await client?.close();
   await replica.stop({ doCleanup: true, force: true });
 }
