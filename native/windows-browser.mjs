@@ -201,7 +201,7 @@ try {
     ["/pos", ".producttile"], ["/grocery/inventory", ".inventory-list tbody tr"],
     ["/fulfilment/orders", ".navitem.active"], ["/events/manage", ".navitem.active"],
     ["/events/bookings", ".navitem.active"], ["/staff/owner#customers", ".navitem.active"],
-    ["/staff/owner#reports", "main.content h1"], ["/workspace/bills", ".navitem.active"],
+    ["/staff/owner#reports", "main.content h1"], ["/workspace/bills", ".ledger-tabs button:enabled"],
     ["/staff/owner#receipt-studio", ".navitem.active"], ["/staff/owner#settings", "main.content h1"],
   ]) {
     for (const p of [page, web]) {
@@ -213,6 +213,24 @@ try {
     }
     await web.mouse.move(2, 2);
     await compare(path.slice(1).replace(/[/#]/g, "-"), page, web);
+    if (path === "/workspace/bills") {
+      for (const name of ["Quotations", "Statements", "Expenses", "Cashbook"]) {
+        for (const p of [page, web]) {
+          await p.evaluate(label => {
+            const button = [...document.querySelectorAll(".ledger-tabs button")]
+              .find(b => b.textContent.trim() === label);
+            if (!button || button.disabled) throw Error("Missing billing tab " + label);
+            button.click();
+            button.blur();
+          }, name);
+          await settle(p);
+          assert.equal(await p.evaluate(() =>
+            document.querySelector('.ledger-tabs [aria-current="page"]')?.textContent), name);
+          assert.equal(await p.evaluate(() => !!document.querySelector(".ledger [role=alert]")), false);
+        }
+        await compare("billing-" + name.toLowerCase(), page, web);
+      }
+    }
     if (path === "/pos") {
       // Exercise the actual scrollbar via pointer events. DOM scrolling alone
       // would miss a style change that removed the button's hit target.
