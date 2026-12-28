@@ -15,51 +15,15 @@ import { settleBooking, reconcileBooking } from "./bookings";
 import { notify, notifyProgramme } from "./live";
 import { eventSlug } from "./db";
 import { invoiceNumber } from "./invoices";
-const small = z.string().trim().min(1).max(160);
-const item = z.object({
-  label: small,
-  discount: z.number().min(0).max(100).optional(),
-  quantity: z.number().positive().max(10000),
-  price: z.number().int().min(0).max(100000000),
-  tax: z.number().min(0).max(100),
-});
-const document = z.object({
-  title: small,
-  coupon: z.string().trim().toUpperCase().max(32).optional(),
-  couponPercent: z.number().optional(),
-  merchantUpi: z.boolean().optional(),
-  customer: small,
-  address: z.string().max(500),
-  date: z.string().date(),
-  due: z.string().date(),
-  currency: z.enum(["INR"]),
-  template: z.enum(["Grid", "Ledger", "Minimal"]),
-  items: z.array(item).min(1).max(80),
-  notes: z.string().max(900),
-  payment: z
-    .string()
-    .max(1200)
-    .refine((v) => {
-      if (!v) return true;
-      try {
-        const u = new URL(v);
-        return (
-          (u.protocol === "https:" && !u.username && !u.password) ||
-          (u.protocol === "upi:" &&
-            u.hostname === "pay" &&
-            !!u.searchParams.get("pa"))
-        );
-      } catch {
-        return false;
-      }
-    }, "Use an HTTPS payment link or a UPI pay URI"),
-});
+import { small, document, priceDocument } from "./billDocument";
+import { billingDesk } from "./billingDesk";
 export function studioRoutes() {
   const r = express.Router();
   r.use((_req, res, next) => {
     allow(res.locals.user, ["owner", "manager"]);
     next();
   });
+  r.use(billingDesk());
   r.get("/bills", async (_req, res) =>
     res.json(
       await transaction(res.locals.tenant.id, (q) =>
@@ -70,11 +34,13 @@ export function studioRoutes() {
               ? {}
               : { department: res.locals.user.department || "all" },
             { updated_at: -1 },
-            "id reference version document total updated_at paid_at",
+            "id reference version document total updated_at paid_at receipts collected gateway_id gateway_pending quotation",
           )
           .then((rows) =>
-            rows.map((b) => ({
+            rows.map(({gateway_id,gateway_pending,receipts,...b}) => ({
               ...b,
+              ...(!res.locals.user.support && {receipts}),
+              gatewayActive: !!(gateway_id || gateway_pending),
               token: billToken(res.locals.tenant.id, b.id),
             })),
           ),
@@ -146,19 +112,12 @@ export function studioRoutes() {
         })
         .parse(req.body),
       d = a.document;
-    if (d.due < d.date)
-      throw Error("Due date must be on or after the bill date");
-    if (d.coupon && d.coupon !== tenant.brand.couponCode)
-      throw Error("Unknown coupon code");
-    d.couponPercent = d.coupon ? tenant.brand.couponPercent || 0 : 0;
-    const { total } = billAmount(d.items, d.couponPercent);
+    const total = priceDocument(d,tenant);
     if (d.merchantUpi) {
       if (!tenant.brand.upi)
         throw Error("Set your merchant UPI ID in Settings");
       d.payment = total ? upiUri(tenant, total) : "";
     }
-    if (total > 2147483647)
-      throw Error("Bill total exceeds the supported limit");
     const row = await transaction(tenant.id, async (q) => {
       if (a.operation) {
         const inserted = await q.insertOnce("operations", {tenant_id:tenant.id,id:a.operation},
@@ -183,6 +142,8 @@ export function studioRoutes() {
               : { department: user.department || "all" }),
             paid_at: null,
             gateway_id: null,
+            gateway_pending: null,
+            receipts: null,
           },
           {
             $set: { document: d, total: total, updated_at: new Date() },

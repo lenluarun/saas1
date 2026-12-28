@@ -53,7 +53,7 @@ before(async () => {
     "/studio",
     (_req, res, next) => {
       Object.assign(res.locals, {
-        user: { id: "owner", role: "owner" },
+        user: { id: "owner", role: "owner", tenant_id:"maple", name:"Test owner" },
         tenant: { id: "maple", features: { events: true } },
       });
       next();
@@ -306,6 +306,8 @@ test("digital bill verifies the amount, reuses checkout, and expires 60 days aft
         .status,
       400,
     );
+    assert.equal((await call("/studio/receipts", { id:randomUUID(), bill:bill.id, version:1,
+      date:"2026-12-09", amount:1200, method:"Cash", ref:"", note:"" })).status,400);
     remote.status = "paid";
     remote.amount_paid = 11199;
     assert.equal((await (await call(path)).json()).paid_at, null);
