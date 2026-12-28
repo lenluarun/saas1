@@ -1,6 +1,21 @@
 # Lenlu BM 1.0.5 verification, 28 December 2026
 
-The [desktop checks](https://github.com/lenluarun/saas1/actions/runs/52134757402) and [native inspection](https://github.com/lenluarun/saas1/actions/runs/52134757327) passed on [243ce15](https://github.com/lenluarun/saas1/commit/243ce1506a076abdb28716a4ccf628b785d3ad36). The native source tree is `c877cc1b930f595f470f4cd870d3a371d5f0265d`. Signing and publication were skipped.
+## Windows website workspace and Private Sheets
+
+The [latest desktop run](https://github.com/lenluarun/saas1/actions/runs/52250458162) used `bcfd4ae`. Its source tree matches [7e46b0b on main](https://github.com/lenluarun/saas1/commit/7e46b0bde18fadef609bc5d10733bced54047041). These inspection packages predate the private receipt changes on this review branch.
+
+- [x] **Lenlu BM** opens [Staff sign-in](https://bm.lenlu.me/staff) on this Windows build. Checked the live staff page, health and mode endpoints. All returned 200. An anonymous data request returned 401. An empty login returned 400 without a session cookie.
+- [x] **Lenlu BM (Private Sheets)** uses its own directory. Its empty login returned 409 with `BM_SETUP_REQUIRED`. OGD activation checks the installation license. Website sessions and private workspace sessions are separate.
+- [x] The [Windows job](https://github.com/lenluarun/saas1/actions/runs/52250458162/job/161580298693) passed installation, repair, downgrade protection and removal. Its disposable business passed staff login, reload, sign-out, revocation, two-factor login and cash checkout. Independently compared the 16 Windows and Edge image pairs. All matched pixel for pixel.
+- [x] Verified all five GitHub archive digests and checked each package against its manifest and checksum file. Both Mac app bundles contained version 1.0.5, ID `me.lenlu.bm`, the production hostname and the expected CPU architecture.
+- [ ] Confirm live staff sign-in and logout with an authorized user. Keep the private enrollment check separate.
+
+| Inspection package | Bytes | Package SHA-256 |
+| --- | ---: | --- |
+| Windows x64 | 26902177 | `bfb96591815156ad19ddc6268b530d3cc3be341b086d80d6a42ab337e36f377e` |
+| macOS Intel | 42026943 | `29936d9b1723a6f25b87adf64ac74c5dad6a5d8b8c5e079ab696210265d75f46` |
+| macOS Apple silicon | 41908124 | `e400ef80c5abfeeb95e15004ff999ab523f0e36a7b2690e349cf8542a8a673e3` |
+| Linux x64 | 44778039 | `3b92d2f6cf7c34d56da7a4f987df9ef28c487142ae0dd84eb97ae794d80b66e8` |
 
 ## Production sign-in
 
@@ -9,7 +24,9 @@ The [desktop checks](https://github.com/lenluarun/saas1/actions/runs/52134757402
 - [x] The Qt harness now tests owner setup in addition to HTTP 503, incompatible schema and website storage. None of these conditions sends login credentials. The release check still requires HTTP 200, Sheets storage and schema 1.
 - [ ] In [OGD Admin](https://ogd.lenlu.me/admin), open **Owner tools → Desktop licenses → Lenlu BM** and create the first workspace privately. Run `node native/release-ready.mjs` afterwards. Verify live owner and staff sessions and logout before distribution.
 
-## Installer checks
+## Earlier installer checks
+
+The [desktop checks](https://github.com/lenluarun/saas1/actions/runs/52134757402) and [native inspection](https://github.com/lenluarun/saas1/actions/runs/52134757327) passed on [243ce15](https://github.com/lenluarun/saas1/commit/243ce1506a076abdb28716a4ccf628b785d3ad36). The native source tree is `c877cc1b930f595f470f4cd870d3a371d5f0265d`. Signing and publication were skipped.
 
 - [x] Windows x64 rejected missing or incorrect terms, installed in a clean profile, verified shortcuts and executable identity, started with TLS, restored a missing Qt plugin, refused a simulated downgrade and uninstalled.
 - [x] Intel and Apple silicon macOS runners extracted the respective app bundles, checked architecture, version, identity, camera disclosure and ad hoc signature integrity, and tested startup, replacement, rollback and removal.
