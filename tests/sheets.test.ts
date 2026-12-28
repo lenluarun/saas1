@@ -418,6 +418,86 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
     for (const db of [site.db,control.db])
       for (const name of ["sales","products","lots","payments","sale_lines","tickets","events"])
         assert.equal(await db.collection(name).countDocuments(),0);
+    await t.test("weight, held carts, stock transfers and loyalty survive retries across two devices",async()=>{
+      const op=(input:any,actor="owner")=>({id:randomUUID(),tenant:"shop",actor,input});
+      const snapshot=async()=>(await request("/data",undefined,owner)).value;
+      const retry=async(path:string,body:any,cookie=owner)=>{
+        faults.flush=true;
+        try { await request(path,body,cookie,503); } finally { faults.flush=false; }
+        faults.dropAck=true;
+        try { await request(path,body,cookie,503); } finally { faults.dropAck=false; }
+        const committed=await request(path,body,cookie);
+        assert.deepEqual((await request(path,body,cookie)).value,committed.value);
+        return committed.value;
+      };
+      const sku="KG-SIM";
+      await retry("/action/product",op({...product,sku,barcode:sku,price:10000,stock:3.5,unit:"kg",tax:500}));
+      const view=await snapshot();
+      const id=view.products.find((p:any)=>p.sku===sku).id;
+      const lot=view.lots.find((l:any)=>l.product_id===id).id;
+      const place=op({product_id:id,lot,location:"A",quantity:2.125});
+      const move=op({product_id:id,lot,location:"B",from:"A",quantity:0.375});
+      await retry("/action/putAway",place);
+      await retry("/action/putAway",move);
+      await request("/action/putAway",op({...move.input,quantity:1.751}),owner,400);
+      await request("/action/putAway",op({...place.input,quantity:1.376}),owner,400);
+      const readLot=async()=>(await snapshot()).lots.find((l:any)=>l.id===lot);
+      assert.deepEqual((await readLot()).bins,[{location:"A",quantity:1.75},{location:"B",quantity:0.375}]);
+      const items=[{product_id:id,qty:1.25}];
+      await retry("/action/hold",op({name:"Weighed",items},"cashier"),staff);
+      const held=(await snapshot()).holds.find((h:any)=>h.name==="Weighed");
+      assert.deepEqual(held.items,items);
+      const resumed=await retry("/action/resume",op({id:held.id},"cashier"),staff);
+      assert.deepEqual(resumed.items,items);
+      await request("/action/resume",op({id:held.id},"other"),secondStaff,400);
+      await retry("/action/customer",op({name:"Loyal",phone:"9888880001"}));
+      const member=async()=>(await snapshot()).customers.find((c:any)=>c.name==="Loyal");
+      const cart=op({items,customer_id:(await member()).id,payments:[{method:"Cash",amount:13125}]},"cashier");
+      const bill=await retry("/action/sale",cart,staff);
+      const sold=await readLot();
+      assert.equal(sold.quantity,2.25);
+      assert.deepEqual(sold.bins,[{location:"A",quantity:0.5},{location:"B",quantity:0.375}]);
+      assert.equal((await member()).points,131);
+      const store=await openSheet(pair,"shop");
+      for(const action of [place,move]){
+        const rows=await store.collection("stock_movements").find({source:"putAway/"+action.id}).toArray();
+        assert.equal(rows.length,1);
+        assert.equal(rows[0].quantity,action.input.quantity);
+      }
+      await retry("/action/refund",op({id:bill.id}));
+      assert.equal((await member()).points,0);
+      assert.equal((await snapshot()).products.find((p:any)=>p.id===id).stock,3.5);
+      assert.equal((await snapshot()).sales.find((s:any)=>s.id===bill.id).credits.length,1);
+      await request("/action/refund",op({id:bill.id}),owner,400);
+
+      await retry("/action/importProducts",op({rows:[
+        {name:"Box",sku:"C-SIM",barcode:"C-SIM",price:22.75,stock:4},
+        {name:"Bag",sku:"D-SIM",barcode:"D-SIM",price:10,stock:2}
+      ]}));
+      const box=(await snapshot()).products.find((p:any)=>p.sku==="C-SIM");
+      assert.equal(box.price,2275);
+      await retry("/action/receive",op({product_id:box.id,batch:"B2",expiry:null,quantity:1}));
+      assert.equal((await snapshot()).products.find((p:any)=>p.id===box.id).stock,5);
+      const invoice=await retry("/action/sale",op({items:[{product_id:box.id,qty:1}],
+        payments:[{method:"Cash",amount:2275}]}));
+      const note={id:invoice.id,product_id:box.id,confirmed:true,revision:0,
+        taxable:100,amount:100,reason:"Corrected charge"};
+      await retry("/action/debitNote",op(note));
+      await request("/action/debitNote",op(note),owner,400);
+      assert.equal((await snapshot()).sales.find((s:any)=>s.id===invoice.id).debits.length,1);
+
+      const event=await retry("/action/event",op({name:"Retry event",venue:"Hall",
+        starts_at:new Date(Date.now()-60000).toISOString(),ends_at:new Date(Date.now()+3600000).toISOString(),
+        tiers:[{name:"Entry",price:0,capacity:10,group:1}]}));
+      await retry("/action/issue",op({event_id:event.id,tier:"Entry",holder:"Test guest"}));
+      const passList=async()=>(await request("/passlist/"+event.id,undefined,owner)).value;
+      assert.equal((await passList()).length,1);
+      await retry("/action/deleteEvent",op({event_id:event.id}));
+      await retry("/action/restoreEvent",op({event_id:event.id}));
+      assert.equal((await passList()).length,1);
+      for(const db of [site.db,control.db])for(const name of ["customers","stock_movements","holds"])
+        assert.equal(await db.collection(name).countDocuments(),0);
+    });
     await t.test("owner changes revoke both staff sessions and preserve the seller on earlier receipts",async()=>{
       const otherSession=(await login("cashier")).cookie;
       const edit={id:"cashier",action:"edit",role:"gate",department:"events",name:"New gate operator"};

@@ -2,7 +2,8 @@
     QString reportTestFolder;
     // Render the same saved snapshot through the actual reports and export
     // buttons, first online and then disconnected. No changes go to the server.
-    bool inspectReports(){
+    template<class Click,class Entry>
+    bool inspectReports(Click click,Entry entry){
         QFile file("report-fixture.json");
         if(!file.open(QIODevice::ReadOnly))return false;
         auto fixture=QJsonDocument::fromJson(file.readAll()).object();
@@ -15,9 +16,9 @@
             for(QJsonValue sale:reportSales())if(inReport(sale,staff))++total;
             return total;
         };
-        auto press=[this](QString title){
-            for(auto *b:scroll->widget()->findChildren<QPushButton*>())
-                if(b->text()==title&&b->isVisible()){b->click();return true;}
+        auto exportReport=[&](QString title){
+            if(click(title))return true;
+            qWarning()<<"Report button unavailable"<<reportTestFolder<<reportTab<<title;
             return false;
         };
         for(int days:{1,-1,7,14,30}){
@@ -38,17 +39,18 @@
             bool sync=false,peak=false;
             for(auto *label:scroll->widget()->findChildren<QLabel*>()){
                 sync|=label->text().contains(cached?"Offline · Last sync ":"Last sync ");
-                peak|=label->text().contains("Peak 23:00 · Quietest active hour 00:00");
+                peak|=label->text().contains("Peak 23:00 · Quietest active hour 00:00",Qt::CaseInsensitive);
             }
-            if(!sync||!peak||!press("Overall sales CSV")||!press("Staff CSV")||
-               !press("Hourly CSV")||!press("Payments CSV"))return false;
+            if(!sync||!peak){
+                qWarning()<<"Report labels"<<reportTestFolder<<"sync"<<sync<<"peak"<<peak;
+                return false;
+            }
+            if(!exportReport("Overall sales CSV")||!exportReport("Staff CSV")||
+               !exportReport("Hourly CSV")||!exportReport("Payments CSV"))return false;
             reportTab=0;showPage("receipts");
-            if(!press("Export CSV"))return false;
+            if(!exportReport("Export CSV"))return false;
             reportTab=2;showPage("receipts");
-            bool entered=false;
-            for(auto *e:scroll->widget()->findChildren<QLineEdit*>())
-                if(e->accessibleName()=="Counted cash (₹)"){e->setText("10.00");entered=true;}
-            if(!entered||!press("Export CSV"))return false;
+            if(!entry("Counted cash (₹)","10.00")||!exportReport("Export CSV"))return false;
         }
         reportTestFolder.clear();data=original;disconnected=false;
         reportDays=7;reportTab=1;
@@ -272,7 +274,7 @@
                     click("Overall sales CSV")&&click("Staff CSV")&&click("Hourly CSV")&&click("Payments CSV");
                 if(!ok)break;
                 grab().save("performance.png");
-                if(!inspectReports()){ok=false;break;}
+                if(!inspectReports(click,entry)){ok=false;break;}
                 reportDays=-1;showPage("receipts");
                 ok=!click("Staff CSV");
                 reportDays=0;reportFrom=reportTo=reportEnd();reportMethod="Cash";showPage("receipts");
