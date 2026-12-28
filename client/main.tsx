@@ -78,6 +78,9 @@ import "./style.css";
 import { Programme } from "./pages/Programme";
 import { DigitalBill, Billing, BookingOffice } from "./pages/Billing";
 import "./workspace-print.css";
+import "./windows-scrollbars.css";
+if (navigator.userAgent.includes("Windows NT"))
+  document.documentElement.classList.add("windows");
 const Owner = React.lazy(() => import("./pages/Owner"));
 const Security = React.lazy(() => import("./pages/Security"));
 const Website = React.lazy(() => import("./pages/Website"));

@@ -76,6 +76,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [Icons]
 #ifdef OgdDesktop
+Name: "{userprograms}\Lenlu BM (Private Sheets)"; Filename: "{app}\LenluBM.exe"; Parameters: "--private-sheets"; WorkingDir: "{app}"; IconFilename: "{app}\LenluBM.ico"
 Name: "{userdesktop}\Lenlu BM"; Filename: "{app}\LenluBM.exe"; WorkingDir: "{app}"; IconFilename: "{app}\LenluBM.ico"; Tasks: desktopicon
 #endif
 Name: "{#Shortcut}"; Filename: "{app}\LenluBM.exe"; WorkingDir: "{app}"; IconFilename: "{app}\LenluBM.ico"

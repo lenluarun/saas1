@@ -6,8 +6,9 @@ $setup=(Resolve-Path -LiteralPath "out/Inspection-Lenlu-BM-$Version-Windows-x64-
 $root=Join-Path $env:LOCALAPPDATA 'Programs\Lenlu Groups\Lenlu BM'
 $app=Join-Path $root 'LenluBM.exe'
 $link=Join-Path ([Environment]::GetFolderPath('Programs')) 'Lenlu BM.lnk'
+$privateLink=Join-Path ([Environment]::GetFolderPath('Programs')) 'Lenlu BM (Private Sheets).lnk'
 $desk=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Lenlu BM.lnk'
-foreach ($file in $root,$desk,$link) { if (Test-Path -LiteralPath $file) {throw 'Expected a clean profile'} }
+foreach ($file in $root,$desk,$link,$privateLink) { if (Test-Path -LiteralPath $file) {throw 'Expected a clean profile'} }
 if ((Get-AuthenticodeSignature -LiteralPath $setup).Status -ne 'NotSigned') { throw 'Expected an unsigned inspection installer' }
 $terms=[IO.File]::ReadAllText("$PSScriptRoot/../terms.txt").Replace("`r`n","`n")
 $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($terms)))
@@ -25,11 +26,13 @@ Invoke-CheckedProcess 'Reject wrong terms' $setup "$flags /AcceptLicense=incorre
 if (Test-Path -LiteralPath $app) { throw 'Setup proceeded without consent' }
 Invoke-CheckedProcess 'First installation' $setup $accepted
 $shell=New-Object -ComObject WScript.Shell
-foreach ($item in $link,$desk) {
+foreach ($item in $link,$desk,$privateLink) {
     if (!(Test-Path -LiteralPath $item) -or $shell.CreateShortcut($item).TargetPath -ne $app) { throw 'Shortcut target failed' }
 }
 if ((Get-Content "$root/version.txt" -Raw).Trim() -ne $Version -or (Get-FileHash "$root/terms.txt").Hash -ne $hash) {throw 'Invalid installed version or terms'}
 if ((Get-FileHash $app).Hash -ne (Get-FileHash 'build/LenluBM.exe').Hash) {throw 'Installed executable differs from build'}
+if ($shell.CreateShortcut($privateLink).Arguments -ne '--private-sheets' -or $shell.CreateShortcut($link).Arguments) {throw 'Wrong workspace shortcut'}
+Invoke-CheckedProcess 'Installed WebView2 runtime' $app '--verify-web'
 Invoke-CheckedProcess 'Installed startup and TLS' $app '--verify-ogd'
 $plugin=Join-Path $root 'platforms\qwindows.dll'
 $expected=(Get-FileHash $plugin).Hash
@@ -42,5 +45,5 @@ Invoke-CheckedProcess 'Reject simulated newer version' $setup $accepted $false
 if ((Get-Content "$root/version.txt" -Raw).Trim() -ne '65000.9.9') {throw 'Newer marker overwritten'}
 Invoke-CheckedProcess 'Uninstall' "$root/unins000.exe" $flags
 for ($i=0;$i -lt 100 -and (Test-Path -LiteralPath $app);$i++) {Start-Sleep -Milliseconds 100}
-foreach ($file in $app,$link,$desk,$plugin) { if(Test-Path -LiteralPath $file){throw "Uninstall left $file"} }
+foreach ($file in $app,$link,$desk,$plugin,$privateLink) { if(Test-Path -LiteralPath $file){throw "Uninstall left $file"} }
 Write-Host "Verified Windows x64 installer $Version in a clean profile"
