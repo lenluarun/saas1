@@ -32,7 +32,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Check Windows release prerequisites without reading secret values
+        env:
+          SIGNING_READY: ${{ secrets.BM_WINDOWS_PFX != '' && secrets.BM_WINDOWS_PASSWORD != '' }}
+          TIMESTAMP_READY: ${{ secrets.BM_TIMESTAMP_URL != '' || vars.BM_TIMESTAMP_URL != '' }}
+        shell: pwsh
+        run: |
+          if ($env:SIGNING_READY -ne 'true') { Write-Warning 'Windows signing certificate and password are not configured.' }
+          if ($env:TIMESTAMP_READY -ne 'true') { Write-Warning 'Windows timestamp service is not configured.' }
+      - run: node --test native/release-ready.test.mjs
       - run: node native/check-windows-login.mjs
+      - run: node native/release-ready.mjs
   desktop:
     strategy:
       fail-fast: false

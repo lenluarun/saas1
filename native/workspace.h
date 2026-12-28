@@ -82,6 +82,12 @@ class Workspace final : public QWidget {
     void api(QString path, Obj post, Callback done, bool background=false, std::function<void(int,QString)> failed={}) {
         if(waiting) return;
         QNetworkRequest request{QUrl(origin+"/api"+path)};
+        if(path=="/native/ready"){
+            request.setAttribute(QNetworkRequest::CookieLoadControlAttribute,QNetworkRequest::Manual);
+            request.setAttribute(QNetworkRequest::CookieSaveControlAttribute,QNetworkRequest::Manual);
+            request.setAttribute(QNetworkRequest::CacheLoadControlAttribute,QNetworkRequest::AlwaysNetwork);
+            request.setRawHeader("Cache-Control","no-store");
+        }
         request.setTransferTimeout(20000);
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
         request.setHeader(QNetworkRequest::ContentTypeHeader,"application/json");
@@ -109,7 +115,7 @@ class Workspace final : public QWidget {
             // Readiness happens before authentication. A gateway challenge here
             // must not clear the existing private offline session or hide the cause.
             if(path=="/native/ready" && failed && (status!=200 || reply->error())){
-                failed(status,{});return;
+                failed(status,obj["code"].toString());return;
             }
             if(status==401 || (status==403 && path!="/login")){
                 if(failed)failed(status,obj["error"].toString());
@@ -351,7 +357,11 @@ class Workspace final : public QWidget {
             api("/native/ready",{},[=](QJsonValue status){
                 if(status["storage"]=="sheets"&&status["schema"]==1)authenticate();
                 else notice("This server needs the OGD workspace update.");
-            },false,[this](int status,QString){
+            },false,[this](int status,QString code){
+                if(status==409 && code=="BM_SETUP_REQUIRED"){
+                    notice("The OGD owner must create the first BM workspace in Owner tools → Desktop licenses → Lenlu BM. Your credentials were not sent.");
+                    return;
+                }
 #ifdef BM_LOCAL_STAGE
 #ifdef Q_OS_ANDROID
                 notice("This Android device cannot reach the local test service. No credentials were sent.");

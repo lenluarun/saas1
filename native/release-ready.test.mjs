@@ -26,3 +26,10 @@ test("block publication on unavailable or incompatible workspaces", async () => 
   }
   await assert.rejects(checkReleaseReady(async () => { throw new Error("Offline"); }), /Offline/);
 });
+
+test("distinguish missing owner setup from an invalid staff password", async () => {
+  await assert.rejects(
+    checkReleaseReady(async () => Response.json({ code: "BM_SETUP_REQUIRED" }, { status: 409 })),
+    /OGD owner must create the first BM workspace/,
+  );
+});

@@ -258,6 +258,7 @@ try {
   assert.equal((await (await web.request.get("/api/data")).json()).sales.length, 1);
   console.log("Cashier access, three receipt previews, cash checkout, stock and website readback passed");
   assert.deepEqual(errors, []);
+  assert.ok(results.every(r => r.changedPixels === 0), "Pixels differ. Review the comparison artifact.");
   assert.ok(results.every(r => r.sameLayout), "Control bounds or styles differ. Review the comparison artifact.");
 } finally {
   console.log("Closing test services after", stage);

@@ -54,6 +54,23 @@ class Window final : public QWidget {
             });
         }
     }
+    void styleWorkspace() {
+        // Apply bundled CSS only to the trusted top-level document. No page
+        // content is read back, and the embedded page has no native bridge.
+        QFile sheet(":/windows-scrollbars.css");
+        if (!sheet.open(QIODevice::ReadOnly)) return;
+        const auto values = QJsonDocument(QJsonArray{origin.toString(),
+            QString::fromUtf8(sheet.readAll())}).toJson(QJsonDocument::Compact);
+        const auto script = QString::fromUtf8(R"JS(
+            (([origin, css]) => {
+                if (location.origin !== origin || window !== top) return;
+                const style = new CSSStyleSheet();
+                style.replaceSync(css);
+                document.adoptedStyleSheets.push(style);
+            })(%1)
+        )JS").arg(QString::fromUtf8(values)).toStdWString();
+        view->ExecuteScript(script.c_str(), nullptr);
+    }
     void fit() {
         if (!controller) return;
         RECT bounds{};
@@ -143,6 +160,7 @@ class Window final : public QWidget {
                 COREWEBVIEW2_WEB_ERROR_STATUS error{};
                 args->get_WebErrorStatus(&error);
                 if (ok) {
+                    self->styleWorkspace();
                     self->status->clear();
                     self->retry->hide();
                     self->install->hide();
