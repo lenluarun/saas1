@@ -20,9 +20,26 @@
     bool hasHistory() const {
         return historyLoaded.isValid()&&reportFrom==historyFrom&&reportTo==historyThrough;
     }
+    // A retried page or snapshot can contain the same confirmed bill twice.
+    // Use one identity rule for transaction exports, performance and the till.
+    static Arr uniqueBills(const Arr &sales){
+        QSet<QString> seen;
+        Arr result;
+        for(QJsonValue sale:sales){
+            auto id=sale["id"].toString();
+            auto reference=sale["reference"].toString();
+            if(!id.isEmpty()||!reference.isEmpty()){
+                auto key=id.isEmpty()?"ref:"+reference:"id:"+id;
+                if(seen.contains(key))continue;
+                seen.insert(key);
+            }
+            result.append(sale);
+        }
+        return result;
+    }
     Arr reportSales() const {
-        if(needsHistory())return hasHistory()?historicalSales:Arr{};
-        return data["sales"].toArray();
+        if(needsHistory())return hasHistory()?uniqueBills(historicalSales):Arr{};
+        return uniqueBills(data["sales"].toArray());
     }
     void loadHistory(QDate from,QDate through,Obj cursor={},Arr rows={}){
         if(disconnected){notice("Connect to load older sales.");return;}
@@ -115,14 +132,10 @@
         QMap<int,SalesTotals> hours;
         QMap<QString,QMap<int,SalesTotals>> shifts;
         QMap<QString,QString> names,depts,roles;
-        QSet<QString> seen;
         QMap<QString,qint64> processed;
         QMap<QString,QString> processors;
         for(QJsonValue sale:reportSales()){
             if(!inReport(sale,staff))continue;
-            auto ref=sale["id"].toString(sale["reference"].toString());
-            if(!ref.isEmpty()&&seen.contains(ref))continue;
-            seen.insert(ref);
             auto when=businessTime(sale["created_at"].toString());
             int hour=when.time().hour();
             auto id=sellerId(sale);

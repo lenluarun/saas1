@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, existsSync, readdirSync, readFileSync, writeFil
 import assert from "node:assert/strict";
 import express from "express";
 import QRCode from "qrcode";
+import { reportFixture, verifyReports } from "./native-reports";
 Object.assign(process.env, {
   NODE_ENV: "test",
   ADMIN_EMAIL: "admin@example.invalid",
@@ -109,6 +110,7 @@ try {
   assert.equal(admin.status,200);
   const cookie=admin.headers.get("set-cookie")!.split(";")[0];
   console.log("Screens", cwd);
+  writeFileSync(resolve(cwd,"report-fixture.json"),JSON.stringify(reportFixture));
   await QRCode.toFile(resolve(cwd,"scanner-test.png"),"Lenlu BM camera check", {width:360});
   const launch = (resume = false) => spawn(resolve(process.argv[2]), ["-platform", "offscreen"], {
     cwd,
@@ -216,6 +218,7 @@ try {
   assert.equal(packAttempts.length,2);
   assert.equal(packAttempts[0],packAttempts[1]);
   assert.equal(await db.collection("operations").countDocuments({kind:"pack"}),1);
+  verifyReports(cwd);
   const exported = readdirSync(cwd);
   const getFile = (part:string) => readFileSync(resolve(cwd,exported.find(x => x.includes(part))!));
   assert.ok(getFile(".pdf").subarray(0,5).equals(Buffer.from("%PDF-")));

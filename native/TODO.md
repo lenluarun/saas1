@@ -1,6 +1,16 @@
 # Lenlu BM pending work
 
-**Checkpoint · 26 December 2026 · Production build inspection · Publication blocked**
+**Checkpoint · 28 December 2026 · Candidate 1.0.5 · Verification only**
+
+## Current checks
+
+- [x] The staff page and website health returned HTTP 200. Protected data returned 401 without a session. The separate private directory still reports HTTP 409 with `BM_SETUP_REQUIRED`. The live release check stopped before authentication.
+- [x] Ran the website and platform browser suites and checked 64 routes at ten widths. All 21 production assets matched the local website build byte for byte.
+- [x] Checked final A4, 58 mm and 80 mm PDFs for clipping, text and image overlap, multilingual content and QR decoding at 203 dpi. The long receipt used seven A4 pages or two thermal pages. Manual bill wrapping and script checks passed. Physical printing remains open.
+- [x] Replayed simulated Sheets operations after both a failed write and a lost acknowledgment. Checked fractional batch transfers, unassigned stock, invalid quantities, a held cart, loyalty credit and reversal, a full refund, import, receiving, a debit note and ticket issue, deletion and restoration. See `tests/sheets.test.ts`.
+- [x] Tested an empty directory, enrollment, independent sign-in, a limited unpaired account and logout locally. Checked owner approval, package digests, staff revocation, downgrade, suspension and renewal with isolated accounts. Restarted the simulator and confirmed one receipt and shared stock after a retry.
+- [x] Checked device binding, offline grace, revocation, update metadata, interrupted downloads and integrity locally with the Qt licensing test. No live activation was used.
+
 
 ## Production checklist
 
@@ -31,10 +41,12 @@ Use the [continuation prompt](#continuation-prompt) with this checklist. Record 
 
 ## 1. Verify the current source
 
+- [x] Passed local TypeScript checks, all 63 BM tests, browser checks, resource validation, the production Worker build, secret declaration validation, the compiled Worker tests with a separate control database and the deployment dry run.
+
 - [ ] Match the latest Actions run to the exact BM feature-branch SHA. Inspect version, verification, Windows, unsigned Android and iOS jobs. Confirm preview signing and publication were skipped. Record job links, failing steps and artifact digests. The old failed run is historical evidence only.
 - [ ] Reproduce any new failure locally. Rerun the affected suite and a full regression on the candidate revision, including website behavior, native UI, setup resources and the compiled Worker with a separate control database.
 - [ ] Compare compiled artifacts to their source revision and build flags. Inspect the fresh iOS archive, its bundle ID, privacy declarations and staging endpoint. The previous iOS download originated at `1f00a98`.
-- [ ] Review the current readiness and manifest checks. Reject incompatible servers before credentials are submitted. Preserve role, tenant, operator, package and Sheets storage checks.
+- [x] Review the current readiness and manifest checks. Reject incompatible servers before credentials are submitted. Preserve role, tenant, operator, package and Sheets storage checks.
 
 ## 2. Offline work, staff and documents
 
@@ -46,11 +58,18 @@ Use the [continuation prompt](#continuation-prompt) with this checklist. Record 
 
 ## 3. Reports and storage limits
 
-- [ ] Reconcile reports and CSVs against a multi-day fixture with multiple sellers, split payments, discounts, taxes, partial and full refunds, exchanges, unsettled balances and duplicate retries. Check gross, net, average, units, payment totals and Z-report cash variance.
-- [ ] Check India-time day, week and month boundaries, crossing midnight, peak and quiet hours, staff renames and removals, late credits and sales outside the 62-day snapshot. Cover all date presets, custom ranges, staff, department, payment and channel filters. Confirm that pending sales are excluded and last sync is visible.
-- [ ] Add bounded history queries or pagination where older bills or late credits fall outside the snapshot. Verify role-based report access, export safety and parity between cached and online reports.
+On 28 December, the first [verification run](https://github.com/lenluarun/saas1/actions/runs/52318095306/job/161805655604) failed at Qt stage 47. Reproduced locally. The new assertion expected a mixed-case heading that the app renders in uppercase. The corrected check still requires the exact hours.
+
+- [x] Compared the six Qt CSV exports online and offline byte for byte using `tests/native-reports.ts`. Four distinct bills gave ₹200 gross, ₹55 refunds, ₹145 net and ₹9.60 expected cash. Counted cash of ₹10 yielded ₹0.40 variance. A repeated sale contributed once in every report.
+- [x] Checked all presets, custom dates, seller, department, payment and channel filters, the IST Sunday to Monday and month boundary, peak and quiet hours, seller changes, last sync and late credits. Owner-only pagination returned 51 older sales in two pages. Formula-like names were escaped.
+- [x] Measured a local simulated connector with one sale, line, payment and operation per transaction. The 11,700-sale request used 8,345,142 bytes. The 11,800-sale attempt hit the 8 MiB request limit and all 11,700 previous sales were readable. Use encoded bytes for planning. Larger operations need incremental storage before hitting the limit. Row counts vary with record content.
+- [ ] Confirm comparable memory use and latency in the target Worker environment. Local Node measurements exclude network and Google service time.
+
+- [x] Reconcile reports and CSVs against a multi-day fixture with multiple sellers, split payments, discounts, taxes, partial and full refunds, exchanges, unsettled balances and duplicate retries. Check gross, net, average, units, payment totals and Z-report cash variance.
+- [ ] Confirm that a queued sale stays out of all confirmed totals and is counted once on reconnect. Verify the pending notice with actual queued data.
+- [x] Add bounded history queries or pagination where older bills or late credits fall outside the snapshot. Verify role-based report access, export safety and parity between cached and online reports.
 - [ ] Test every supported operation through the Sheets adapter, including orders, packing, returns, tickets, loyalty, manual billing and inventory. Review Mingo query and aggregation behavior in the Worker, permitted inputs, memory and latency. Keep queries server-defined.
-- [ ] Stress the snapshot limits, concurrent revisions, interrupted writes, recovery, retries and corruption handling. Measure when incremental storage or a smaller snapshot is required. Keep business records out of website and control databases.
+- [x] Stress the snapshot limits, concurrent revisions, interrupted writes, recovery, retries and corruption handling. Measure when incremental storage or a smaller snapshot is required. Keep business records out of website and control databases.
 
 ## 4. Desktop and mobile readiness
 
@@ -64,8 +83,10 @@ Use the [continuation prompt](#continuation-prompt) with this checklist. Record 
 
 ## 5. Owner approvals, packages and installer
 
-- [ ] Test the complete authenticated owner dashboard through Express and Worker routes with isolated synthetic accounts. Verify disabled and misconfigured directory handling, schema initialization, platform-owner checks, denied staff access and absence of credentials or pairing keys in responses.
-- [ ] Exercise search, pending-only filtering, empty results and independent pagination beyond 40 businesses, requests and audit entries. Test concurrent approval and rejection, stale revisions, unavailable plans and the decision history.
+The isolated owner tests covered the Express and Worker APIs, a signed-in Chromium dashboard, 45-row lists, competing decisions and enrollment. All data came from synthetic accounts. Live Google authorization, installation on two actual devices and production licensing remain open.
+
+- [x] Test the complete authenticated owner dashboard through Express and Worker routes with isolated synthetic accounts. Verify disabled and misconfigured directory handling, schema initialization, platform-owner checks, denied staff access and absence of credentials or pairing keys in responses.
+- [x] Exercise search, pending-only filtering, empty results and independent pagination beyond 40 businesses, requests and audit entries. Test concurrent approval and rejection, stale revisions, unavailable plans and the decision history.
 - [ ] Follow a real native request through owner review, approval, refresh, explicit package install, resource integrity checks, updated navigation and staff entitlements. Verify denial, removal, plan downgrade, suspension and renewal across two clients.
 - [ ] Check the full product menu, original branding and existing product flows using fixtures. Test missing, wrong-digest and interrupted downloads and recovery. Verify the correct CLI asset from the approved distribution channel only when available.
 
@@ -82,12 +103,12 @@ These items require separate authorization. The checklist itself grants no permi
 
 ## Test entry points
 
-Use [the workspace guide](WORKSPACE.md) for the simulator and [the native build notes](README.md) for the Qt harness, backend, browser and Worker tests. Use the existing `feature/native-workspace` branch. A push runs verification only.
+Use [the workspace guide](WORKSPACE.md) for the simulator and [the native build notes](README.md) for the Qt harness, backend, browser and Worker tests. Use `review/bm-desktop-licensing` for the approved verification. Inspect the [native workflow](https://github.com/lenluarun/saas1/actions/workflows/native-release.yml) and [desktop workflow](https://github.com/lenluarun/saas1/actions/workflows/bm-desktop.yml) at the same source revision.
 
 ## Continuation prompt
 
 ```text
-Continue Lenlu BM from feature/native-workspace in lenluarun/saas1.
+Continue Lenlu BM from review/bm-desktop-licensing in lenluarun/saas1.
 Read native/TODO.md end to end, native/WORKSPACE.md and native/README.md.
 Treat every unchecked item, including each subtask in partly tested areas, as pending.
 Compare local and remote heads and review Actions for the exact commit, including
@@ -104,7 +125,7 @@ without specific authorization. Keep the simulator and existing test login separ
 Never substitute a local build or website database for a production workspace.
 
 Run node native/release-ready.mjs to check the public native handshake without login.
-The last check returned HTTP 503. Keep publication blocked until the approved
+The latest check returned HTTP 409 with BM_SETUP_REQUIRED. Keep publication blocked until the approved
 directory is available, real authentication and private storage are validated and
 suitable production signing and distribution are available. The manual workflow
 with publish enabled produces a prerelease and invokes signing. Do not use it for
