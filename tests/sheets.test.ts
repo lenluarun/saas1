@@ -327,9 +327,107 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
       assert.equal((await sheet.collection("outbox").find({kind:"Dispatch"}).toArray()).length,1);
       for(const db of [site.db,control.db])assert.equal(await db.collection("orders").countDocuments(),0);
     });
+    await t.test("two offline gates reconcile one admission and reject stale ticket credentials",async()=>{
+      const gateA=await operator("north","gate","events");
+      const gateB=await operator("south","gate","events");
+      const action=<T extends object>(actor:string,input:T)=>({id:randomUUID(),tenant:"shop",actor,input});
+      const ends=Date.now()+3_600_000;
+      const event=(await request("/action/event",action("owner",{
+        name:"Show",venue:"Hall",starts_at:new Date(Date.now()-60_000).toISOString(),
+        ends_at:new Date(ends).toISOString(),tiers:[{name:"Entry",price:0,capacity:4,group:1}]
+      }),owner)).value.id;
+      const issue=async(holder:string)=>(await request("/action/issue",action("owner",{
+        event_id:event,tier:"Entry",holder
+      }),owner)).value;
+      const review=async(token:string,cookie=gateA,event_id=event)=>
+        (await request("/verify-ticket",{token,event_id},cookie)).value;
+      const pass=await issue("Guest");
+      const input={event_id:event,token:pass.token,offlineAt:new Date().toISOString()};
+      await request("/verify-ticket",input,staff,403);
+      assert.equal((await review(pass.token,gateA,"other")).status,"invalid");
+      assert.equal((await review(pass.token)).status,"review");
+      assert.equal((await review(pass.number,gateB)).status,"review");
+      const entries=[{cookie:gateA,body:action("north",{...input,gate:"North"})},
+        {cookie:gateB,body:action("south",{...input,token:pass.number,gate:"South"})}];
+      const attempts=await Promise.all(entries.map(async({cookie,body})=>{
+        const res=await fetchLocal(endpoint+"/action/checkin",{method:"POST",
+          headers:{cookie,"X-BM-Client":"native","content-type":"application/json"},
+          body:JSON.stringify(body)});
+        assert.ok([200,503].includes(res.status));
+        return res.status===503?"retry":(await res.json()).status;
+      }));
+      assert.equal(attempts.filter(s=>s==="valid").length,1);
+      const winner=attempts.indexOf("valid");
+      const admitted=entries[winner],other=entries[1-winner];
+      assert.ok(["duplicate","retry"].includes(attempts[1-winner]));
+      assert.equal((await request("/action/checkin",admitted.body,admitted.cookie)).value.status,"valid");
+      const rejected=(await request("/action/checkin",other.body,other.cookie)).value;
+      assert.equal(rejected.status,"duplicate");
+      assert.equal(rejected.gate,admitted.body.input.gate);
+      assert.equal((await review(pass.token)).status,"duplicate");
+      const used=(await request("/passlist/"+event,undefined,gateB)).value;
+      assert.equal(used.length,1);
+      assert.ok(used[0].used_at);
+      assert.equal(used[0].gate,rejected.gate);
+
+      // Apply the stored state of a transfer and a cancellation between
+      // review and confirmation. Neither old credential can admit the guest.
+      const moved=await issue("Original"),voided=await issue("Cancelled");
+      for(const ticket of [moved,voided]) assert.equal((await review(ticket.token)).status,"review");
+      const {seal,digest}=await import("../server/crypto");
+      const {newCode,codeFields}=await import("../server/tickets");
+      const newToken=seal({t:"shop",id:moved.id,p:"entry",exp:ends}),number=newCode();
+      const amended=await openSheet(pair,"shop");
+      await amended.collection("tickets").updateOne({id:moved.id},{
+        $set:{holder:"New holder",digest:digest(newToken),...codeFields(number)}
+      });
+      await amended.collection("tickets").updateOne({id:voided.id},{$set:{voided_at:new Date()}});
+      await amended.publish();
+      for(const token of [moved.token,moved.number,voided.token,voided.number]){
+        assert.equal((await review(token)).status,"invalid");
+        const stale=action("north",{...input,token,gate:"North"});
+        assert.equal((await request("/action/checkin",stale,gateA)).value.status,"invalid");
+      }
+      for(const token of [newToken,number])assert.equal((await review(token)).holder,"New holder");
+      const list=(await request("/passlist/"+event,undefined,gateA)).value;
+      assert.equal(list.length,2);
+      assert.equal(list.filter((t:any)=>t.used_at).length,1);
+    });
     for (const db of [site.db,control.db])
-      for (const name of ["sales","products","lots","payments","sale_lines"])
+      for (const name of ["sales","products","lots","payments","sale_lines","tickets","events"])
         assert.equal(await db.collection(name).countDocuments(),0);
+    await t.test("owner changes revoke both staff sessions and preserve the seller on earlier receipts",async()=>{
+      const otherSession=(await login("cashier")).cookie;
+      const edit={id:"cashier",action:"edit",role:"gate",department:"events",name:"New gate operator"};
+      await request("/team/member",edit,otherSession,403);
+      await request("/team/member",edit,retailManager,403);
+      await request("/team/member",{...edit,id:"owner"},owner,400);
+      await request("/team/member",{...edit,role:"owner"},owner,400);
+      await request("/team/member",{...edit,department:"grocery"},owner,400);
+      await control.db.collection("staff").insertOne({tenant_id:"another",id:"elsewhere",role:"cashier",
+        name:"Outside",email:"outside@example.invalid",password:await hashPassword(randomUUID())});
+      await request("/team/member",{...edit,id:"elsewhere"},owner,400);
+      assert.equal((await control.db.collection("staff").findOne({tenant_id:"another",id:"elsewhere"}))?.role,"cashier");
+      await request("/team/member",edit,owner);
+      for(const cookie of [staff,otherSession])await request("/native/manifest",undefined,cookie,401);
+      const next=(await login("cashier")).cookie;
+      const operator=(await request("/native/manifest",undefined,next)).value;
+      assert.equal(operator.role,"gate");
+      assert.equal(operator.operator,edit.name);
+      assert.equal(operator.actor,"cashier");
+      await request("/action/sale",sale,next,403);
+      assert.equal((await document("A4","pdf",next)).status,403);
+      await request("/team/member",{id:"cashier",action:"remove",confirm:true},owner);
+      await request("/data",undefined,next,401);
+      await login("cashier",401);
+      assert.equal((await document("A4","pdf",owner)).status,200);
+      const history=(await request("/data",undefined,owner)).value.sales;
+      const earlier=history.find((s:any)=>s.id===first.id);
+      assert.equal(earlier.cashier_id,"cashier");
+      assert.equal(earlier.cashier,"cashier");
+      assert.equal(earlier.cashier_role,"cashier");
+      assert.equal(earlier.cashier_department,"all");
+    });
     await t.test("chunked snapshots survive readback and an oversized write cannot replace them",async()=>{
       const store=await openSheet(pair,"shop");
       const record={tenant_id:"shop",id:randomUUID(),subject:"₹📦".repeat(1024*1024)};
@@ -346,9 +444,6 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
       assert.equal((await previous.collection("audit").find({id:rejectedId}).toArray()).length,0);
       assert.equal((await previous.collection("sales").find({id:replay.value.id}).toArray()).length,1);
     });
-    await request("/team/member",{id:"cashier",action:"remove",confirm:true},owner);
-    await request("/data",undefined,staff,401);
-    await login("cashier",401);
     assert.throws(()=>new SheetStore("shop",{products:[{tenant_id:"other"}]},async()=>{}));
   } finally {
     globalThis.fetch=fetchLocal;
