@@ -43,6 +43,12 @@ export default defineConfig(({ mode, isPreview }) => ({
           EDGE_RUNTIME: bindings.text("1"),
           EDGE_LOCAL: bindings.text(mode === "localtest" ? "1" : "0"),
           MONGODB_URI: bindings.secret(),
+          // The desktop/mobile directory lives alongside OGD. Never build
+          // its credentials into the bundle or reuse the website connection.
+          ...(mode !== "localtest" ? {
+            BM_CONTROL_URI: bindings.secret(),
+            BM_CONTROL_DB: bindings.text("lenlu_bm_control"),
+          } : {}),
           QR_SECRET: bindings.secret(),
           // The hosted database URI contains only a username. Both native
           // builds and GitHub Actions can leave this build variable unset.

@@ -33,6 +33,8 @@ class Workspace final : public QWidget {
         if(data.value("user")["department"]!=snapshot.value("user")["department"] ||
            data.value("user")["role"]!=snapshot.value("user")["role"] ||
            !screens().contains("bills"))forgetBills();
+        if(!owner()||data.value("user")["department"]!=snapshot.value("user")["department"]||
+           !screens().contains("receipts"))forgetHistory();
         data=snapshot;
         data["syncedAt"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
     }
@@ -82,6 +84,12 @@ class Workspace final : public QWidget {
     void api(QString path, Obj post, Callback done, bool background=false, std::function<void(int,QString)> failed={}) {
         if(waiting) return;
         QNetworkRequest request{QUrl(origin+"/api"+path)};
+        if(path=="/native/ready"){
+            request.setAttribute(QNetworkRequest::CookieLoadControlAttribute,QNetworkRequest::Manual);
+            request.setAttribute(QNetworkRequest::CookieSaveControlAttribute,QNetworkRequest::Manual);
+            request.setAttribute(QNetworkRequest::CacheLoadControlAttribute,QNetworkRequest::AlwaysNetwork);
+            request.setRawHeader("Cache-Control","no-store");
+        }
         request.setTransferTimeout(20000);
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
         request.setHeader(QNetworkRequest::ContentTypeHeader,"application/json");
@@ -150,7 +158,7 @@ class Workspace final : public QWidget {
         feedback.clear(); renewEmail.clear();coupon.clear();mobile.clear();customerId.clear();channel.clear();thumbnails.clear();productId.clear();inventoryTerm.clear();inventoryOffset=0;lowOnly=false;showDeleted=false;
         forgetBills();
         reportStaff.clear();reportChannel.clear();reportMethod.clear();reportDept.clear();
-        reportDays=7;reportTab=0;reportFrom={};reportTo={};
+        forgetHistory();reportDays=7;reportTab=0;reportFrom={};reportTo={};
         theme(); login(); notice(why);
     }
 
@@ -335,13 +343,14 @@ class Workspace final : public QWidget {
                 else {renewEmail.clear();sync();}
             });
             };
-#ifdef BM_INTEGRATION_TEST
-            authenticate();
-#else
             api("/native/ready",{},[=](QJsonValue status){
                 if(status["storage"]=="sheets"&&status["schema"]==1)authenticate();
                 else notice("This server needs the OGD workspace update.");
-            },false,[this](int,QString){
+            },false,[this](int status,QString){
+                if(status==409){
+                    notice("The OGD owner must create the first BM workspace in Owner tools → Desktop licenses → Lenlu BM. Your credentials were not sent.");
+                    return;
+                }
 #ifdef BM_LOCAL_STAGE
 #ifdef Q_OS_ANDROID
                 notice("This Android device cannot reach the local test service. No credentials were sent.");
@@ -349,10 +358,11 @@ class Workspace final : public QWidget {
                 notice("Open Start-Local-Test.ps1, wait for the ready message, then retry. No credentials were sent.");
 #endif
 #else
-                notice("Workspace server unavailable. Your credentials were not sent.");
+                notice(status==503
+                    ?"Workspace sign-in is temporarily unavailable. Retry shortly or contact the OGD owner. Your credentials were not sent."
+                    :"Workspace server unavailable. Your credentials were not sent.");
 #endif
             });
-#endif
         },"primary");
         connect(pw,&QLineEdit::returnPressed,submit,&QPushButton::click);
         connect(code,&QLineEdit::returnPressed,submit,&QPushButton::click);
@@ -381,17 +391,41 @@ class Workspace final : public QWidget {
         settings.setValue("setup/"+profile,int(next<0?steps.size():next));
         settings.sync();
     }
+    static bool validManifest(const Obj &m){
+#ifndef BM_INTEGRATION_TEST
+        if(m["storage"]!="sheets" || !m["paired"].isBool())return false;
+#endif
+        const auto role=m["role"].toString();
+        const bool manager=role=="owner" || role=="manager";
+        if(m["schema"]!=1 || !m["packages"].isArray() || !m["owner"].isBool() ||
+           (m["owner"].toBool() && role!="owner") ||
+           !QStringList{"owner","manager","cashier","floor","gate","packer"}.contains(role) ||
+           !QStringList{"active","two-days","last-day"}.contains(m["license"].toString()) ||
+           m["operator"].toString().trimmed().isEmpty())return false;
+        for(QString key:{"tenant","actor"}){
+            auto id=m[key].toString();
+            if(id.trimmed().isEmpty() || id.contains('/') || id.contains('\\'))return false;
+        }
+        QSet<QString> ids;
+        static const QRegularExpression digest("^[0-9a-f]{64}$");
+        for(QJsonValue pkg:m["packages"].toArray()){
+            const auto id=pkg["id"].toString();
+            const bool allowed=(id=="retail" && (manager || role=="cashier" || role=="floor")) ||
+                (id=="commerce" && (manager || role=="packer")) ||
+                (id=="events" && (manager || role=="gate")) || (id=="studio" && manager) ||
+                (id=="reports" && role=="owner") || (id=="google" && m["owner"].toBool());
+            if(!allowed || ids.contains(id) || !digest.match(pkg["sha256"].toString()).hasMatch() ||
+               !digest.match(pkg["resourceSha256"].toString()).hasMatch())return false;
+            ids.insert(id);
+        }
+        return true;
+    }
     void sync(bool automatic=false) {
         if(!automatic){rejected.clear();gateConflicts.clear();}
         api("/native/manifest",{},[=](QJsonValue answer){
             Obj next=answer.toObject();
-#ifndef BM_INTEGRATION_TEST
-            if(next["storage"]!="sheets"){
-                signedOut("This server needs the OGD and Sheets workspace update. No business data was loaded.");return;
-            }
-#endif
-            if(next["schema"]!=1 || next["license"]=="expired" || !next["packages"].isArray()){
-                signedOut("Workspace license unavailable.");return;
+            if(!validManifest(next)){
+                signedOut("Invalid workspace access or license. Sign in again to refresh your permissions.");return;
             }
             auto identity=next["tenant"].toString()+"/"+next["actor"].toString();
             if(!savedLogin.isEmpty() && (next["tenant"]!=savedLogin["tenant"]||next["actor"]!=savedLogin["actor"])){
@@ -402,6 +436,7 @@ class Workspace final : public QWidget {
             auto key=QByteArray::fromHex(next.take("journalKey").toString().toLatin1());
             if(key!=journalKey){forgetKey();journalKey=key;}
             if(account["assignedEvent"]!=next["assignedEvent"] || account["packages"]!=next["packages"]){
+                forgetHistory();
                 passLists.clear();gateEvent.clear();gateName.clear();gateConflicts.clear();
             }
             bool recovered=disconnected;

@@ -4,8 +4,53 @@
     }
     QDate reportFrom,reportTo;
     QDate reportEnd() const {
+        auto serverDay=QDate::fromString(text(data,"reportDay"),Qt::ISODate);
+        if(serverDay.isValid())return serverDay;
         auto day=businessTime(text(data,"syncedAt")).date();
         return day.isValid()?day:QDateTime::currentDateTimeUtc().toOffsetFromUtc(19800).date();
+    }
+    // Retain a complete historical query only in this signed-in report view.
+    Arr historicalSales;
+    QDate historyFrom,historyThrough;
+    QDateTime historyLoaded;
+    void forgetHistory(){
+        historicalSales={};historyFrom={};historyThrough={};historyLoaded={};
+    }
+    bool needsHistory() const {return reportDays==0&&reportFrom<reportEnd().addDays(-61);}
+    bool hasHistory() const {
+        return historyLoaded.isValid()&&reportFrom==historyFrom&&reportTo==historyThrough;
+    }
+    Arr reportSales() const {
+        if(needsHistory())return hasHistory()?historicalSales:Arr{};
+        return data["sales"].toArray();
+    }
+    void loadHistory(QDate from,QDate through,Obj cursor={},Arr rows={}){
+        if(disconnected){notice("Connect to load older sales.");return;}
+        if(from.daysTo(through)>=31){notice("Choose up to 31 days for older sales.");return;}
+        Obj body{{"from",from.toString(Qt::ISODate)},{"through",through.toString(Qt::ISODate)}};
+        if(!cursor.isEmpty())body.insert("cursor",cursor);
+        auto identity=profile;
+        api("/native/report-history",body,[=](QJsonValue result) mutable {
+            if(page!="receipts"||reportDays!=0||profile!=identity||!owner()||!screens().contains("receipts"))return;
+            if(result["tenant"]!=str("tenant")||result["actor"]!=str("actor")){
+                signedOut("Workspace changed. Sign in again.");return;
+            }
+            auto batch=result["sales"].toArray();
+            auto next=result["next"];
+            if(!result["sales"].isArray()||batch.size()>50||(!next.isNull()&&
+               (batch.isEmpty()||!next.isObject()||next["at"]!=batch.last()["created_at"]||
+                next["id"]!=batch.last()["id"]||next.toObject()==cursor))){
+                notice("Incomplete sales history. Apply the dates again.");return;
+            }
+            for(QJsonValue sale:batch)rows.append(sale);
+            if(rows.size()>2000||(rows.size()==2000&&!next.isNull())){
+                notice("More than 2,000 sales. Choose a shorter period.");return;
+            }
+            if(!next.isNull()){loadHistory(from,through,next.toObject(),rows);return;}
+            historicalSales=rows;historyLoaded=QDateTime::currentDateTimeUtc();
+            reportFrom=historyFrom=from;reportTo=historyThrough=through;
+            showPage("receipts");
+        });
     }
     static QString sellerId(QJsonValue sale){
         return sale["cashier_id"].toString("Legacy · "+sale["cashier"].toString("Unassigned"));
@@ -73,7 +118,7 @@
         QSet<QString> seen;
         QMap<QString,qint64> processed;
         QMap<QString,QString> processors;
-        for(QJsonValue sale:data["sales"].toArray()){
+        for(QJsonValue sale:reportSales()){
             if(!inReport(sale,staff))continue;
             auto ref=sale["id"].toString(sale["reference"].toString());
             if(!ref.isEmpty()&&seen.contains(ref))continue;

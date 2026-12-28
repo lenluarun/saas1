@@ -23,6 +23,7 @@
             else if(entries.contains("inventory"))key="inventory";
         }
         page=entries.contains(key)?key:entries.contains("home")?"home":entries.first();
+        if(page!="receipts"&&historyLoaded.isValid()){forgetHistory();reportDays=7;}
         notice(feedback);feedback.clear();
         auto *line=reset(false);
         auto *rail=new QFrame;rail->setObjectName("side");
@@ -284,7 +285,7 @@
         list->setResizeMode(QListView::Adjust);
         list->setStyleSheet("QListWidget{padding:0} QListWidget::item{padding:6px}");
         if(page=="receipts")button(actions,"Export CSV",[=]{exportSales(list);});
-        auto items=data[page=="receipts"?"sales":page].toArray();
+        auto items=page=="receipts"?reportSales():data[page].toArray();
         auto staff=teamIndex();
         bool deleted=page=="events"&&showDeleted&&screens().contains("bookings");
         if(page=="events"&&screens().contains("bookings"))

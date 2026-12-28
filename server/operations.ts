@@ -71,8 +71,9 @@ export function salesChannels(tenant: Tenant) {
     tenant.features.commerce && "E-commerce",
   ].filter(Boolean);
 }
-export async function snapshot(user: User, tenant: Tenant) {
+export async function snapshot(user: User, tenant: Tenant, native = false) {
   return transaction(tenant.id, async (q) => {
+    const today = dayStart(), cutoff = new Date(+today - 61 * 86400000);
     const { role } = user,
       inventory =
         (tenant.features.retail || tenant.features.commerce) &&
@@ -81,12 +82,12 @@ export async function snapshot(user: User, tenant: Tenant) {
       role === "owner"
         ? await q.sales({
             channel: { $in: salesChannels(tenant) },
-            created_at: { $gte: dayStart(61) },
+            created_at: { $gte: cutoff },
           })
         : role === "cashier" && tenant.features.retail
           ? await q.sales({
               cashier_id: user.id,
-              created_at: { $gte: dayStart() },
+              created_at: { $gte: today },
             })
           : [];
     const workspace = { ...tenant };
@@ -103,6 +104,11 @@ export async function snapshot(user: User, tenant: Tenant) {
         ? await q.find("products", { catalog_kind: "retail" }, { sku: 1 })
         : [],
       sales,
+      ...(native && role === "owner" && !user.agency && !user.event_id &&
+          (user.department || "all") === "all" && !("support" in user) ? {
+        reportDay: new Date(+today + 19800000).toISOString().slice(0, 10),
+        lateCreditPayments: await q.olderCreditPayments(salesChannels(tenant), cutoff, today),
+      } : {}),
       customers:
         inventory && ["owner", "manager", "cashier", "floor"].includes(role)
           ? await q.find("customers", { archived_at: null }, { name: 1 })
