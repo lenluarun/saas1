@@ -873,8 +873,19 @@ export class Query {
       { $project: projection("id holder tier admit used_at voided_at") },
     ]);
   }
-  async bookingReport() {
-    return this.aggregate("bookings", {}, [
+  async bookingReport(filters?: {
+    status: string; provider: string; event: string; search: string; page: number;
+  }) {
+    const scope: Record<string, any> = {};
+    if (filters?.event) scope.event_id = filters.event;
+    if (filters?.provider) scope.provider = filters.provider;
+    if (filters?.search) {
+      const literal = filters.search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      scope.$or = ["id","upi_ref","checkout_id","buyer.name","buyer.company"].map(
+        field => ({ [field]: { $regex: literal, $options: "i" } }),
+      );
+    }
+    return this.aggregate("bookings", scope, [
       {
         $set: {
           state: {
@@ -904,8 +915,10 @@ export class Query {
           },
         },
       },
-      { $sort: { review: -1, created_at: -1 } },
-      { $limit: 200 },
+      ...(filters?.status ? [{ $match: filters.status === "review" ? { review: true } : { state: filters.status } }] : []),
+      { $sort: { review: -1, created_at: -1, id: -1 } },
+      ...(filters?.page ? [{ $skip: filters.page * 40 }] : []),
+      { $limit: filters ? 41 : 200 },
       this.join("events", "event_id", "id", "event", "name"),
       {
         $project: {

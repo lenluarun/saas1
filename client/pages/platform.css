@@ -158,3 +158,10 @@ details.control-panel:not([open]) > :not(summary) {
 .event-options{border:1px solid var(--line);padding:12px;min-width:0}
 .event-options summary{font-weight:700;cursor:pointer}
 .event-options label{margin-top:14px}
+
+.payment-filters { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr)); align-items:end; gap:12px; }
+.payment-filters :is(input,select),.payment-entry > * { min-width:0; width:100%; max-width:100%; }
+.payment-filters label { display:grid; gap:6px; font-size:.86rem; min-width:0; }
+.payment-entry { overflow-wrap:anywhere; border-top:1px solid #8883; padding-block:12px; }
+.payment-entry > * { flex:1 1 260px; }
+.payment-entry small { display:block; margin-top:5px; }

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { csv } from "../ui";
+import { useEffect, useState, useRef } from "react";
 import { api } from "../offline";
 import type { Question } from "../../shared/tickets";
 import type { EventRow } from "../../shared/model";
@@ -559,13 +560,13 @@ export function Agreements({
     E("");
     B(true);
     try {
-      await api(base, {
+      const result = await api(base, {
         id: selected.id,
         version: selected.version,
         action,
         ...fields,
       });
-      S(undefined);
+      S(action === "revise" ? await api(base + "/" + result.id) : undefined);
       await load();
     } catch (err: any) {
       E(err.message);
@@ -590,7 +591,7 @@ export function Agreements({
           <div>
             <b>{r.title}</b>
             <small>
-              {r.author} · {r.state} · v{r.version}
+              {r.author} · {r.state.replaceAll("_", " ")} · v{r.version}
             </small>
           </div>
           <button
@@ -613,6 +614,26 @@ export function Agreements({
               Close
             </button>
           </div>
+          {(selected.feedback || selected.requestedChanges) && <div className="control-item">
+            <strong>Requested changes</strong>
+            <p style={{ whiteSpace: "pre-wrap" }}>{selected.feedback || selected.requestedChanges}</p>
+          </div>}
+          {selected.author === side && selected.state === "revision_requested" && (
+            <button disabled={busy} className="btn primary gold" onClick={() => {
+              if (confirm("Archive the original terms and create a private copy to revise?")) void action("revise");
+            }}>Prepare revision</button>
+          )}
+          {selected.author !== side && selected.state === "shared" && (
+            <details><summary>Request changes</summary>
+              <form className="form" onSubmit={e => {
+                e.preventDefault();
+                void action("request", {reason: new FormData(e.currentTarget).get("reason")});
+              }}>
+                <label>Requested changes<textarea required minLength={3} maxLength={1200} name="reason" rows={4}/></label>
+                <button className="btn" disabled={busy}>Send request</button>
+              </form>
+            </details>
+          )}
           {selected.history?.length > 0 && (
             <details>
               <summary>Version history</summary>
@@ -772,8 +793,10 @@ export function UpiSettings({
             await api(base + "/upi", {
               enabled: f.has("enabled"),
               vpa: f.get("vpa"),
+              code: f.get("code"),
               password: f.get("password"),
             });
+            (form.elements.namedItem("code") as HTMLInputElement).value = "";
             (form.elements.namedItem("password") as HTMLInputElement).value =
               "";
             await done();
@@ -812,6 +835,9 @@ export function UpiSettings({
             autoComplete="current-password"
           />
         </label>
+        <label>Authenticator code if two-factor sign-in is enabled
+          <input name="code" autoComplete="one-time-code" inputMode="numeric" maxLength={6}/>
+        </label>
         <button className="btn primary gold">Save UPI settings</button>
         <p role="status">{message}</p>
       </form>
@@ -830,7 +856,7 @@ export function Review({
 }) {
   const [error, E] = useState(""),
     [busy, B] = useState(false);
-  async function review(decision: string, amount?: number, note?: string) {
+  async function review(decision: string, amount?: number, note?: string, checkout?: string) {
     B(true);
     E("");
     try {
@@ -840,6 +866,7 @@ export function Review({
         amount,
         note,
         reference: r.upi_ref,
+        checkout,
       });
       await done();
     } catch (err: any) {
@@ -857,9 +884,17 @@ export function Review({
   return (
     <div className="control-panel">
       {r.provider === "stripe" ? (
-        <button className="btn" disabled={busy} onClick={() => review("check")}>
-          Check Stripe
-        </button>
+        <form className="form" onSubmit={e => {
+          e.preventDefault();
+          const checkout = String(new FormData(e.currentTarget).get("checkout") || "").trim();
+          void review("check", undefined, undefined, checkout || undefined);
+        }}>
+          {r.checkout_id ? <small>{r.checkout_id}</small> :
+            <label>Recover with Stripe session ID (optional)
+              <input name="checkout" maxLength={255} placeholder="cs_…"/>
+            </label>}
+          <button className="btn" disabled={busy}>Check Stripe</button>
+        </form>
       ) : r.upi_ref ? (
         <details>
           <summary>Verify {r.upi_ref}</summary>
@@ -1058,22 +1093,99 @@ function PassManager({
     </div>
   );
 }
+export function PaymentRegister({base, events, done}: {
+  base: string; events: Listing[]; done: () => Promise<void>;
+}) {
+  const [query, setQuery] = useState({status:"",provider:"",event:"",search:"",page:0});
+  const [data, setData] = useState<{rows:any[];hasMore:boolean}>();
+  const [error, setError] = useState("");
+  const seq = useRef(0);
+  async function load() {
+    const id = ++seq.current;
+    try {
+      const next = await api(base + "/reconciliation?" + new URLSearchParams({...query, page:String(query.page)}));
+      if (seq.current === id) { setData(next); setError(""); }
+    } catch (err:any) {
+      if (seq.current === id) { setData(undefined); setError(err.message); }
+    }
+  }
+  useEffect(() => {
+    setData(undefined);
+    void load();
+    const timer = setInterval(() => { if (!document.hidden) void load(); }, 20000);
+    return () => { ++seq.current; clearInterval(timer); };
+  }, [query, base]);
+  const rows = data?.rows || [];
+  const money = (value:number, currency:string) =>
+    new Intl.NumberFormat("en-IN", {style:"currency",currency}).format(value / 100);
+  const totals = new Map<string, number>();
+  for (const row of rows) if (row.state === "paid")
+    totals.set(row.currency, (totals.get(row.currency) || 0) + row.total);
+  function exportPage() {
+    csv("event-payments-" + (query.page+1) + ".csv", [
+      ["Booking", "Created", "Event", "Buyer", "Company", "Tier", "Quantity", "Provider", "Status",
+       "Currency", "Amount", "Reference", "UPI payee", "Checked", "Paid", "Review note"],
+      ...rows.map(r=>[r.id, r.created_at, r.name, r.buyer, r.company, r.tier, r.quantity, r.provider,
+        r.state, r.currency, (r.total/100).toFixed(2), r.upi_ref || r.checkout_id, r.upi_payee, r.checked_at, r.paid_at, r.review_note])
+    ]);
+  }
+  return <section className="card bm-box control-panel mt">
+    <div className="control-line">
+      <h3>Website bookings · Payments</h3>
+      <button className="btn" onClick={()=>void load()}>Refresh payments</button>
+      <button className="btn" disabled={!rows.length} onClick={exportPage}>Export page CSV</button>
+    </div>
+    <form className="payment-filters" onSubmit={e=>{
+      e.preventDefault();
+      const f = new FormData(e.currentTarget);
+      setQuery({status:String(f.get("status")), provider:String(f.get("provider")),
+        event:String(f.get("event")), search:String(f.get("search")), page:0});
+    }} onReset={()=>setQuery({status:"",provider:"",event:"",search:"",page:0})}>
+      <label>Payment search<input name="search" maxLength={80} placeholder="Buyer, booking or reference" /></label>
+      <label>Event<select name="event"><option value="">All events</option>
+        {events.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
+      <label>Status<select name="status"><option value="">All statuses</option>
+        <option value="review">Awaiting bank review</option><option value="reserved">All reserved</option>
+        <option value="paid">Paid</option><option value="expired">Expired</option><option value="rejected">Rejected</option>
+      </select></label>
+      <label>Method<select name="provider"><option value="">All methods</option>
+        <option value="upi">UPI</option><option value="stripe">Stripe</option><option value="free">Free</option>
+      </select></label>
+      <button className="btn primary gold">Filter payments</button>
+      <button className="btn" type="reset">Clear filters</button>
+    </form>
+    {error && <p role="alert">{error}</p>}
+    <p role="status">{!data ? (error ? "" : "Loading payments…") : !rows.length ? "No bookings on this page." :
+      rows.length+" bookings · Paid on this page "+([...totals].map(([c,v])=>money(v,c)).join(" · ") || "—")}</p>
+    {rows.map(r=><div key={r.id} className="control-line payment-entry">
+      <div>
+        <b>{r.name} · {money(r.total, r.currency)}</b>
+        <small>{r.company || r.buyer} · {r.quantity} × {r.tier} · {r.provider} · {r.state}</small>
+        <small>{new Date(r.created_at).toLocaleString()} · {r.id}</small>
+        {r.paid_at && <small>Paid {new Date(r.paid_at).toLocaleString()}</small>}
+      </div>
+      <Review base={base} row={r} done={async()=>{ await Promise.all([load(),done()]); }}/>
+    </div>)}
+    <div className="control-line">
+      <button className="btn" disabled={!query.page} onClick={()=>setQuery({...query,page:query.page-1})}>Previous payments</button>
+      <span>Page {query.page+1}</span>
+      <button className="btn" disabled={!data?.hasMore} onClick={()=>setQuery({...query,page:query.page+1})}>Next payments</button>
+    </div>
+  </section>;
+}
 function ManageWorkspace({ tenant }: { tenant: string }) {
   const base = "/owner/organizers/" + encodeURIComponent(tenant);
   const [list, L] = useState<Listing[]>([]),
-    [orders, O] = useState<any[]>([]),
     [edit, S] = useState<Listing | null>(),
     [passes, P] = useState(""),
     [error, E] = useState(""),
     [settings, U] = useState<any>();
   async function load() {
-    const [rows, bookings, settings] = await Promise.all([
+    const [rows, settings] = await Promise.all([
       api(base + "/listings"),
-      api(base + "/bookings"),
       api(base + "/upi"),
     ]);
     L(rows);
-    O(bookings);
     U(settings);
   }
   useEffect(() => {
@@ -1166,26 +1278,7 @@ function ManageWorkspace({ tenant }: { tenant: string }) {
         {error && <p role="alert">{error}</p>}
       </section>
       {settings && <UpiSettings base={base} settings={settings} done={load} />}
-      <section className="bm-box control-panel">
-        <div className="control-line">
-          <h3>Payments</h3>
-          <button onClick={() => load().catch((e) => E(e.message))}>
-            Refresh
-          </button>
-        </div>
-        {orders.length === 0 && <p>No online bookings yet.</p>}
-        {orders.map((o) => (
-          <div className="control-line" key={o.id}>
-            <span>
-              {o.name} · {o.buyer} · {price(o.total)}
-              <small>
-                {o.provider} · {o.state}
-              </small>
-            </span>
-            <Review base={base} row={o} done={load} />
-          </div>
-        ))}
-      </section>
+      <PaymentRegister key={base} base={base} events={list} done={load} />
       <Agreements base={base + "/agreements"} platform />
     </>
   );

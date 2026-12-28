@@ -687,6 +687,22 @@ test("ambiguous checkout holds stay reserved, mismatches never redirect, stale a
   assert.match((await stale.json()).error, /Do not pay again/);
   assert.equal(attempts, 3);
   assert.equal((await query.find("sales", { id: body.id })).length, 0);
+  const recover = {id:body.id,decision:"check",checkout:"cs_archive"};
+  let checks = 0;
+  globalThis.fetch = async (url, init) => {
+    assert.equal(String(url),"https://api.stripe.com/v1/checkout/sessions/cs_archive");
+    assert.equal(init?.method || "GET", "GET");
+    checks++;
+    return Response.json({id:recover.checkout, client_reference_id:checks===1 ? randomUUID() : body.id,
+      currency:"inr", amount_total:checks===2 ? 1 : 2400, status:"complete",payment_status:"paid"});
+  };
+  assert.equal((await call("/studio/review",recover)).status,400);
+  assert.equal((await call("/studio/review",recover)).status,400);
+  assert.equal((await query.find("sales", { id: body.id })).length, 0);
+  assert.equal((await call("/studio/review",recover)).status,200);
+  assert.equal((await call("/studio/review",recover)).status,400);
+  assert.equal(checks,3);
+  assert.equal((await query.find("sales", { id: body.id })).length, 1);
 });
 
 test("Stripe order retries bind the checkout to the original order and amount", async (t) => {

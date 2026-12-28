@@ -19,6 +19,7 @@ import { demo } from "./seed";
 import { notify, notifyProgramme, programmeStream } from "./live";
 import {
   createSession,
+  sessions,
   readSession,
   revokeSession,
   sessionLifetime,
@@ -444,6 +445,15 @@ export function bookingRoutes() {
     if (!a) return res.status(401).json({ error: "Sign in to book tickets" });
     res.locals.buyer = a;
     next();
+  });
+  r.post("/logout-others", async (req, res) => {
+    const user = res.locals.buyer.id;
+    if (req.body?.account !== user)
+      return res.status(401).json({ error: "Your account changed. Sign in again." });
+    const result = await sessions().deleteMany({
+      kind: "portal", user, _id: { $ne: digest(cookie(req)) },
+    });
+    res.json({ count: result.deletedCount });
   });
   r.get("/bookings", async (req, res) => {
     if (
@@ -1001,8 +1011,11 @@ async function applyStripe(b: any, session: any, expired: boolean) {
     return true;
   });
 }
-export async function reconcileBooking(b: any) {
-  if (!b.checkout_id) {
+export async function reconcileBooking(b: any, checkout?: string) {
+  if (checkout && b.checkout_id && b.checkout_id !== checkout)
+    throw Error("A different checkout is already linked to this booking");
+  const expected = b.checkout_id || checkout;
+  if (!expected) {
     // Recreate the same request only. Stripe deduplicates by booking id.
     await openStripe(b);
     return;
@@ -1011,7 +1024,7 @@ export async function reconcileBooking(b: any) {
   if (!key) throw Error("Stripe is unavailable");
   const response = await fetch(
     "https://api.stripe.com/v1/checkout/sessions/" +
-      encodeURIComponent(b.checkout_id),
+      encodeURIComponent(expected),
     {
       headers: { Authorization: "Bearer " + key },
       signal: AbortSignal.timeout(9000),
@@ -1019,12 +1032,23 @@ export async function reconcileBooking(b: any) {
   );
   if (!response.ok) throw Error("Unable to verify checkout. Do not pay again.");
   const session: any = await response.json();
-  if (
-    session.status === "open" &&
-    session.id === b.checkout_id &&
-    session.client_reference_id === b.id
-  )
+  if (session?.id !== expected || session.client_reference_id !== b.id ||
+      (checkout && (session.amount_total !== b.quantity * b.unit_price ||
+        session.currency !== b.currency.toLowerCase())))
+    throw Error("Checkout does not match the original booking");
+  if (session.status === "open") {
+    if (checkout && !b.checkout_id) {
+      if (typeof session.url !== "string" || !session.url.startsWith("https://checkout.stripe.com/"))
+        throw Error("Cannot verify checkout link");
+      await transaction(b.tenant_id, async q => {
+        const stored = await q.change("bookings",
+          { id: b.id, state: "reserved", provider: "stripe", checkout_id: null },
+          { $set: { checkout_id: expected, checkout_url: session.url, checked_at: new Date() } });
+        if (!stored.length) throw Error("Booking changed. Refresh payments.");
+      });
+    }
     return;
+  }
   if (
     !["complete", "expired"].includes(session.status) ||
     !(await applyStripe(

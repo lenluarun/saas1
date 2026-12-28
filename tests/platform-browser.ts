@@ -167,6 +167,8 @@ try {
   await buyer.getByRole("button", { name: "Submit for verification" }).click();
   await buyer.getByText("Awaiting bank review", { exact: true }).waitFor();
   await owner.reload();
+  await owner.getByLabel("Payment search").fill("123456789012");
+  await owner.getByRole("button",{name:"Filter payments"}).click();
   await owner.getByText("Verify 123456789012").click();
   await owner.getByLabel("Credited amount").fill("50");
   owner.once("dialog", (d) => d.accept());
