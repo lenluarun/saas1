@@ -230,7 +230,7 @@ export function maintainBills() {
   ).unref();
 }
 
-export async function digitalPdf(b: any, tenant: any) {
+export async function digitalPdf(b: any, tenant: any, native = false) {
   const d = b.document;
   return renderPdf(
     {
@@ -245,6 +245,12 @@ export async function digitalPdf(b: any, tenant: any) {
     b.paid_at ? "Paid" : b.collected ? "Part paid" : b.total ? "Payment pending" : "No payment due",
     payable(b),
     "Scan to pay",
-    [b.collected ? "Received "+inr(b.collected)+" | Balance due "+inr(b.total-b.collected) : "",d.notes].filter(Boolean).join("   "),
+    [
+      b.collected
+        ? "Received " + inr(b.collected) + " | Balance due " + inr(b.total - b.collected)
+        : "",
+      d.notes,
+    ].filter(Boolean).join("   "),
+    native,
   );
 }

@@ -1,3 +1,4 @@
+import { receiptText } from "./receiptText";
 import fontkit from "@pdf-lib/fontkit";
 import { dm400, dm700 } from "./receipt-fonts";
 import { passDate, passQR, ticketNumber } from "../shared/tickets";
@@ -26,17 +27,34 @@ export async function renderPdf(
   qr: string,
   caption: string,
   notes = "",
+  native = false,
 ) {
   const pdf = await PDFDocument.create();
   pdf.setTitle(s.reference);
   pdf.registerFontkit(fontkit);
   const regular = await pdf.embedFont(dm400),
     bold = await pdf.embedFont(dm700);
-  const supported = new Set(regular.getCharacterSet());
-  const clean = (v: string) =>
-    Array.from(v.replace(/\s+/g, " "), (c) =>
-      supported.has(c.codePointAt(0)!) ? c : "?",
-    ).join("");
+  const { clean, fit, draw, measure } = await receiptText(
+    pdf,
+    regular,
+    bold,
+    native
+      ? [
+          seller.name,
+          seller.brand.address,
+          seller.brand.taxId,
+          s.reference,
+          s.customer,
+          seller.brand.taxSystem,
+          ...s.payments.map((p) => p.method),
+          status,
+          date,
+          caption,
+          notes,
+          ...s.items.map((i) => i.name),
+        ].join(" ")
+      : "",
+  );
   const amount = (n: number) => "₹" + (n / 100).toFixed(2);
   let page = pdf.addPage([595, 842]),
     y = 795;
@@ -48,17 +66,12 @@ export async function renderPdf(
   }
   function row(left: string, right = "", size = 11, strong = false) {
     const font = strong ? bold : regular;
-    const width = 510 - font.widthOfTextAtSize(clean(right), size);
+    const width = 510 - measure(font, clean(right), size);
     let text = clean(left);
     do {
       next(size + 8);
-      let end = Math.min(text.length, 110);
-      while (
-        end > 1 &&
-        font.widthOfTextAtSize(text.slice(0, end), size) > width
-      )
-        end--;
-      page.drawText(text.slice(0, end), {
+      const end = fit(text, font, size, width, 110);
+      draw(page, text.slice(0, end), {
         font,
         x: 40,
         y,
@@ -66,9 +79,9 @@ export async function renderPdf(
         color: rgb(0.07, 0.11, 0.15),
       });
       if (right)
-        page.drawText(clean(right), {
+        draw(page, clean(right), {
           font,
-          x: 555 - font.widthOfTextAtSize(clean(right), size),
+          x: 555 - measure(font, clean(right), size),
           y,
           size,
         });
@@ -144,25 +157,24 @@ import { receiptRows, invoiceRows, labels, inr } from "../shared/invoice";
 const ink = rgb(0.06, 0.12, 0.19),
   muted = rgb(0.28, 0.34, 0.4),
   gold = rgb(1, 0.85, 0.18);
-async function canvas(title: string) {
+async function canvas(title: string, sample = "") {
   const pdf = await PDFDocument.create();
   pdf.setTitle(title);
   pdf.registerFontkit(fontkit);
   const regular = await pdf.embedFont(dm400),
     bold = await pdf.embedFont(dm700),
-    chars = new Set(regular.getCharacterSet());
-  const clean = (s: string) =>
-    Array.from(String(s).replace(/\s+/g, " "), (c) =>
-      chars.has(c.codePointAt(0)!) ? c : "?",
-    ).join("");
+    { clean, fit, draw, measure } = await receiptText(
+      pdf,
+      regular,
+      bold,
+      sample,
+    );
   function wrap(value: string, width: number, size: number, strong = false) {
     const font = strong ? bold : regular,
       lines: string[] = [];
     let text = clean(value);
     do {
-      let i = Math.min(text.length, Math.ceil((width / size) * 5));
-      while (i > 1 && font.widthOfTextAtSize(text.slice(0, i), size) > width)
-        i--;
+      let i = fit(text, font, size, width, Math.ceil((width / size) * 5));
       if (i < text.length && text.lastIndexOf(" ", i) > i * 0.58)
         i = text.lastIndexOf(" ", i);
       lines.push(text.slice(0, i));
@@ -170,7 +182,7 @@ async function canvas(title: string) {
     } while (text);
     return lines;
   }
-  return { pdf, regular, bold, wrap };
+  return { pdf, regular, bold, wrap, draw, measure };
 }
 export async function ticketPdf(r: any, code: string) {
   const { pdf, regular, bold, wrap } = await canvas("Admission ticket");
@@ -243,10 +255,16 @@ export async function receiptPdf(
   seller: { name: string; brand: any },
   url: string,
   width = "A4",
+  native = false,
 ) {
+  const rows = invoiceRows(sale, seller, url);
+  const sample = native ? rows.flatMap((row) => row.cells).join(" ") : "";
   if (width === "58mm" || width === "80mm")
-    return rollPdf(sale, seller, url, width === "58mm" ? 58 : 80);
-  const { pdf, regular, bold, wrap } = await canvas(sale.reference);
+    return rollPdf(sale, seller, rows, width === "58mm" ? 58 : 80, sample);
+  const { pdf, regular, bold, wrap, draw, measure } = await canvas(
+    sale.reference,
+    sample,
+  );
   let page = pdf.addPage([595, 842]),
     y = 812;
   page.drawRectangle({
@@ -260,7 +278,7 @@ export async function receiptPdf(
     if (y - h >= 32) return;
     page = pdf.addPage([595, 842]);
     y = 800;
-    page.drawText(sale.reference + "   /   Continued", {
+    draw(page, sale.reference + "   /   Continued", {
       font: bold,
       size: 9,
       x: 36,
@@ -269,7 +287,7 @@ export async function receiptPdf(
     y -= 18;
   }
   let index = 0;
-  for (const { type, cells, field } of invoiceRows(sale, seller, url)) {
+  for (const { type, cells, field } of rows) {
     if (type === "qr") {
       const caption = wrap(cells[1], 515, 10, true);
       next(138 + caption.length * 12);
@@ -279,7 +297,7 @@ export async function receiptPdf(
       page.drawImage(img, { x: 40, y: y - 126, width: 126, height: 126 });
       y -= 138;
       for (const line of caption) {
-        page.drawText(line, { x: 40, y, font: bold, size: 10, color: ink });
+        draw(page, line, { x: 40, y, font: bold, size: 10, color: ink });
         y -= 12;
       }
       continue;
@@ -288,12 +306,7 @@ export async function receiptPdf(
       const line = type === "columns" ? sale.items[index++] : null;
       const left = line ? line.name : cells[0] + " / quantity";
       const right = line ? "₹" + (line.total / 100).toFixed(2) : "Incl. tax";
-      const names = wrap(
-        left,
-        500 - bold.widthOfTextAtSize(right, 11),
-        11,
-        true,
-      );
+      const names = wrap(left, 500 - measure(bold, right, 11), 11, true);
       const info = line
         ? wrap(
             [
@@ -323,14 +336,14 @@ export async function receiptPdf(
         });
         y -= 5;
       }
-      page.drawText(right, {
+      draw(page, right, {
         font: bold,
-        x: 555 - bold.widthOfTextAtSize(right, 11),
+        x: 555 - measure(bold, right, 11),
         y: y - 11,
         size: 11,
       });
       for (const s of names) {
-        page.drawText(s, {
+        draw(page, s, {
           font: bold,
           x: 40,
           y: y - 11,
@@ -340,7 +353,7 @@ export async function receiptPdf(
         y -= 14;
       }
       for (const s of info) {
-        page.drawText(s, {
+        draw(page, s, {
           font: regular,
           x: 40,
           y: y - 9,
@@ -392,8 +405,8 @@ export async function receiptPdf(
     let x = 36;
     parts.forEach((lines, i) => {
       lines.forEach((s, n) =>
-        page.drawText(s, {
-          x: i ? x + widths[i] - 6 - font.widthOfTextAtSize(s, size) : x + 6,
+        draw(page, s, {
+          x: i ? x + widths[i] - 6 - measure(font, s, size) : x + 6,
           y: y - size - (heavy ? 2.5 : 1) - n * (size + 2),
           size,
           font,
@@ -409,10 +422,14 @@ export async function receiptPdf(
 async function rollPdf(
   sale: Sale,
   seller: { name: string; brand: any },
-  url: string,
+  invoice: ReturnType<typeof invoiceRows>,
   width: 58 | 80,
+  sample: string,
 ) {
-  const { pdf, bold, regular, wrap } = await canvas(sale.reference);
+  const { pdf, bold, regular, wrap, draw, measure } = await canvas(
+    sale.reference,
+    sample,
+  );
   const w = (width * 72) / 25.4,
     margin = width === 58 ? 12 : 14,
     area = w - 2 * margin;
@@ -429,7 +446,7 @@ async function rollPdf(
     height: number;
   };
   const lines: Line[] = [];
-  const rows = receiptRows(invoiceRows(sale, seller, url), true);
+  const rows = receiptRows(invoice, true);
   let item = 0;
   for (const [index, row] of rows.entries()) {
     const { type, cells, field } = row;
@@ -552,10 +569,7 @@ async function rollPdf(
     const fits =
       parts.length === 1 &&
       values.length === 1 &&
-      font.widthOfTextAtSize(parts[0], size) +
-        bold.widthOfTextAtSize(values[0], size) +
-        7 <
-        area;
+      measure(font, parts[0], size) + measure(bold, values[0], size) + 7 < area;
     for (const [i, text] of parts.entries())
       lines.push({
         text,
@@ -611,20 +625,18 @@ async function rollPdf(
         });
       y -= l.height;
       if (l.text)
-        page.drawText(l.text, {
+        draw(page, l.text, {
           font,
           size: l.size,
           color: l.muted ? rgb(0.36, 0.39, 0.34) : rgb(0.13, 0.14, 0.12),
-          x: l.center
-            ? (w - font.widthOfTextAtSize(l.text, l.size)) / 2
-            : margin,
+          x: l.center ? (w - measure(font, l.text, l.size)) / 2 : margin,
           y: y + 2,
         });
       if (l.right)
-        page.drawText(l.right, {
+        draw(page, l.right, {
           font: bold,
           size: l.size,
-          x: w - margin - bold.widthOfTextAtSize(l.right, l.size),
+          x: w - margin - measure(bold, l.right, l.size),
           y: y + 2,
         });
     }

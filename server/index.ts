@@ -625,7 +625,7 @@ app.get("/api/native/document/:kind/:token",async(req,res)=>{
     const [bill]=await transaction(tenant.id,q=>q.find("bills",{id:claim.id,
       ...((user.department||"all")==="all"?{}:{department:user.department})}));
     if(!bill)throw Error("Document unavailable");
-    return res.type("application/pdf").send(await digitalPdf(bill,tenant));
+    return res.type("application/pdf").send(await digitalPdf(bill,tenant,true));
   }
   allow(user,["owner","manager","cashier"]);
   const [sale]=await transaction(tenant.id,q=>q.sales({id:claim.id,
@@ -636,7 +636,7 @@ app.get("/api/native/document/:kind/:token",async(req,res)=>{
     return res.type("application/octet-stream").send(Buffer.from(job));
   }
   res.type("application/pdf").send(await receiptPdf(sale,sale.seller||tenant,req.params.token,
-    z.enum(["58mm","80mm","A4"]).parse(req.query.width)));
+    z.enum(["58mm","80mm","A4"]).parse(req.query.width),true));
 });
 app.use("/api/native", native);
 app.use("/api/workspace", workspace);
