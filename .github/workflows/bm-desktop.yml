@@ -135,7 +135,8 @@ jobs:
           cmake --build build --parallel 3
           node native/ogd-test.mjs build/ogd-test.exe
           if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
-          ./native/installer/package-desktop.ps1
+          ./native/installer/package-desktop.ps1 -SaveRuntime staged
+          ./native/installer/check-windows-signing.ps1 -Version $env:VERSION
           ./native/installer/verify-windows.ps1 -Version $env:VERSION
       - name: Record sizes and SHA-256 digests
         shell: bash
@@ -169,3 +170,20 @@ jobs:
           name: bm-windows-comparison
           if-no-files-found: warn
           path: comparisons/
+      # Only material from a successful Windows comparison can be signed.
+      # The signing machine can keep its certificate on a token or in a KSP.
+      - name: Record Windows runtime provenance
+        if: success() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          git rev-parse 'HEAD^{tree}' | Set-Content -LiteralPath staged/tree.txt -Encoding ascii
+          if ($LASTEXITCODE) { throw 'Unable to identify the tested source tree' }
+          $env:GITHUB_SHA | Set-Content -LiteralPath staged/source.txt -Encoding ascii
+          (Get-FileHash -LiteralPath staged/runtime/LenluBM.exe).Hash
+      - uses: actions/upload-artifact@v4
+        if: success() && runner.os == 'Windows'
+        with:
+          name: bm-windows-signing-input
+          if-no-files-found: error
+          path: staged/
+          retention-days: 7

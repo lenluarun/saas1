@@ -18,3 +18,23 @@ The main executable always requires OGD activation. Its website origin is fixed 
 The Windows job checks license receipt handling, installed runtime and shortcuts, upgrade protection, repair and uninstall. The browser test runs a separate replica set and disposable credentials. The workspace routes use their canonical URLs. Each page is captured with foreground focus emulated in both renderers and inputs blurred to exclude blinking carets. No pixels are masked. The test saves screenshots for both Edge and WebView2 plus per-view geometry, style and pixel comparison results. Review every changed pixel count before claiming an exact match.
 
 For production checks, run `node native/check-windows-login.mjs` and `node native/release-ready.mjs` from the checkout. A Cloudflare challenge is inconclusive about the underlying directory. Confirm real OGD activation, an authorized staff login, sign-out and private sync separately. The inspection installer is unsigned. Stable OGD distribution requires a trusted timestamped Windows certificate, reviewed version and verified assets. Keep inspection filenames and distribution channels separate.
+
+## Signing on a trusted Windows machine
+
+The website account, OGD installer license, Private Sheets account and Windows publisher identity have separate purposes. The OGD platform owner creates the first Free workspace at [OGD Admin](https://ogd.lenlu.me/admin) under **Owner tools → Desktop licenses → Lenlu BM**. Check the email shown, enter the business and owner names and choose a new 12–128 character password for Private Sheets. The main Windows shortcut continues to use the website account. Confirm a licensed-device sign-in, reload and sign-out with the approved accounts before signing.
+
+Use a publicly trusted code-signing certificate available under the signing user's **Personal** store. This supports hardware tokens or managed key providers that integrate with Windows SignTool. Keep the private key with its provider. Use the Windows SDK, PowerShell 7, Node 24, Git and Inno Setup 6.
+
+1. Select a successful Windows job from a reviewed commit. Verify the 20 screenshot pairs in `bm-windows-comparison` and the corresponding website checks. Download `bm-windows-signing-input`, compare the ZIP SHA-256 with the Actions artifact digest **before extraction**, then extract into a fresh `staged` folder. Confirm its source revision and check out the same source tree. Only sign an artifact from a trusted build. The inspection installer remains unsigned.
+2. In a trusted shell set `BM_TIMESTAMP_URL` to the certificate provider's RFC 3161 timestamp service and `$thumbprint` to the selected certificate's thumbprint. Run the command below from the repository root. The packaging step checks both services, signs the application, builds the installer, then signs that installer. Both signatures must be valid, timestamped and from the selected publisher.
+3. Transfer only the signed installer and verification metadata to a clean Windows test runner. Supply the expected thumbprint and the signed application digest from the signing host. Run the second command there. Check activation and live sign-in before publishing. Do not rename or promote any inspection artifact.
+
+```powershell
+# Signing host
+./native/installer/package-desktop.ps1 -FromRuntime -Build staged -Certificate $thumbprint -Output out
+
+# Clean GitHub-hosted Windows test runner with the same source, signed setup in out and the digest file in staged
+./native/installer/verify-windows.ps1 -Version '1.0.5' -Publisher $thumbprint -SignedAppHash (Get-Content staged/signed-app.sha256 -Raw).Trim()
+```
+
+PR checks exercise the unsigned installer, reject unsigned release inputs and retain the unsigned runtime for seven days. They have no signing key or permission to publish. A passing inspection job does not attest to the publisher or confirm live credentials.
