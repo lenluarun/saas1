@@ -3,6 +3,17 @@ import { z } from "zod";
 
 // Creation and later edits share exactly the same limits and URL namespace.
 export const pageFields = z.object({
+  sales: z.object({
+    opens: z.string().datetime().nullable(),
+    closes: z.string().datetime().nullable(),
+    limit: z.number().int().min(1).max(20),
+  }).strict().optional(),
+  info: z.object({
+    agenda: z.string().trim().max(2400),
+    access: z.string().trim().max(1200),
+    refunds: z.string().trim().max(1200),
+    contact: z.union([z.literal(""),z.string().trim().email().max(250)]),
+  }).strict().optional(),
   theme: z.enum(["classic", "ocean", "orchid", "forest"]).optional(),
   category: z.string().trim().min(1).max(160),
   description: z.string().max(2400),

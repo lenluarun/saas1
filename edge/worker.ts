@@ -11,7 +11,9 @@ import { app } from "../server/index";
 import { dispatchJobs } from "../server/integrations";
 import { billMaintenance } from "../server/digital";
 
+import type { eventMetadata } from "../shared/eventPage";
 interface Env {
+  ASSETS: Fetcher;
   API: DurableObjectNamespace<Application>;
   MEDIA?: R2Bucket;
   JOBS: Queue;
@@ -124,9 +126,47 @@ const startupDeadlines = new Map([
   ["/api/owner/overview", 18000],
   ["/api/owner/records/staff", 11000],
 ]);
+const escapeMeta=(value:string)=>value.replaceAll("&","&amp;").replaceAll('"',"&quot;")
+  .replaceAll("<","&lt;").replaceAll(">","&gt;");
+
+// Retain the original application shell and its security headers. Metadata is
+// derived only from public listings, without relaying the visitor's credentials.
+async function eventPage(env:Env,url:URL,slug:string){
+  const [shell,details]=await Promise.all([
+    env.ASSETS.fetch(new URL("/",url).href),
+    api(env).fetch(new Request(new URL("/api/portal/event-meta/"+slug,url).href,
+      {signal:AbortSignal.timeout(6000)})).catch(()=>null),
+  ]);
+  const headers=new Headers(shell.headers);
+  headers.set("Cache-Control","no-store");
+  headers.delete("ETag");
+  headers.delete("Content-Length");
+  const page=new Response(shell.body,{headers,status:shell.status});
+  if(!details?.ok){
+    if(details?.status===404)page.headers.set("X-Robots-Tag","noindex");
+    if(details?.body)await details.body.cancel().catch(()=>{});
+    return page;
+  }
+  const meta=await details.json<ReturnType<typeof eventMetadata>>().catch(()=>null);
+  if(!meta?.title||!meta.url||!meta.json)return page;
+  const fields={"og:title":meta.title,"og:type":"website","og:url":meta.url,
+    "og:description":meta.description,...(meta.image?{"og:image":meta.image}:{})};
+  const tags=Object.entries(fields).map(([key,value])=>
+    '<meta property="'+key+'" content="'+escapeMeta(value)+'">').join("");
+  return new HTMLRewriter()
+    .on("title",{element(el){el.setInnerContent(meta.title)}})
+    .on('meta[name="description"]',{element(el){el.setAttribute("content",meta.description)}})
+    .on("head",{element(el){
+      el.append(tags+'<link data-event-head rel="canonical" href="'+escapeMeta(meta.url)+'">'+
+        '<script data-event-head type="application/ld+json">'+meta.json.replaceAll("<","\\u003c")+'</script>',{html:true});
+    }}).transform(page);
+}
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    const listing=/^\/e\/([a-z0-9-]{3,100})\/?$/.exec(url.pathname);
+    if(listing&&request.method==="GET")return eventPage(env,url,listing[1]);
+    if(url.pathname.startsWith("/e/"))return env.ASSETS.fetch(request);
     if (url.pathname === "/native/releases.json" || url.pathname.startsWith("/native/windows/"))
       return nativeFeed(request);
     if (url.pathname.startsWith("/media/")) {

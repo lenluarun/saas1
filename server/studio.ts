@@ -206,6 +206,7 @@ export function eventOffice() {
         id: z.string().max(150),
         published: z.boolean(),
         ...pageFields.shape,
+        pageVersion: z.number().int().nonnegative().optional(),
         details: z
           .object({
             name: small,

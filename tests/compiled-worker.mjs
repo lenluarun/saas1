@@ -29,6 +29,7 @@ const mf = new Miniflare(
           PUBLIC_BASE_URL: "https://example.invalid",
           QR_SECRET: randomBytes(48).toString("hex"),
         },
+        serviceBindings:{ASSETS:async()=>new Response(readFileSync(".cloudflare/output/v1/workers/default/assets/index.html","utf8"),{headers:{"content-type":"text/html"}})},
         queueProducers: { JOBS: "lenlu-bm-jobs" },
         queueConsumers: { "lenlu-bm-jobs": { maxBatchSize: 1 } },
         durableObjects: { API: { className: "Application", useSQLite: true } },
@@ -263,6 +264,18 @@ try {
   console.log(
     "Durable Object readiness, maintenance and programme isolation passed",
   );
+  const eventSlug=(await (await call(programme)).json()).events[0].slug;
+  const eventPage=await call("/e/"+eventSlug);
+  const html=await eventPage.text();
+  assert.equal(eventPage.status,200);
+  assert.match(html,/og:title" content="Public event/);
+  assert.match(html,/application\/ld\+json/);
+  assert.ok(html.includes("https://example.invalid/e/"+eventSlug));
+  assert.ok(!html.includes("tm_session"));
+  const hidden=await call("/e/absent");
+  assert.equal(hidden.headers.get("x-robots-tag"),"noindex");
+  assert.ok(!(await hidden.text()).includes("og:title"));
+  console.log("Event metadata and unpublished listing privacy passed");
   const worker = await mf.getWorker("lenlu-bm");
   const upgrade = (release) =>
     worker.queue("lenlu-bm-jobs", [

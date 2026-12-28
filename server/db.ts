@@ -1,3 +1,4 @@
+import { validateWindow } from "../shared/eventPage";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { MongoClient, type ClientSession, type Document } from "mongodb";
 import { randomUUID, createHash } from "node:crypto";
@@ -651,10 +652,11 @@ export class Query {
       { id, deleted_at: null },
       { $inc: { revision: 1 } },
     );
-    if (rows.length && publicOnly)
-      rows[0].published = !!(
-        await this.find("event_listings", { event_id: id, published: true })
-      ).length;
+    if (rows.length && publicOnly) {
+      const [listing]=await this.find("event_listings",{event_id:id,published:true},{},"sales");
+      rows[0].published=!!listing;
+      rows[0].sales=listing?.sales;
+    }
     return rows;
   }
   async ticket(filter: Document, fields = "") {
@@ -674,15 +676,19 @@ export class Query {
         : []),
     ]);
   }
-  async publish({ id, ...fields }: any) {
+  async publish({ id, pageVersion, ...fields }: any) {
     const [event] = await this.lockEvent(id);
     if (!event) throw Error("Unknown event");
     const [existing] = await this.find(
       "event_listings",
       { event_id: id },
       {},
-      "slug",
+      "slug sales pageVersion",
     );
+    if(pageVersion !== undefined && pageVersion !== (existing?.pageVersion || 0))
+      throw Error("Another editor saved changes. Reopen the listing before saving.");
+    validateWindow(fields.sales || existing?.sales, new Date(event.ends_at));
+    fields.pageVersion=(existing?.pageVersion || 0)+1;
     fields.slug =
       fields.slug ||
       existing?.slug ||
@@ -716,7 +722,7 @@ export class Query {
           },
           {
             $project: projection(
-              "id tenant_id name venue category description cover banner slug theme published starts_at ends_at tiers questions deleted_at",
+              "id tenant_id name venue category description cover banner slug theme info sales pageVersion published starts_at ends_at tiers questions deleted_at",
             ),
           },
           ...inventoryStages(),
@@ -724,14 +730,14 @@ export class Query {
       ),
     );
   }
-  async programme(light = false, choicesOnly = false) {
+  async programme(light = false, choicesOnly = false, target?: {tenant_id:string; id:string}) {
     const disabled = await database()
       .collection("plans")
       .distinct("name", { "features.events": false });
     return withInventory(
       await this.aggregate(
         "events",
-        { deleted_at: null, ends_at: { $gt: new Date() } },
+        { ...target, deleted_at: null, ends_at: { $gt: new Date() } },
         [
           { $sort: { starts_at: 1, name: 1 } },
           this.join("event_listings", "id", "event_id", "listing"),
@@ -793,6 +799,8 @@ export class Query {
               description: "$listing.description",
               slug: "$listing.slug",
               theme: "$listing.theme",
+              sales: "$listing.sales",
+              ...(!light && { info: "$listing.info" }),
               ...(light
                 ? {}
                 : { cover: "$listing.cover", banner: "$listing.banner" }),

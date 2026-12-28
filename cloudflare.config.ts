@@ -19,7 +19,7 @@ export default defineConfig(({ mode, isPreview }) => ({
         compatibilityDate,
         entrypoint: "./edge/worker.ts",
         workersDev: true,
-        assets,
+        assets: {...assets,runWorkerFirst:[...assets.runWorkerFirst,"/e/*"]},
         observability: {
           enabled: true,
           redactQueryString: true,
@@ -29,6 +29,7 @@ export default defineConfig(({ mode, isPreview }) => ({
           Application: workerExports.durableObject({ storage: "sqlite" }),
         },
         env: {
+          ASSETS: bindings.assets(),
           API: bindings.durableObject({
             worker: name,
             exportName: "Application",

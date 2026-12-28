@@ -1,3 +1,4 @@
+import { salesPhase, eventMetadata } from "../shared/eventPage";
 import { upiUri } from "../shared/model";
 import { stageTicket, buyerDelivery } from "./dispatch";
 import { newCode, codeFields, validateAnswers } from "./tickets";
@@ -329,6 +330,20 @@ export function bookingRoutes() {
     const events = await query.programme();
     res.json({ events, demo });
   });
+  r.get("/event-meta/:slug", async (req,res)=>{
+    const slug=req.params.slug;
+    if(!/^[a-z0-9-]{3,100}$/.test(slug)) return res.sendStatus(404);
+    const [row]=await query.find("event_listings",{slug,published:true},{},"tenant_id event_id");
+    if(!row&&!/^[a-z0-9-]+--[a-f0-9]{12}$/.test(slug))return res.sendStatus(404);
+    // Legacy generated links can predate persisted slugs. Always verify the
+    // current listing, tenant, parent plan and end time in the public query.
+    const candidate=row|| (await query.programme(true,true)).find(e=>e.slug===slug);
+    if(!candidate)return res.sendStatus(404);
+    const target={tenant_id:candidate.tenant_id,id:candidate.event_id||candidate.id};
+    const event=(await query.programme(false,false,target)).find(e=>e.slug===slug);
+    if(!event)return res.sendStatus(404);
+    res.json(eventMetadata(event,site()+"/e/"+slug));
+  });
   r.get("/methods/:tenant/:event", async (req, res) => {
     const [listing] = await query.find(
       "event_listings",
@@ -604,6 +619,8 @@ export function bookingRoutes() {
           account: z.string().max(100).optional(),
           method: z.enum(["upi", "gateway"]).default("gateway"),
           quotedPrice: z.number().int().nonnegative().optional(),
+          quotedGroup:z.number().int().positive().optional(),
+          quotedCurrency:z.string().length(3).optional(),
           answers: z.array(z.array(z.string()).max(15)).max(20).optional(),
           names: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
         })
@@ -683,6 +700,13 @@ export function bookingRoutes() {
           throw Error("Booking reference is in use");
         return old;
       }
+      // Existing holds retain their original checkout, price and expiry.
+      const phase=salesPhase(event.sales);
+      if(phase!=="open") throw Error(phase==="scheduled"?"Ticket sales have not opened.":"Ticket sales have closed.");
+      if(v.quantity>(event.sales?.limit ?? 20)) throw Error("Too many passes for one booking.");
+      if((v.quotedGroup!=null&&v.quotedGroup!==tier.group)||
+        (v.quotedCurrency!=null&&v.quotedCurrency!==(tenant.brand.currency||"INR")))
+        throw Error("Pass details changed. Refresh before paying.");
       if (v.quotedPrice != null && v.quotedPrice !== tier.price)
         throw Error("Pass price changed. Refresh before paying.");
       const [used] = await q.capacity(v.event, tier.name, false),

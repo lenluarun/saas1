@@ -133,6 +133,7 @@ test("owner and organizer controls, private agreements, seat contention, bank re
   assert.equal(saved.theme, "ocean");
   assert.equal(saved.slug, page.slug);
   assert.equal(saved.published, false);
+  assert.equal((await call("","portal/event-meta/first-show")).status,404);
   assert.equal(
     (await call(shop, "action/event", { ...action, id: randomUUID() })).status,
     409,
@@ -247,6 +248,23 @@ test("owner and organizer controls, private agreements, seat contention, bank re
     method: "upi",
     quotedPrice: tier.price,
   };
+  const info={agenda:"Welcome at six",access:"East gate",refunds:"Contact support",contact:"help@example.invalid"};
+  const sales={opens:null,closes:null,limit:1};
+  const future=new Date(Date.now()+3600000).toISOString();
+  await ok(shop,"studio/listings",{...listing,info,sales:{...sales,opens:future},pageVersion:2});
+  assert.equal((await call(shop,"studio/listings",{...listing,pageVersion:2})).status,400);
+  const meta=await ok("","portal/event-meta/open-day");
+  assert.equal(JSON.parse(meta.json).name,details.name);
+  assert.match(meta.url,/\/e\/open-day$/);
+  assert.deepEqual((await ok("","portal/programme")).events[0].info,info);
+  const attempt=(extra:object)=>call(buyers[0],"portal/bookings",{...book,id:randomUUID(),...extra});
+  assert.match((await (await attempt({})).json()).error,/not opened/);
+  assert.equal((await call(shop,"studio/listings",{...listing,sales:{...sales,opens:future,closes:future}})).status,400);
+  await ok(shop,"studio/listings",{...listing,sales:{...sales,closes:new Date(Date.now()-1000).toISOString()}});
+  assert.match((await (await attempt({})).json()).error,/closed/);
+  await ok(shop,"studio/listings",{...listing,sales});
+  assert.match((await (await attempt({quantity:2,names:["A","B"]})).json()).error,/Too many/);
+  assert.match((await (await attempt({quotedCurrency:"EUR"})).json()).error,/changed/);
   const outcomes = await Promise.all(
     buyers.map((c) =>
       call(c, "portal/bookings", { ...book, id: randomUUID() }),
