@@ -1,4 +1,59 @@
     // Only compiled for a dedicated test build. No credentials in release code.
+    QString reportTestFolder;
+    // Render the same saved snapshot through the actual reports and export
+    // buttons, first online and then disconnected. No changes go to the server.
+    bool inspectReports(){
+        QFile file("report-fixture.json");
+        if(!file.open(QIODevice::ReadOnly))return false;
+        auto fixture=QJsonDocument::fromJson(file.readAll()).object();
+        if(fixture.isEmpty())return false;
+        auto original=data;
+        for(auto key:fixture.keys())data[key]=fixture.value(key);
+        auto count=[this]{
+            auto staff=teamIndex();
+            int total=0;
+            for(QJsonValue sale:reportSales())if(inReport(sale,staff))++total;
+            return total;
+        };
+        auto press=[this](QString title){
+            for(auto *b:scroll->widget()->findChildren<QPushButton*>())
+                if(b->text()==title&&b->isVisible()){b->click();return true;}
+            return false;
+        };
+        for(int days:{1,-1,7,14,30}){
+            reportDays=days;
+            showPage("receipts");
+            if(count()!=(days==1?3:days==-1?1:4))return false;
+        }
+        reportDays=0;reportFrom=QDate(2026,5,31);reportTo=QDate(2026,6,1);
+        reportStaff="removed";if(count()!=2)return false;
+        reportStaff.clear();reportDept="Front";if(count()!=2)return false;
+        reportDept.clear();reportMethod="Card";if(count()!=2)return false;
+        reportMethod.clear();reportChannel="Web";if(count()!=1)return false;
+        reportChannel.clear();
+        for(bool cached:{false,true}){
+            disconnected=cached;
+            reportTestFolder=cached?"cached":"online";
+            reportTab=1;showPage("receipts");
+            bool sync=false,peak=false;
+            for(auto *label:scroll->widget()->findChildren<QLabel*>()){
+                sync|=label->text().contains(cached?"Offline · Last sync ":"Last sync ");
+                peak|=label->text().contains("Peak 23:00 · Quietest active hour 00:00");
+            }
+            if(!sync||!peak||!press("Overall sales CSV")||!press("Staff CSV")||
+               !press("Hourly CSV")||!press("Payments CSV"))return false;
+            reportTab=0;showPage("receipts");
+            if(!press("Export CSV"))return false;
+            reportTab=2;showPage("receipts");
+            bool entered=false;
+            for(auto *e:scroll->widget()->findChildren<QLineEdit*>())
+                if(e->accessibleName()=="Counted cash (₹)"){e->setText("10.00");entered=true;}
+            if(!entered||!press("Export CSV"))return false;
+        }
+        reportTestFolder.clear();data=original;disconnected=false;
+        reportDays=7;reportTab=1;
+        return true;
+    }
     void startHarness(){
         auto *timer=new QTimer(this);
         int stage=0;
@@ -217,6 +272,7 @@
                     click("Overall sales CSV")&&click("Staff CSV")&&click("Hourly CSV")&&click("Payments CSV");
                 if(!ok)break;
                 grab().save("performance.png");
+                if(!inspectReports()){ok=false;break;}
                 reportDays=-1;showPage("receipts");
                 ok=!click("Staff CSV");
                 reportDays=0;reportFrom=reportTo=reportEnd();reportMethod="Cash";showPage("receipts");

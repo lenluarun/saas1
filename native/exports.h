@@ -1,6 +1,6 @@
     void saveExport(QString name,QString suffix,QByteArray bytes){
 #ifdef BM_INTEGRATION_TEST
-        QDir target(QDir::currentPath());
+        QDir target(QDir::current().filePath(reportTestFolder));
 #elif defined(Q_OS_IOS) || defined(Q_OS_ANDROID)
         QDir target(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+"/Documents");
 #else
@@ -171,7 +171,7 @@
         int count=0;
         for(QJsonValue part:data["lateCreditPayments"].toArray())
             payments[part["method"].toString()]-=part["amount"].toInteger();
-        for(QJsonValue sale:data["sales"].toArray()){
+        for(QJsonValue sale:uniqueBills(data["sales"].toArray())){
             if(businessTime(sale["created_at"].toString()).date()==reportEnd()&&
                !(sale["status"]=="Refunded"&&sale["credits"].toArray().isEmpty())){
                 ++count;
