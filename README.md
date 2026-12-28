@@ -29,6 +29,17 @@ Cloudflare pull request previews serve the static frontend with an isolated hand
 - For connectivity failures, compare the Worker bindings with the intended Atlas cluster, database and stable outbound IPs. Check DNS, TLS, authentication and database permissions. Avoid broadening the access list to the entire internet. Monitor server selection failures, request latency and Atlas connection counts after a cold start, idle period and queue run.
 - Preserve backups and previous deployment versions. See [account recovery](deploy/ACCOUNT-RECOVERY.md) when a verified database has missing staff. Never run fresh setup, a migration or a seed to replace missing accounts.
 
+## Billing workspace
+
+Open **Bill generator** at [/workspace/bills](https://bm.lenlu.me/workspace/bills). Business owners and managers can work within their assigned departments.
+
+- Choose **New quotation**, add line items or use inventory prices, and set a validity date. Print the quotation for review. Record customer acceptance, select terms, then choose **Convert to invoice**. The accepted rates and discounts carry over once. The conversion uses one invoice allowance and leaves inventory unchanged. Use Point of sale to deduct stock.
+- Choose **Payments** on an invoice. Record only money you have confirmed, including a transaction reference for non-cash receipts. The payment date follows India time. The first receipt locks invoice edits and turns off online checkout for that invoice. An active online checkout blocks manual receipts. Merchant UPI links use the remaining amount. External payment destinations are hidden after a receipt. Update any payment links you distributed separately.
+- Use **Receipt** for a printable receipt. **Copy reminder** prepares a draft for review without sending it. Owners can void an incorrect receipt or expense with a reason. A void only corrects the register. Handle any movement of funds separately with the payment provider.
+- **Statements** groups by customer name and address and shows current and overdue amounts. Verify customer identity before sharing. The ageing report, individual statements and cashbook can be printed or exported to CSV.
+- Owners can enter paid expenses under **Expenses** and review payment methods and net cash flow in **Cashbook**. This covers the bill generator and expense register. It excludes POS, ticketing and order sales. Previously paid bills without recorded instalments are counted on their settlement dates. Archived bills remain available in reports.
+- The platform owner can choose billing add-ons under **Feature pricing** and enter a rate for each. Price publication does not change existing contracts or role permissions.
+
 ## Booking and billing portals
 
 | Page | Purpose |

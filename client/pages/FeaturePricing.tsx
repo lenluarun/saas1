@@ -119,6 +119,20 @@ export function FeaturePricing(){
         <section className="bm-box">
           <h3>Optional features</h3>
           <p>Add any extra service. Leave the unit blank for a fixed monthly fee, or name a unit for quantity pricing.</p>
+          <label>Add a billing feature to pricing
+            <select value="" disabled={rates.extras.length>=maxExtras} onChange={e=>{
+              const name=e.target.value;
+              if(!name)return;
+              message("");
+              set({...rates,extras:[...rates.extras,{id:crypto.randomUUID(),name,unit:"",price:0}]});
+            }}>
+              <option value="">Choose a feature</option>
+              {["Quotation management","Instalment receipts","Customer statements","Receivables ageing","Expense tracking","Cashbook reports","Payment reminders","Barcode inventory","Returns and exchanges","GST reporting","Loyalty and store credit","Invoice PDF delivery"]
+                .filter(n=>!rates.extras.some(x=>x.name.trim().toLowerCase()===n.toLowerCase()))
+                .map(name=><option key={name}>{name}</option>)}
+            </select>
+          </label>
+          <p>These options set quote prices only. They leave existing business access unchanged. Review each rate before publishing.</p>
           {rates.extras.map(x=>{
             const update=(patch:Partial<typeof x>)=>set({...rates,extras:rates.extras.map(row=>row.id===x.id?{...row,...patch}:row)});
             return <div key={x.id} className="rate-extra">

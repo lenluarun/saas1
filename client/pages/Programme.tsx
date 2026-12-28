@@ -34,7 +34,9 @@ type Tier = {
   capacity: number;
   group: number;
 };
-type Show = {
+import { eventCover, eventMetadata, salesPhase, type PageOptions } from "../../shared/eventPage";
+import { EventExtras } from "./EventExtras";
+type Show = PageOptions & {
   slug?: string;
   banner?: string;
   theme?: string;
@@ -108,10 +110,7 @@ const eventLink = (e: Show) =>
       encodeURIComponent(e.id);
 const buyerHome = (a: Buyer) =>
   a.role === "business" ? "/business" : "/tickets";
-const cover = (e: Show) =>
-  /^(https:\/\/|data:image\/|\/media\/)/.test(e.cover)
-    ? e.cover
-    : "/programme/" + (e.cover || "hall") + ".jpg";
+const cover = (e:Show)=>eventCover(e.cover);
 export function Nav() {
   const [open, O] = useState(false);
   return (
@@ -143,7 +142,7 @@ export function Nav() {
     </header>
   );
 }
-const bookable = (e: Show) => e.tiers.some((t) => t.available !== 0);
+const bookable = (e: Show) => salesPhase(e.sales)==="open" && e.tiers.some((t) => t.available !== 0);
 function startingPrice(e: Show) {
   const available = e.tiers.filter((t) => t.available !== 0);
   return Math.min(
@@ -231,6 +230,8 @@ function EventList({ events }: { events: Show[] }) {
               <small>
                 {!e.tiers.length
                   ? "Booking closed"
+                  : salesPhase(e.sales)==="scheduled" ? "Sales open soon"
+                  : salesPhase(e.sales)==="closed" ? "Sales closed"
                   : e.tiers.every((t) => t.available === 0)
                     ? "Sold out"
                     : e.tiers.every((t) => t.available != null)
@@ -673,6 +674,7 @@ function Detail({
         .catch(() => {});
   }, [e.tenant_id, e.id, e.acceptsUpi, e.tiers.some((t) => t.price > 0)]);
   useEffect(() => {
+    document.querySelectorAll("[data-event-head]").forEach(node=>node.remove());
     const previousTitle = document.title;
     document.title = e.name + " · " + e.organizer + " | Lenlu BM";
     const link = document.createElement("link");
@@ -689,37 +691,7 @@ function Detail({
     if (!original) document.head.append(meta);
     const eventData = document.createElement("script");
     eventData.type = "application/ld+json";
-    const image = e.banner || cover(e);
-    let publicImage: string | undefined;
-    try {
-      if (!image.startsWith("data:"))
-        publicImage = new URL(image, location.origin).href;
-    } catch {
-      /* A legacy image must not block checkout. */
-    }
-    eventData.textContent = JSON.stringify({
-      "@context": "https://schema.org",
-      "@type": "Event",
-      name: e.name,
-      url: link.href,
-      description: e.description || meta.content,
-      startDate: e.starts_at,
-      endDate: e.ends_at,
-      location: { "@type": "Place", name: e.venue },
-      organizer: { "@type": "Organization", name: e.organizer },
-      image: publicImage,
-      offers: e.tiers.map((t) => ({
-        "@type": "Offer",
-        name: t.name,
-        price: t.price / 100,
-        priceCurrency: e.currency,
-        url: link.href,
-        availability:
-          t.available == null
-            ? undefined
-            : "https://schema.org/" + (t.available ? "InStock" : "SoldOut"),
-      })),
-    }).replaceAll("<", "\\u003c");
+    eventData.textContent = eventMetadata(e,link.href).json;
     document.head.append(eventData);
     return () => {
       link.remove();
@@ -729,8 +701,17 @@ function Detail({
       else meta.remove();
     };
   }, [e]);
+  const [now,setNow]=useState(()=>Date.now());
+  useEffect(()=>{
+    setNow(Date.now());
+    if(!e.sales?.opens&&!e.sales?.closes)return;
+    const timer=setInterval(()=>setNow(Date.now()),5000);
+    return ()=>clearInterval(timer);
+  },[e.sales?.opens,e.sales?.closes]);
+  const phase=salesPhase(e.sales,now);
+  const limit=Math.min(e.sales?.limit??20,tier.available??20);
   async function book() {
-    if (!account || busy || qty > (tier.available ?? 20)) return;
+    if (!account || busy || phase!=="open" || qty > limit) return;
     B(true);
     E("");
     const key = ["reserve", account.id, e.tenant_id, e.id, tier.name, qty].join(
@@ -747,6 +728,8 @@ function Detail({
         quantity: qty,
         method: tier.price && e.acceptsUpi ? method : "gateway",
         quotedPrice: tier.price,
+        quotedGroup: tier.group,
+        quotedCurrency: e.currency,
         answers: Array.from({ length: qty }, (_, i) => answers[i] || []),
         names: Array.from(
           { length: qty },
@@ -803,6 +786,7 @@ function Detail({
             </span>
             <span>Hosted by {e.organizer}</span>
           </div>
+          <EventExtras event={e} href={eventLink(e)}/>
           <img
             className="detailphoto"
             src={cover(e)}
@@ -828,7 +812,10 @@ function Detail({
               </div>
             ))}
           </div>
-          {account ? (
+          {phase==="scheduled"?<p role="status">Sales open {new Date(e.sales!.opens!).toLocaleString()}</p>:
+            phase==="closed"?<p role="status">Ticket sales have closed.</p>:
+            !bookable(e)?<p role="status">All passes are currently held or sold. Availability updates automatically.</p>:
+            account ? (
             <form
               onSubmit={(ev) => {
                 ev.preventDefault();
@@ -861,12 +848,13 @@ function Detail({
                   <input
                     type="number"
                     min={1}
-                    max={Math.min(20, tier.available ?? 20)}
+                    max={limit}
                     value={qty}
                     onChange={(v) => Q(Number(v.target.value))}
                   />
                 </label>
               }
+              {e.sales && <small>Up to {e.sales.limit} passes per booking{e.sales.closes?" · Sales close "+new Date(e.sales.closes).toLocaleString():""}</small>}
               {Array.from(
                 { length: Math.min(20, Math.max(0, qty)) },
                 (_, i) => (
@@ -934,8 +922,7 @@ function Detail({
                   busy ||
                   (tier.price > 0 && !e.acceptsUpi && gateway === false) ||
                   qty < 1 ||
-                  qty > (tier.available ?? 20) ||
-                  qty > 20 ||
+                  qty > limit ||
                   !Number.isInteger(qty)
                 }
                 type="submit"
@@ -1610,7 +1597,7 @@ export function Programme() {
               <a href="/#programme">Return to the programme</a>
             </section>
           ) : event ? (
-            <Detail event={event} account={account} onAuth={load} demo={demo} />
+            <Detail key={event.id+"/"+(account?.id||"")} event={event} account={account} onAuth={load} demo={demo} />
           ) : (
             <div className="press-empty">
               <h2>Event unavailable</h2>

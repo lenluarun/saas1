@@ -16,11 +16,11 @@
         }catch(const std::exception &){return {};}
     }
     void showCode(QBoxLayout *box,QString value,QString title){
-        auto small=codeImage(value,qBound(168,width()-110,280));
-        if(small.isNull()){label(box,"QR code unavailable.");return;}
+        auto previewImage=codeImage(value,qBound(168,width()-110,280));
+        if(previewImage.isNull()){label(box,"QR code unavailable.");return;}
         auto *view=new QLabel;
         view->setAlignment(Qt::AlignCenter);view->setAccessibleName("QR code");
-        view->setPixmap(QPixmap::fromImage(small));box->addWidget(view);
+        view->setPixmap(QPixmap::fromImage(previewImage));box->addWidget(view);
         button(box,"Save QR code",[=]{
             auto large=codeImage(value,1024);
             QByteArray png;QBuffer file(&png);
