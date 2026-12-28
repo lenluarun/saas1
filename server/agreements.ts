@@ -73,7 +73,8 @@ export function agreements() {
       .object({
         id: z.string().uuid().optional(),
         version: z.number().int().nonnegative(),
-        action: z.enum(["save", "share", "accept", "archive", "delete"]),
+        action: z.enum(["save", "share", "accept", "archive", "delete", "request", "revise"]),
+        reason: z.string().trim().min(3).max(1200).optional(),
         title: z.string().trim().min(1).max(160).optional(),
         text: z.string().trim().max(30000).optional(),
         pdf: z
@@ -94,6 +95,7 @@ export function agreements() {
         throw Error("Choose a PDF up to 1 MB");
     }
     const id = v.id || randomUUID();
+    const revision = randomUUID();
     await transaction(tenant.id, async (q) => {
       const [prev] = await q.find("agreements", { id, version: v.version });
       if (v.id && !prev) throw Error("Refresh to see the latest version");
@@ -116,7 +118,23 @@ export function agreements() {
       } else {
         if (!prev || prev.state === "deleted" || prev.state === "archived")
           throw Error("Agreement unavailable");
-        if (v.action === "accept") {
+        if (v.action === "request") {
+          if (prev.author === actor || prev.state !== "shared" || !v.reason)
+            throw Error("The receiving party must explain the requested changes");
+          Object.assign(change, { state: "revision_requested", feedback: v.reason });
+        } else if (v.action === "revise") {
+          if (prev.author !== actor || prev.state !== "revision_requested")
+            throw Error("Only the original author can prepare the revision");
+          change.state = "archived";
+          await q.insert("agreements", {
+            tenant_id: tenant.id, id: revision, replaces: id,
+            created_at: now, updated_at: now, version: 1, state: "draft",
+            author: actor, title: prev.title, text: prev.text, pdf: prev.pdf || null,
+            hasPdf: !!prev.pdf, requestedChanges: prev.feedback,
+            history: [{ version: 1, state: "draft", party: actor, at: now }],
+          });
+          await audit(q, tenant.id, user.id, "agreement.draft", revision);
+        } else if (v.action === "accept") {
           if (prev.author === actor || prev.state !== "shared")
             throw Error("Only the other party can accept");
           Object.assign(change, {
@@ -166,7 +184,7 @@ export function agreements() {
         });
       await audit(q, tenant.id, user.id, "agreement." + v.action, id);
     });
-    res.json({ id });
+    res.json({ id: v.action === "revise" ? revision : id });
   });
   return r;
 }

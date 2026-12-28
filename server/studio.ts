@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { transaction, audit } from "./db";
 import { allow, perform, tiers } from "./operations";
 import { checkPassword } from "./crypto";
-import { limited } from "./security";
+import { limited, verifyFactor } from "./security";
 import { query } from "./db";
 import { settleBooking, reconcileBooking } from "./bookings";
 import { notify, notifyProgramme } from "./live";
@@ -286,7 +286,7 @@ export function eventOffice() {
       actor.support
     )
       throw Error("Permission denied");
-    const { enabled, vpa, password } = z
+    const { enabled, vpa, password, code } = z
       .object({
         enabled: z.boolean(),
         vpa: z
@@ -296,6 +296,7 @@ export function eventOffice() {
           .max(150)
           .regex(/^$|^[a-z0-9._-]{2,}@[a-z0-9.-]{2,}$/),
         password: z.string().max(128),
+        code: z.string().trim().max(12).default(""),
       })
       .parse(req.body);
     if (enabled && !vpa) throw Error("Enter the organizer’s UPI ID");
@@ -307,6 +308,7 @@ export function eventOffice() {
     });
     if (!staff || !(await checkPassword(password, staff.password)))
       throw Error("Check your password");
+    if (!(await verifyFactor(staff, code))) throw Error("Enter a fresh authenticator code");
     await transaction(null, async (q) => {
       await q.change(
         "tenants",
@@ -332,12 +334,13 @@ export function eventOffice() {
       user.support
     )
       throw Error("Permission denied");
-    const { id, decision, amount, reference, note } = z
+    const { id, decision, amount, reference, note, checkout } = z
       .object({
         id: z.string().uuid(),
         decision: z.enum(["approve", "reject", "check"]),
         amount: z.number().int().optional(),
         reference: z.string().optional(),
+        checkout: z.string().trim().max(255).regex(/^cs_[A-Za-z0-9_]+$/).optional(),
         note: z.string().trim().max(200).default(""),
       })
       .parse(req.body);
@@ -349,7 +352,10 @@ export function eventOffice() {
         state: "reserved",
       });
       if (!b) throw Error("Checkout unavailable");
-      await reconcileBooking(b);
+      await reconcileBooking(b, checkout);
+      if (checkout) await transaction(tenant.id, async q => {
+        await audit(q, tenant.id, user.id, "stripe.reconcile", id);
+      });
     } else
       await transaction(tenant.id, async (q) => {
         const [b] = await q.find("bookings", { id, provider: "upi" });
@@ -472,6 +478,20 @@ export function eventOffice() {
     notifyProgramme();
     void notify(tenant.id);
     res.json({ ok: true });
+  });
+  r.get("/reconciliation", async (req, res) => {
+    const { tenant, user } = res.locals;
+    if (user.role !== "owner" || (user.department || "all") !== "all" || user.support)
+      throw Error("Permission denied");
+    const filters = z.object({
+      page: z.coerce.number().int().min(0).max(1000000).default(0),
+      status: z.enum(["","review","reserved","paid","rejected","expired"]).default(""),
+      provider: z.enum(["","stripe","upi","free"]).default(""),
+      event: z.string().max(120).default(""),
+      search: z.string().trim().max(80).default(""),
+    }).parse(req.query);
+    const rows = await transaction(tenant.id, q => q.bookingReport(filters));
+    res.json({ rows: rows.slice(0,40), hasMore: rows.length > 40 });
   });
   r.get("/bookings", async (_req, res) => {
     const { user, tenant } = res.locals;

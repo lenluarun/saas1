@@ -1,7 +1,7 @@
 import { TicketFields } from "../TicketForm";
 import { ticketNumber, type Question } from "../../shared/tickets";
 import { Publisher } from "../Publisher";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import {
   ArrowUpRight,
   ArrowDown,
@@ -1057,14 +1057,17 @@ function Wallet({
     ),
     [loading, L] = useState(true),
     [share, Share] = useState({ ticket: "", url: "" });
+  const requestId = useRef(0), [sessionNotice, message] = useState("");
   const refresh = async () => {
+    if (!account || document.hidden) return;
+    const current = ++requestId.current;
     try {
-      if (!account) return;
-      V(
-        await api("/portal/bookings?account=" + encodeURIComponent(account.id)),
-      );
+      const next = await api("/portal/bookings?account=" + encodeURIComponent(account.id));
+      if (current !== requestId.current) return;
+      V(next);
       E("");
     } catch (e) {
+      if (current !== requestId.current) return;
       if ((e as { status?: number }).status === 401) {
         V([]);
         Share({ ticket: "", url: "" });
@@ -1072,14 +1075,22 @@ function Wallet({
       }
       E((e as Error).message);
     } finally {
-      L(false);
+      if (current === requestId.current) L(false);
     }
   };
   useEffect(() => {
+    V([]); Share({ticket:"",url:""}); message("");
     if (!account || account.role !== role) return;
     refresh();
     const timer = setInterval(refresh, 7000);
-    return () => clearInterval(timer);
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("pageshow", refresh);
+    return () => {
+      requestId.current++;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("pageshow", refresh);
+    };
   }, [account?.id, role]);
   const business = role === "business",
     title = business ? "BUSINESS DESK" : "MY TICKETS";
@@ -1120,13 +1131,24 @@ function Wallet({
         <button
           className="presslink"
           onClick={async () => {
-            await api("/portal/logout", {});
-            reload();
+            try {
+              await api("/portal/logout", {});
+              requestId.current++;
+              V([]); Share({ticket:"",url:""}); reload();
+            } catch (err: any) { message(err.message); }
           }}
         >
           Sign out <LogOut size={14} />
         </button>
       </div>
+      <button className="presslink" onClick={async () => {
+        if (!confirm("Sign out of this ticket account on all other devices?")) return;
+        try {
+          const result = await api("/portal/logout-others", {account:account.id});
+          message("Other sessions ended · " + result.count);
+        } catch (err: any) { message(err.message); }
+      }}>End other sessions</button>
+      {sessionNotice && <p role="status">{sessionNotice}</p>}
       <div className="walletstats">
         <div>
           <small>{business ? "Team bookings" : "Bookings"}</small>

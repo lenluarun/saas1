@@ -228,6 +228,19 @@ test("owner and organizer controls, private agreements, seat contention, bank re
     organizerCopy.history.map((e: any) => e.state),
     ["shared", "accepted"],
   );
+  const revisionSource = await ok(shop, "agreements", agreement);
+  await ok(shop, "agreements", {...revisionSource, action:"share",version:1});
+  const request = {...revisionSource,action:"request",version:2,reason:"Extend booking deadlines"};
+  assert.equal((await call(shop,"agreements",request)).status,400);
+  await ok(admin,base+"agreements",request);
+  assert.equal((await call(admin,base+"agreements",{...revisionSource,action:"accept",version:3})).status,400);
+  const revised = await ok(shop,"agreements",{...revisionSource,version:3,action:"revise"});
+  const copy = await ok(shop,"agreements/"+revised.id);
+  assert.equal(copy.requestedChanges, request.reason);
+  assert.equal(copy.replaces,revisionSource.id);
+  assert.equal(copy.hasPdf,true);
+  assert.equal((await call(admin,base+"agreements/"+revised.id+"?pdf=1")).status,404);
+  assert.equal((await ok(admin,base+"agreements/"+revisionSource.id)).state,"archived");
   const buyer = async (name: string) => {
     const r = await call("", "portal/auth", {
       mode: "register",
@@ -240,6 +253,15 @@ test("owner and organizer controls, private agreements, seat contention, bank re
     return r.headers.get("set-cookie")!.split(";")[0];
   };
   const buyers = await Promise.all([buyer("amy"), buyer("sam")]);
+  const otherDevice = await call("", "portal/auth", {
+    mode:"login",role:"attendee",email:"amy@example.invalid",password,
+  });
+  const extraCookie = otherDevice.headers.get("set-cookie")!.split(";")[0];
+  const amy = (await ok(buyers[0],"portal/account")).account;
+  assert.equal((await call(buyers[0],"portal/logout-others",{account:randomUUID()})).status,401);
+  assert.equal((await ok(buyers[0],"portal/logout-others",{account:amy.id})).count,1);
+  assert.equal((await call(extraCookie,"portal/bookings")).status,401);
+  assert.equal((await ok(buyers[0],"portal/account")).account.id,amy.id);
   const book = {
     tenant,
     event,
@@ -298,6 +320,13 @@ test("owner and organizer controls, private agreements, seat contention, bank re
   );
   await ok(customer, "portal/upi-reference", ref);
   assert.equal(await db.collection("tickets").countDocuments(), 0);
+  const reviewPage = await ok(admin, base+"reconciliation?provider=upi&status=review&search=12345678");
+  assert.equal(reviewPage.rows[0].id, booking.id);
+  assert.equal(reviewPage.hasMore,false);
+  assert.equal((await ok(shop,"studio/reconciliation?search=.%2A")).rows.length,0);
+  assert.equal((await ok(shop,"studio/reconciliation?page=1")).rows.length,0);
+  assert.equal((await call(shop,"studio/reconciliation?page=-1")).status,400);
+  assert.equal((await ok(admin, "studio/reconciliation")).rows.length,0);
   const review = { ...ref, amount: tier.price, decision: "approve" };
   assert.equal(
     (await call(shop, "studio/review", { ...review, amount: 1 })).status,

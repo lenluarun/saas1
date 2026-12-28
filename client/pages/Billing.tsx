@@ -2,7 +2,7 @@ import {
   Agreements,
   ListingEditor,
   type Listing,
-  Review,
+  PaymentRegister,
   UpiSettings,
 } from "./Platform";
 import { Share } from "./Share";
@@ -556,7 +556,7 @@ export function BookingOffice() {
     try {
       const [a, b] = await Promise.all([
         api("/studio/listings"),
-        api("/studio/bookings"),
+        fullOwner ? Promise.resolve([]) : api("/studio/bookings"),
       ]);
       L(a);
       O(b);
@@ -644,7 +644,7 @@ export function BookingOffice() {
         ))}
         {!list.length && <Empty>Create an event to publish a listing.</Empty>}
       </section>
-      <section className="card mt">
+      {fullOwner ? <PaymentRegister base="/studio" events={list} done={load}/> : <section className="card mt">
         <CardHead
           title="Website bookings"
           sub="A verified payment issues the passes and invoice automatically."
@@ -673,9 +673,7 @@ export function BookingOffice() {
                     </td>
                     <td>
                       {r.provider} · {r.state}
-                      {fullOwner && (
-                        <Review row={r} base="/studio" done={load} />
-                      )}
+
                     </td>
                     <td>{format(r.total, r.currency)}</td>
                   </tr>
@@ -689,7 +687,7 @@ export function BookingOffice() {
             Website bookings will appear here.
           </Empty>
         )}
-      </section>
+      </section>}
     </>
   );
 }
