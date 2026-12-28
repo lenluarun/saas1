@@ -1160,3 +1160,12 @@
   background: var(--ink);
   color: var(--paper);
 }
+
+.event-guide{margin:20px 0;overflow-wrap:anywhere}
+.guide-tools{display:flex;flex-wrap:wrap;gap:10px}
+.guide-tools button{display:inline-flex;align-items:center;gap:8px;padding:11px 15px;border:1.5px solid;font-size:14px;font-weight:700;background:transparent;color:inherit}
+.guide-tools button:hover,.guide-tools button:focus-visible{background:var(--yellow);color:#161712}
+.event-guide section{padding:18px 0;border-bottom:1px solid #8888}
+.event-guide h3{font:800 26px/1.1 "Barlow Condensed",sans-serif;text-transform:uppercase;margin:0}
+.event-guide p{white-space:pre-wrap;line-height:1.6;margin:8px 0 0}
+.event-guide a{text-decoration:underline}

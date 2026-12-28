@@ -34,7 +34,8 @@ type Tier = {
   held?: number;
   available?: number;
 };
-export type Listing = {
+import type { PageOptions } from "../../shared/eventPage";
+export type Listing = PageOptions & {
   id: string;
   name: string;
   venue: string;
@@ -94,6 +95,7 @@ export function ListingEditor({
   );
   const [category, setCategory] = useState(r?.category || "Events");
   const [description, setDescription] = useState(r?.description || "");
+  const [info,showInfo]=useState(r?.info||{agenda:"",access:"",refunds:"",contact:""});
   const [theme, setTheme] = useState(r?.theme || "classic");
   const [poster, P] = useState(r?.cover || "hall"),
     [banner, H] = useState(r?.banner || "");
@@ -130,6 +132,12 @@ export function ListingEditor({
           const page = {
             category,
             description,
+            info,
+            sales:{
+              opens:f.get("salesOpen")?new Date(String(f.get("salesOpen"))).toISOString():null,
+              closes:f.get("salesClose")?new Date(String(f.get("salesClose"))).toISOString():null,
+              limit:Number(f.get("passLimit")),
+            },
             theme,
             cover: poster,
             banner,
@@ -139,6 +147,7 @@ export function ListingEditor({
             await api(base + "/listings", {
               ...page,
               id: r.id,
+              pageVersion:r.pageVersion||0,
               published: publish,
               details,
             });
@@ -250,6 +259,28 @@ export function ListingEditor({
           onChange={(e) => setDescription(e.target.value)}
         />
       </label>
+      <details className="event-options">
+        <summary>Visitor information</summary>
+        <p>Only completed sections appear on your public event page.</p>
+        <label>Schedule and highlights<textarea name="agenda" rows={4} maxLength={2400}
+          value={info.agenda} onChange={e=>showInfo({...info,agenda:e.target.value})}/></label>
+        <label>Getting there and accessibility<textarea rows={3} maxLength={1200}
+          value={info.access} onChange={e=>showInfo({...info,access:e.target.value})}/></label>
+        <label>Cancellation and refund policy<textarea rows={3} maxLength={1200}
+          value={info.refunds} onChange={e=>showInfo({...info,refunds:e.target.value})}/></label>
+        <label>Public help email<input type="email" maxLength={250}
+          value={info.contact} onChange={e=>showInfo({...info,contact:e.target.value})}/></label>
+      </details>
+      <details className="event-options">
+        <summary>Online sales dates and booking limit</summary>
+        <p>Times use this device’s time zone. Blank dates allow sales from publication until the event ends.</p>
+        <label>Sales open<input type="datetime-local" step="1" name="salesOpen"
+          defaultValue={r?.sales?.opens?local(r.sales.opens):""}/></label>
+        <label>Sales close<input type="datetime-local" step="1" name="salesClose"
+          defaultValue={r?.sales?.closes?local(r.sales.closes):""}/></label>
+        <label>Maximum passes per booking<input type="number" min="1" max="20" step="1" required
+          name="passLimit" defaultValue={r?.sales?.limit??20}/></label>
+      </details>
       <label>
         Page theme
         <select
@@ -341,6 +372,8 @@ export function ListingEditor({
             <span>{category}</span>
             <h3>{name || "Event name"}</h3>
             <p>{description}</p>
+            {Object.values(info).filter(Boolean).map((value,i)=>
+              <p key={i} style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{value}</p>)}
             <strong>{venue}</strong>
             {start && (
               <small>

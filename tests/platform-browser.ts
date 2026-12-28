@@ -73,6 +73,11 @@ try {
   await owner.reload();
   await owner.getByRole("button", { name: "Edit listing" }).click();
   await owner.locator('input[name="slug"]').fill("open-studio");
+  await owner.getByText("Visitor information",{exact:true}).click();
+  await owner.getByLabel("Schedule and highlights").fill("Doors open at noon");
+  await owner.getByLabel("Public help email").fill("help@example.invalid");
+  await owner.getByText("Online sales dates and booking limit",{exact:true}).click();
+  await owner.getByLabel("Maximum passes per booking").fill("2");
   await owner.getByLabel("Publish on the booking website").check();
   await owner.getByRole("button", { name: "Save listing" }).click();
   await owner.getByText(/Published · Garden Hall/).waitFor();
@@ -122,6 +127,11 @@ try {
   await buyer.locator(".eventrow").click();
   await buyer.waitForURL("**/e/open-studio");
   await buyer.getByText("4 left", { exact: true }).waitFor();
+  await buyer.getByText("Doors open at noon",{exact:true}).waitFor();
+  assert.equal(await buyer.getByLabel("Number of passes").getAttribute("max"),"2");
+  const calendar=buyer.waitForEvent("download");
+  await buyer.getByRole("button",{name:"Add to calendar"}).click();
+  assert.equal((await calendar).suggestedFilename(),"open-studio.ics");
   assert.equal(await buyer.locator('meta[name="description"]').count(), 1);
   const structured = JSON.parse(
     (await buyer.locator('script[type="application/ld+json"]').textContent())!,
