@@ -270,6 +270,63 @@ class Workspace final : public QWidget {
         auto *v=new QVBoxLayout(panel);v->setContentsMargins(16,16,16,16);v->setSpacing(10);
         parent->addWidget(panel);if(!title.isEmpty())label(v,title,"brand");return v;
     }
+#ifndef BM_LOCAL_STAGE
+    void resetWorkspacePassword(QString address, bool enterCode=false) {
+        auto *box=reset(true);
+        auto *heading=label(box,"Reset password","title");
+        if(width()<500)heading->setStyleSheet("font-size:32px");
+        label(box,"Lenlu BM · Private workspace","muted");
+        if(!enterCode){
+            label(box,"Enter your business email. If the account is eligible, OGD will send an eight-digit code.","muted");
+            auto *email=field(box,"Business email",address);
+            email->setInputMethodHints(Qt::ImhEmailCharactersOnly);
+            auto *send=button(box,"Send reset code",[=]{
+                const auto to=email->text().trimmed();
+                if(!to.contains('@')){notice("Enter your business email.");return;}
+                api("/native/auth/forgot",{{"email",to}},[this,to](QJsonValue result){
+                    if(result["ok"]!=true){notice("Reset service unavailable. Please try later.");return;}
+                    resetWorkspacePassword(to,true);
+                });
+            },"primary");
+            connect(email,&QLineEdit::returnPressed,send,&QPushButton::click);
+            button(box,"I already have a code",[=]{
+                const auto to=email->text().trimmed();
+                if(!to.contains('@')){notice("Enter the email used to request the code.");return;}
+                resetWorkspacePassword(to,true);
+            },"flat");
+        }else{
+            label(box,"Check your inbox for a code from OGD. Use the latest code within 10 minutes.","muted");
+            auto *accountEmail=field(box,"Business email",address);
+            accountEmail->setReadOnly(true);
+            auto *code=field(box,"Eight-digit reset code");
+            code->setInputMethodHints(Qt::ImhDigitsOnly|Qt::ImhSensitiveData);
+            code->setMaxLength(8);
+            code->setValidator(new QRegularExpressionValidator(QRegularExpression("[0-9]{0,8}"),code));
+            auto *next=field(box,"New password · 12+ characters");
+            auto *confirm=field(box,"Confirm new password");
+            for(auto *input:{next,confirm}){
+                input->setEchoMode(QLineEdit::Password);
+                input->setMaxLength(128);
+            }
+            auto *save=button(box,"Save new password",[=]{
+                if(code->text().size()!=8){notice("Enter the eight-digit reset code.");return;}
+                if(next->text().size()<12){notice("Use at least 12 characters.");return;}
+                if(next->text()!=confirm->text()){notice("Passwords do not match.");return;}
+                Obj payload{{"email",address},{"code",code->text()},{"password",next->text()}};
+                next->clear();confirm->clear();code->clear();
+                api("/native/auth/reset",payload,[this](QJsonValue result){
+                    if(result["ok"]!=true){notice("Reset could not be confirmed. Try signing in.");return;}
+                    signedOut("Password updated. Sign in with your new password.");
+                });
+            },"primary");
+            connect(confirm,&QLineEdit::returnPressed,save,&QPushButton::click);
+            button(box,"Change email or request a new code",[=]{resetWorkspacePassword(address);},"flat");
+        }
+        button(box,"Back to sign-in",[this]{login();notice({});},"flat");
+        scroll->setWidget(shell->parentWidget());
+        notice({});
+    }
+#endif
     void login() {
         auto *box=reset(true);
         bool expired=!renewEmail.isEmpty();
@@ -324,8 +381,8 @@ class Workspace final : public QWidget {
         code->setMaxLength(32);code->setEchoMode(QLineEdit::Password);
 #ifndef BM_LOCAL_STAGE
         button(box,"Forgot password?",[=]{
-            if(email->text().isEmpty()){notice("Enter your email first.");return;}
-            api("/auth/forgot",{{"email",email->text().trimmed()}},[this](QJsonValue){notice("Check your email for reset instructions.");});
+            pw->clear();code->clear();
+            resetWorkspacePassword(email->text().trimmed());
         },"flat");
 #endif
         QFile file(":/terms.txt");
@@ -358,7 +415,7 @@ class Workspace final : public QWidget {
                 else notice("This server needs the OGD workspace update.");
             },false,[this](int status,QString code){
                 if(status==409 && code=="BM_SETUP_REQUIRED"){
-                    notice("The OGD owner must create the first BM workspace in Owner tools → Desktop licenses → Lenlu BM. Your credentials were not sent.");
+                    notice("Ask the OGD owner to create the first BM workspace. Your credentials were not sent.");
                     return;
                 }
 #ifdef BM_LOCAL_STAGE

@@ -38,6 +38,8 @@ const key = (purpose: string) =>
 // keeps this device journal key independent of ticket and receipt secrets.
 export const journalKey = (tenant: string, actor: string) =>
   key("native-journal/v1/" + JSON.stringify([tenant, actor])).toString("hex");
+export const resetCodeHash = (email: string, code: string) =>
+  createHmac("sha256", key("native-reset/v1")).update(JSON.stringify([email, code])).digest("hex");
 export const digest = (s: string) =>
   createHash("sha256").update(s).digest("hex");
 export type Pass = {

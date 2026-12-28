@@ -14,7 +14,7 @@ export async function checkReleaseReady(request = fetch) {
     signal: AbortSignal.timeout(15000),
   });
   if (response.status === 409)
-    throw new Error("The OGD owner must create the first BM workspace in Owner tools → Desktop licenses → Lenlu BM before publishing.");
+    throw new Error("The OGD owner must create the first BM workspace before publishing.");
   if (response.status !== 200)
     throw new Error("Native sign-in unavailable (HTTP " + response.status + "). Check the workspace directory before publishing.");
   const status = await response.json();

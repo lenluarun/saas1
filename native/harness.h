@@ -12,6 +12,28 @@
                 if(e->accessibleName()==name){e->setText(value);return true;}
             return false;
         };
+        if(qEnvironmentVariableIsSet("BM_TEST_RESET_FORM")){
+            connect(timer,&QTimer::timeout,this,[=]()mutable{
+                if(waiting)return;
+                bool ok=false;
+                switch(stage++){
+                case 0: resize(375,740);ok=click("Forgot password?");break;
+                case 1: grab().save("request.png");
+                        ok=entry("Business email","owner@example.invalid")&&click("Send reset code");break;
+                case 2: grab().save("code.png");
+                        ok=entry("Eight-digit reset code","01234567")&&entry("New password · 12+ characters","Test-only-1234")
+                           &&entry("Confirm new password","not-a-match")&&click("Save new password");break;
+                case 3: ok=message->text().contains("do not match")&&entry("Confirm new password","Test-only-1234")
+                           &&click("Save new password");break;
+                case 4: ok=message->text().startsWith("Password updated.")&&entry("Email","owner@example.invalid");
+                        if(ok)QCoreApplication::exit(0);break;
+                }
+                if(!ok){qWarning()<<"Reset form failed at step"<<stage-1;QCoreApplication::exit(1);}
+            });
+            timer->start(250);
+            QTimer::singleShot(30000,this,[]{QCoreApplication::exit(2);});
+            return;
+        }
         auto preview=[=](QString button,QString name,QString expected){
             if(!click(button))return false;
             auto dialogs=findChildren<QDialog*>("paperPreview");

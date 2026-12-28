@@ -1,5 +1,21 @@
 # Lenlu BM workspace
 
+## Private sign-in and password recovery
+
+This local candidate uses the BM private directory for authentication. The Windows website view, OGD desktop activation and private workspace each have a separate account context. Use **Lenlu BM (Private Sheets)** for this flow. The local simulator keeps its own launcher and test password.
+
+1. Enter the business email and password. If two-factor authentication is on, include the authenticator or recovery code. A first-workspace setup message requires the platform owner. Changing a website password cannot create a workspace.
+2. In the private app, select **Forgot password?** and confirm the business email. An eligible user receives an eight-digit code from OGD. Select **I already have a code** to return to the form after reopening the app.
+3. Enter the latest code within ten minutes. Enter and confirm a new password of 12 to 128 characters. Sign in again with the new password and any required authentication factor. Existing online staff sessions are revoked. Offline devices must reconnect to learn of the change.
+
+The native API uses `POST /api/native/auth/forgot` and `POST /api/native/auth/reset` with the native client header. The existing app paths under `/api/auth` use the same private service when that header is present. BM calls the named OGD mail service privately. No direct SMTP or public mail endpoint is used for private reset. Requests give the same acknowledgement for missing, ineligible and eligible addresses. Check the service and spam folder before repeating a request.
+
+### Local verification
+
+Use a disposable replica set and synthetic identities. Run `node --import tsx --test tests/native-directory.test.ts tests/native-first-owner.test.ts tests/native-reset.test.ts`. Build a Qt integration test target with `BM_INTEGRATION_TEST=ON`, then run `node tests/native-reset-form.mjs <test-executable> <isolated-output-directory>`. The test-only fixture uses loopback and no live delivery.
+
+To verify both compiled services locally, place OGD in a sibling checkout named `ogd` and produce its dry-run Worker bundle in `build/worker`. Run `npm run edge:build` in BM and use `node tests/compiled-worker.mjs --ogd-reset` with an isolated rs0 replica on port 27017. The test intercepts delivery, checks both passwords independently and discards the synthetic data after the run. Keep the OGD mail configuration on OGD.
+
 Native business records belong to the owner's paired workspace. Authentication and entitlements use a separate control directory. Employees sign in with their business accounts. They do not need the owner's pairing key. The local test uses the same connector code with simulated spreadsheet services.
 
 ## Run the local simulator

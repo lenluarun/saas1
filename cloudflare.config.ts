@@ -36,6 +36,9 @@ export default defineConfig(({ mode, isPreview }) => ({
           ...(process.env.ENABLE_R2 === "1"
             ? { MEDIA: bindings.r2({ name: "lenlu-bm-media" }) }
             : {}),
+          ...(mode !== "localtest" ? {
+            OGD_RESET_MAIL: bindings.worker({worker: "ogd", exportName: "BmResetMail"}),
+          } : {}),
           JOBS: bindings.queue({ name: "lenlu-bm-jobs" }),
           NODE_ENV: bindings.text(
             mode === "localtest" ? "development" : "production",

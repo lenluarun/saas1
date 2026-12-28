@@ -1,6 +1,13 @@
 # Lenlu BM pending work
 
-**Checkpoint · 26 December 2026 · Production build inspection · Publication blocked**
+**28 December 2026 · Local login and reset candidate · Live enrollment pending approval**
+
+- [x] Rechecked the native handshake without credentials. HTTP 409 with BM_SETUP_REQUIRED supersedes the earlier HTTP 503. The first private business is missing.
+- [x] Tested separate app login, OGD-only recovery, expiry, single use, revoked sessions, retained two-factor verification and independent site credentials. Rehearsed first-owner enrollment and logout using a disposable directory. See [the app guide](WORKSPACE.md).
+- [ ] Get approval for the first business, owner, plan and operator. Confirm a protected provisioning procedure. The reviewed OGD panel manages existing businesses. Verify live support before assuming it can create the first one.
+- [ ] After separate approval, verify OGD mail binding, owner enrollment, actual delivery, phone and desktop sign-in, sign-out, revocation on reconnect and role isolation. Keep public releases, real accounts and Google changes on hold.
+
+**Historical checkpoint · 26 December 2026 · Production build inspection · Publication blocked**
 
 ## Production checklist
 

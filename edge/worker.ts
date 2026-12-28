@@ -7,6 +7,7 @@ import {
   connectVerifiedDatabase,
   databaseFailure,
 } from "../server/installation";
+import { withResetMail, type ResetMail } from "../server/nativeReset";
 import { app } from "../server/index";
 import { dispatchJobs } from "../server/integrations";
 import { billMaintenance } from "../server/digital";
@@ -14,6 +15,7 @@ import { billMaintenance } from "../server/digital";
 interface Env {
   API: DurableObjectNamespace<Application>;
   MEDIA?: R2Bucket;
+  OGD_RESET_MAIL?: ResetMail;
   JOBS: Queue;
 }
 app.listen(3001);
@@ -36,7 +38,9 @@ export class Application extends DurableObject<Env> {
     }));
   }
   async fetch(request: Request) {
-    return this.withDatabase(() => this.handle(request));
+    const mail = this.env.OGD_RESET_MAIL;
+    const handle = () => this.withDatabase(() => this.handle(request));
+    return mail ? withResetMail({mail, waitUntil: job => this.ctx.waitUntil(job)}, handle) : handle();
   }
   private async handle(request: Request) {
     const path = new URL(request.url).pathname;

@@ -28,7 +28,7 @@ export async function nativeDirectoryBlocked(res: import("express").Response) {
   }
   return res.set("Cache-Control", "no-store").status(409).json({
     code: "BM_SETUP_REQUIRED",
-    error: "The OGD owner must create the first BM workspace in Owner tools → Desktop licenses → Lenlu BM.",
+    error: "The OGD owner must create the first BM workspace before private sign-in.",
   });
 }
 

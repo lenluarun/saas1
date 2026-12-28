@@ -10,11 +10,26 @@ const id = randomUUID(),
 const client = new MongoClient(uri);
 const db = client.db(name);
 const control = client.db("lenlu_bm_control_"+id.replaceAll("-",""));
+// Optional two-worker test with sibling OGD's dry-run bundle. No live delivery.
+const checkMail = process.argv.includes("--ogd-reset");
+const inbox = [];
+const ogd = checkMail ? [{
+  name:"ogd", compatibilityDate:"2026-03-01", compatibilityFlags:["nodejs_compat","fetch_redirect_error"],
+  bindings:{RESEND_API_KEY:randomUUID(), RESEND_FROM:"reset@example.invalid"},
+  modules:[{type:"ESModule",path:"ogd.js",contents:readFileSync("../ogd/build/worker/worker.js","utf8")}],
+  outboundService:async req=>{
+    if(req.url !== "https://api.resend.com/emails" || req.method !== "POST")
+      return new Response(null,{status:403});
+    inbox.push(await req.json());
+    return Response.json({id:randomUUID()});
+  }
+}] : [];
 const mf = new Miniflare(
   convertV4MiniflareOptions({
     workers: [
       {
         name: "lenlu-bm",
+        ...(checkMail ? {serviceBindings:{OGD_RESET_MAIL:{name:"ogd",entrypoint:"BmResetMail"}}} : {}),
         compatibilityDate: "2026-11-01",
         compatibilityFlags: ["nodejs_compat"],
         bindings: {
@@ -43,6 +58,7 @@ const mf = new Miniflare(
           },
         ],
       },
+      ...ogd,
     ],
   }),
 );
@@ -382,6 +398,33 @@ try {
   console.log(
     "compiled Worker pairing, scope, all 19 sheets, changes and revocation passed",
   );
+  if(checkMail){
+    const email="employee@example.invalid", newPassword=randomUUID();
+    const nativePost=(path,body)=>call("/api/"+path,{method:"POST",headers:{
+      "content-type":"application/json","X-BM-Client":"native"
+    },body:JSON.stringify(body)});
+    const recovery=await nativePost("native/auth/forgot",{email});
+    assert.equal(recovery.status,200,await recovery.clone().text());
+    assert.deepEqual(await recovery.json(),{ok:true});
+    for(let n=0;n<100 && !await control.collection("password_resets").findOne({active:true});n++)
+      await new Promise(resolve=>setTimeout(resolve,50));
+    assert.equal(inbox.length,1);
+    const [msg]=inbox;
+    assert.equal(msg.to.length,1);
+    assert.equal(msg.to[0].toLowerCase(),email);
+    assert.equal(msg.subject,"Reset your Lenlu BM workspace password");
+    const code=msg.text.match(/One-time code: ([0-9]{8})/)?.[1];
+    assert.ok(code && msg.html.includes(code));
+    const payload={email,code,password:newPassword};
+    const changed=await nativePost("native/auth/reset",payload);
+    assert.equal(changed.status,200,await changed.text());
+    assert.equal((await nativePost("native/auth/reset",payload)).status,400);
+    assert.equal((await nativePost("login",{email,password})).status,401);
+    assert.equal((await nativePost("login",{email,password:newPassword})).status,200);
+    assert.equal((await post("/api/login",{email,password})).status,200);
+    assert.equal(inbox.length,1);
+    console.log("BM and OGD compiled Workers passed private email, reset, replay and separate website sign-in");
+  }
 } finally {
   await mf.dispose();
   await control.dropDatabase();
