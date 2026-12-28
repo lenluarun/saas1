@@ -148,6 +148,10 @@ try {
   assert.equal(emptyLogin.status,409);
   assert.equal((await emptyLogin.json()).code, "BM_SETUP_REQUIRED");
   assert.equal(emptyLogin.headers.get("set-cookie"), null);
+  // The empty private directory must not take the website offline.
+  for (const path of ["/health/public", "/health/ready"])
+    assert.equal((await call(path)).status, 200);
+  assert.equal((await (await call("/api/mode")).json()).available, undefined);
   for (const col of ["sessions","login_history","limits"])
     assert.equal(await control.collection(col).countDocuments(),0);
   for (const col of ["audit", "tenants"]) {
