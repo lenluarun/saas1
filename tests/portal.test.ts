@@ -18,7 +18,7 @@ const { seed } = await import("../server/seed"),
     await import("../server/bookings"),
   { studioRoutes } = await import("../server/studio");
 const { gatewayWebhook } = await import("../server/gateways");
-const { digitalRoutes, expirePaidBills } = await import("../server/digital");
+const { digitalRoutes, expirePaidBills, billMaintenance } = await import("../server/digital");
 let server: Server, base: string;
 const nativeFetch = globalThis.fetch;
 const call = (url: string, body?: unknown, cookie = "") =>
@@ -53,7 +53,7 @@ before(async () => {
     "/studio",
     (_req, res, next) => {
       Object.assign(res.locals, {
-        user: { id: "owner", role: "owner" },
+        user: { id: "owner", role: "owner", tenant_id:"maple", name:"Test owner" },
         tenant: { id: "maple", features: { events: true } },
       });
       next();
@@ -255,6 +255,44 @@ test("a business invitation grants one attendee a fresh pass and keeps the compa
   assert.equal(team.passes[0].assigned, true);
   assert.equal(team.passes[0].token, undefined);
 });
+test("scheduled reconciliation recovers an interrupted checkout without creating another link",async()=>{
+  process.env.RAZORPAY_KEY="test";
+  process.env.RAZORPAY_SECRET="test";
+  const b=await (await call("/studio/bills",{version:0,document:{
+    title:"Invoice",customer:"Recovery",address:"",date:"2026-01-01",due:"2026-02-14",
+    currency:"INR",template:"Grid",items:[{label:"Delivery",quantity:1,price:7400,tax:0}],
+    notes:"",payment:"",
+  }})).json();
+  let remote:any,creates=0,connected=false;
+  globalThis.fetch=async(url,init)=>{
+    if(!String(url).startsWith("https://api.razorpay.com/"))return nativeFetch(url,init);
+    if(init?.method==="POST"){
+      creates++;
+      remote={...JSON.parse(String(init.body)),id:"plink_interrupted",short_url:"https://rzp.io/recovery",status:"paid",amount_paid:7400};
+    }
+    if(!connected)throw Error("Connection interrupted");
+    return Response.json(String(url).includes("?")?{payment_links:[remote]}:remote);
+  };
+  try{
+    assert.equal((await call("/b/"+b.token+"/pay",{})).status,400);
+    const [waiting]=await query.find("bills",{id:b.id});
+    assert.ok(waiting.gateway_pending);
+    assert.equal(waiting.paid_at,null);
+    await query.change("bills",{id:b.id},{$set:{gateway_pending:new Date(Date.now()-60000)}});
+    connected=true;
+    await billMaintenance();
+    const [recovered]=await query.find("bills",{id:b.id});
+    assert.equal(recovered.gateway_id,remote.id);
+    assert.equal(recovered.gateway_pending,undefined);
+    assert.ok(recovered.paid_at);
+    assert.equal(creates,1);
+  }finally{
+    globalThis.fetch=nativeFetch;
+    delete process.env.RAZORPAY_KEY;
+    delete process.env.RAZORPAY_SECRET;
+  }
+});
+
 test("digital bill verifies the amount, reuses checkout, and expires 60 days after payment", async () => {
   process.env.RAZORPAY_KEY = "test";
   process.env.RAZORPAY_SECRET = "test";
@@ -306,6 +344,8 @@ test("digital bill verifies the amount, reuses checkout, and expires 60 days aft
         .status,
       400,
     );
+    assert.equal((await call("/studio/receipts", { id:randomUUID(), bill:bill.id, version:1,
+      date:"2026-12-09", amount:1200, method:"Cash", ref:"", note:"" })).status,400);
     remote.status = "paid";
     remote.amount_paid = 11199;
     assert.equal((await (await call(path)).json()).paid_at, null);

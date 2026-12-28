@@ -344,7 +344,7 @@ export function csv(name: string, rows: any[][]) {
           r
             .map((v) => {
               const raw = String(v ?? ""),
-                s = /^[=+@-]/.test(raw) ? "'" + raw : raw;
+                s = /^\s*[=+@-]/.test(raw) ? "'" + raw : raw;
               return '"' + s.replaceAll('"', '""') + '"';
             })
             .join(","),
