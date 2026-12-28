@@ -318,6 +318,8 @@ try {
     "owner/events",
     "owner/tickets",
     "owner/bookings",
+    "owner/homepage",
+    "owner/organizers",
     "owner/jobs",
     "staff",
     "inventory",
@@ -402,12 +404,33 @@ try {
   const downloadQR = async (name: RegExp) => {
     const file = shop.waitForEvent("download", { timeout: 60000 });
     await qrDialog.getByRole("button", { name }).click();
-    const result = await file;
+    const result = await file.catch(async (cause) => {
+      const status = await qrDialog.getByRole("status").textContent();
+      throw Error("QR export " + name + " failed · " + status, { cause });
+    });
     const bytes = await readFile(await result.path());
     await result.delete();
     return bytes;
   };
   const row = shop.locator(".inventory-list tbody tr");
+  await row.first().waitFor();
+  const originalSize = shop.viewportSize();
+  for (const width of [320, 390, 768, 1024, 1250, 1440]) {
+    await shop.setViewportSize({width,height:850});
+    const fits = await shop.locator(".pagehead").evaluate((header) => {
+      const items = [...header.querySelectorAll("button,select,h1")].map(item => item.getBoundingClientRect());
+      return items.every((r,i) => r.left >= -1 && r.right <= innerWidth+1 &&
+        items.slice(i+1).every(b=>r.right<=b.left || b.right<=r.left || r.bottom<=b.top || b.bottom<=r.top));
+    });
+    assert.ok(fits, "Inventory toolbar clipped or overlapping at " + width);
+  }
+  if (originalSize) await shop.setViewportSize(originalSize);
+  await row.first().getByRole("button",{name:"Put away"}).click();
+  await qrDialog.getByLabel("Shelf or bin").fill("Bin C4");
+  await qrDialog.getByLabel("Quantity").fill("2");
+  await qrDialog.getByRole("button",{name:/Put away ·/}).click();
+  await qrDialog.getByText(/BIN C4 · 2/).waitFor();
+  await qrDialog.getByLabel("Close dialog").click();
   await row.first().getByRole("checkbox").check();
   await row.nth(1).getByRole("checkbox").check();
   await shop.getByText("Download selected").click();
@@ -740,6 +763,8 @@ try {
   await shop.getByRole("button", { name: "Save template" }).click();
   await shop.getByText("Invoice layout saved for new sales").waitFor();
   await shop.goto("/settings");
+  await shop.getByRole("button",{name:"My subscription"}).click();
+  await shop.getByRole("link",{name:"Request custom pricing"}).waitFor();
   await shop.getByText("Google Workspace", { exact: true }).click();
   await shop.getByText(/Free does not include Google Workspace/).waitFor();
   assert.equal(await shop.getByText("Generate private script").count(), 0);
@@ -812,6 +837,55 @@ try {
   console.log(
     "Merchant QR import, discounted bill, payment link and disconnected delivery controls passed",
   );
+  await shop.route("**/api/studio/register",route=>route.abort(),{times:1});
+  await shop.goto("/workspace/bills");
+  const ledger=shop.locator(".ledger");
+  await ledger.getByText(/Additional billing records are unavailable/).waitFor();
+  await ledger.getByText("Test buyer",{exact:true}).waitFor();
+  await shop.locator(".pagehead").getByRole("button",{name:"Refresh",exact:true}).click();
+  await ledger.getByText(/Additional billing records are unavailable/).waitFor({state:"hidden"});
+  const billingButton=(name:string)=>shop.getByRole("button",{name,exact:true});
+  await billingButton("Payments").first().click();
+  await ledger.getByLabel("Amount (₹)").fill("25.58");
+  shop.once("dialog",d=>d.accept());
+  await billingButton("Save receipt").click();
+  await ledger.locator(".ledger-due strong").filter({hasText:"₹70.00"}).waitFor();
+  await phone.reload();
+  await phone.getByText("Balance due",{exact:false}).first().waitFor();
+  const partialLink=await phone.getByText("Pay in UPI app").getAttribute("href");
+  assert.equal(new URL(partialLink!).searchParams.get("am"),"70.00");
+  await billingButton("New quotation").click();
+  await shop.getByLabel("Customer or business").fill("Harbor Studio");
+  await shop.getByLabel("Description").fill("Design");
+  await shop.getByLabel("Unit price").fill("175");
+  await billingButton("Save quotation").click();
+  await billingButton("View quotation").click();
+  shop.once("dialog",d=>d.accept());
+  await billingButton("Mark accepted").click();
+  await shop.getByLabel("Invoice payment terms").selectOption("30");
+  shop.once("dialog",d=>d.accept());
+  await billingButton("Convert to invoice").click();
+  await ledger.locator(".ledger-list").getByText("Harbor Studio").waitFor();
+  await billingButton("Expenses").click();
+  await ledger.getByLabel("Paid to").fill("Paper merchant");
+  await ledger.getByLabel("Amount (₹)").fill("10");
+  shop.once("dialog",d=>d.accept());
+  await billingButton("Save expense").click();
+  await ledger.locator(".ledger-log").getByText("Paper merchant").waitFor();
+  await billingButton("Cashbook").click();
+  await ledger.locator(".ledger-totals").getByText("₹15.58").waitFor();
+  const exportFile=shop.waitForEvent("download");
+  await billingButton("Export CSV").click();
+  assert.match((await exportFile).suggestedFilename(),/^cashbook-.*\.csv$/);
+  await billingButton("Statements").click();
+  await ledger.getByLabel("Customer statement").selectOption({index:1});
+  await ledger.locator(".ledger-report tbody tr").first().waitFor();
+  for(const width of [360,390,768,1360]){
+    await shop.setViewportSize({width,height:850});
+    assert.ok(await shop.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"Statement overflow "+width);
+  }
+  await shop.setViewportSize({width:390,height:844});
+  console.log("Bill generator collection, UPI balance, quotes, statements, expenses and cashbook CSV passed");
   await shop.goto("/settings");
   await shop.getByText("Team", { exact: true }).click();
   await shop.getByText("Invite staff").click();
@@ -839,6 +913,24 @@ try {
       .slice(0, 16);
   await dialog.getByLabel("Start").fill(localTime(-3600000));
   await dialog.getByLabel("End").fill(localTime(3600000));
+  await dialog.getByLabel("Short address").fill("winter-open");
+  await dialog.getByLabel("Category").fill("Exhibition");
+  await dialog.getByLabel("Page theme").selectOption("forest");
+  await dialog.getByLabel("Event description").fill("Winter collection");
+  await dialog
+    .getByLabel("Event poster", { exact: true })
+    .setInputFiles("public/programme/hall.jpg");
+  await dialog.locator(".preview-body img[src^='data:']").waitFor();
+  await dialog
+    .getByLabel("Wide banner", { exact: true })
+    .setInputFiles("public/programme/design.jpg");
+  await dialog
+    .locator(".event-preview[data-theme=forest] .preview-banner")
+    .waitFor();
+  await dialog
+    .locator(".event-preview")
+    .getByText("Winter collection")
+    .waitFor();
   await dialog.getByText("Add question").click();
   await dialog.getByLabel("Question label").fill("Meal");
   await dialog.getByLabel("Answer type").selectOption("select");
@@ -847,6 +939,13 @@ try {
   await dialog.getByRole("button", { name: "Create event" }).click();
   const card = shop.locator("section.card").filter({ hasText: "Winter Open" });
   await card.getByText(/Private · Hidden from homepage/).waitFor();
+  await card.getByText("Customize page").click();
+  assert.equal(
+    await dialog.getByLabel("Short address").inputValue(),
+    "winter-open",
+  );
+  assert.equal(await dialog.getByLabel("Page theme").inputValue(), "forest");
+  await dialog.getByLabel("Close dialog").click();
   const isListed = async () => {
     const response = await shop.request.get("/api/portal/programme");
     assert.equal(response.status(), 200);
@@ -869,6 +968,14 @@ try {
   assert.equal(await isListed(), true);
   await phone.goto("/");
   await phone.locator(".eventrow").getByText("Winter Open").waitFor();
+  await phone.locator(".eventrow").getByText("Winter Open").click();
+  await phone.waitForURL("**/e/winter-open");
+  await phone
+    .locator(".detailgrid[data-theme=forest]")
+    .getByText("Winter collection")
+    .waitFor();
+  await phone.locator(".showbanner").waitFor();
+  await phone.goto("/");
   await shop.goto("/events/manage");
   await card.getByText("Published on homepage").waitFor();
   await card.getByText("Issue ticket").click();

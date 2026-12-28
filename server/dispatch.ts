@@ -174,7 +174,7 @@ dispatch.get("/:event", async (req, res) => {
     if (!e) throw Error("Event unavailable");
     const tickets = await q.find(
       "tickets",
-      { event_id },
+      { event_id, voided_at: null },
       { used_at: -1, issued_at: -1 },
       "id issued_at issued_by buyerName holder recipient payment tier admit used_at reported_at gate scanner scanner_id answers job encodedCode",
     );
@@ -233,7 +233,11 @@ dispatch.post("/:event", async (req, res) => {
   const result = await transaction(t.id, async (q) => {
     const [e] = await q.find("events", { id: event_id, deleted_at: null });
     if (!e) throw Error("Event unavailable");
-    const rows = await q.find("tickets", { event_id, id: { $in: a.ids } });
+    const rows = await q.find("tickets", {
+      event_id,
+      voided_at: null,
+      id: { $in: a.ids },
+    });
     if (rows.length !== a.ids.length) throw Error("Ticket unavailable");
     const states = new Map<string, string>();
     for (const r of rows) {
@@ -355,7 +359,7 @@ export async function buyerDelivery(req: Request, res: Response) {
   await transaction(t, async (q) => {
     const [b] = await q.find("bookings", { id: a.id, state: "paid" });
     const p = b?.passes?.find((x: any) => x.id === a.ticket);
-    if (!p || (p.claimedBy || b.account_id) !== buyer.id)
+    if (!p || p.voided || (p.claimedBy || b.account_id) !== buyer.id)
       throw Error("Permission denied");
     const [r] = await q.ticket({ id: p.id, digest: digest(p.token) });
     if (!r) throw Error("Ticket unavailable");

@@ -77,9 +77,13 @@ export async function pending(d: Data) {
     .filter((r) => r.scope === scope(d))
     .sort((a, b) => a.time - b.time);
 }
-export async function action(d: Data, kind: string, input: any) {
-  const id = crypto.randomUUID(),
-    body = { id, tenant: d.tenant.id, actor: d.user.id, input };
+export async function action(
+  d: Data,
+  kind: string,
+  input: any,
+  id: string = crypto.randomUUID(),
+) {
+  const body = { id, tenant: d.tenant.id, actor: d.user.id, input };
   if (!navigator.onLine && kind === "sale") {
     if (input.payments.some((p: any) => p.method !== "Cash"))
       throw Error("Offline checkout accepts cash");

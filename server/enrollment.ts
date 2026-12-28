@@ -1,3 +1,4 @@
+import { platformOwner } from "./installation";
 import { Router, type Response } from "express";
 import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -7,6 +8,7 @@ import { digest, hashPassword } from "./crypto";
 import { allow } from "./operations";
 import { createTenant } from "./seed";
 import { installCatalog } from "./catalog";
+import { sessions } from "./sessions";
 
 const name = z.string().trim().min(1).max(80);
 const email = z.string().trim().email().max(250).toLowerCase();
@@ -44,18 +46,45 @@ export function enrollment(login: (res: Response, row: any) => Promise<void>) {
       if (!invite) throw Error("Check the invitation, email and expiry.");
       const tenant_id = invite.tenant_id;
       const password = await hashPassword(a.password);
-      await transaction(tenant_id, async (q) => {
+      await transaction(null, async (all) => {
+        const q = all.scoped(tenant_id);
         const [used] = await q.change(
           "invites",
-          { id: invite.id, used: false, expires: { $gt: new Date() } },
+          {
+            id: invite.id,
+            hash: digest(a.invite),
+            email: a.email,
+            role: invite.role,
+            used: false,
+            expires: { $gt: new Date() },
+          },
           { $set: { used: true } },
         );
         if (!used) throw Error("Invitation expired or already used");
-        const [owner] = await q.find("staff", {
-          id: invite.issuer,
-          role: "owner",
+        const grant = used.role === "owner";
+        let issuerTenant = tenant_id;
+        if (grant) {
+          issuerTenant = used.issuer_tenant;
+          if (
+            !issuerTenant ||
+            issuerTenant === tenant_id ||
+            used.department !== "all" ||
+            used.event_id
+          )
+            throw Error("Invalid business owner invitation");
+          const [platform] = await all.find("tenants", {
+            id: issuerTenant,
+            status: "active",
+          });
+          if (!platform || (platform.expires && platform.expires <= new Date()))
+            throw Error("Invitation unavailable");
+        }
+        const [owner] = await all.find("staff", {
+          tenant_id: issuerTenant,
+          id: used.issuer,
+          ...(grant ? platformOwner : { role: "owner" }),
         });
-        const [tenant] = await query.find("tenants", {
+        const [tenant] = await all.find("tenants", {
           id: tenant_id,
           status: "active",
         });
@@ -71,9 +100,10 @@ export function enrollment(login: (res: Response, row: any) => Promise<void>) {
           email: a.email,
           name: a.owner,
           password,
-          role: invite.role,
-          department: invite.department,
-          event_id: invite.event_id,
+          role: used.role,
+          agency: false,
+          department: used.department,
+          event_id: used.event_id,
         });
         await audit(q, tenant_id, id, "invite.accepted", invite.id);
       });
@@ -105,6 +135,34 @@ team.use((_req, res, next) => {
     throw Error("Permission denied");
   next();
 });
+team.post("/member", async (req, res) => {
+  const { tenant, user } = res.locals;
+  if (user.agency || user.event_id || user.support) throw Error("Permission denied");
+  const input = z.discriminatedUnion("action", [
+    z.object({action:z.literal("remove"), id:z.string().min(1), confirm:z.literal(true)}).strict(),
+    z.object({action:z.literal("edit"), id:z.string().min(1), name,
+      role:z.enum(["manager","cashier","gate","packer","floor"]),
+      department:z.enum(["all","events","grocery","business"])}).strict()
+  ]).parse(req.body);
+  if (input.id === user.id) throw Error("Cannot change your own access");
+  await transaction(tenant.id, async q => {
+    const [staff] = await q.find("staff",{id:input.id});
+    if (!staff || staff.agency || staff.platform_role || staff.role==="owner" ||
+        staff.event_id || staff.disabled) throw Error("This account cannot be changed here");
+    if(input.action==="edit") {
+      const required:Record<string,string>={cashier:"grocery",floor:"grocery",packer:"business",gate:"events"};
+      if(input.department!=="all" && required[input.role] && required[input.role]!==input.department)
+        throw Error("Choose the workspace for this role");
+    }
+    const changes = input.action==="remove" ? {disabled:true,disabled_at:new Date()} :
+      {role:input.role, name:input.name,department:input.department};
+    await q.change("staff",{id:input.id},{$set:changes});
+    await audit(q,tenant.id,user.id,"staff."+input.action,input.id);
+  });
+  await sessions().deleteMany({kind:"staff",tenant:tenant.id,user:input.id});
+  res.json({ok:true});
+});
+
 team.post("/invite", async (req, res) => {
   const { tenant, user } = res.locals;
   const a = z
@@ -173,15 +231,13 @@ team.post("/branches", async (req, res) => {
     .parse(req.body);
   const id = randomUUID();
   await transaction(null, async (q) => {
-    await q
-      .scoped(tenant.id)
-      .insert("branches", {
-        tenant_id: tenant.id,
-        id,
-        name: a.name,
-        address: a.address,
-        workspace: id,
-      });
+    await q.scoped(tenant.id).insert("branches", {
+      tenant_id: tenant.id,
+      id,
+      name: a.name,
+      address: a.address,
+      workspace: id,
+    });
     await createTenant(
       q,
       id,

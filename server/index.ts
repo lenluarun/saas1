@@ -1,3 +1,4 @@
+import { publicRates, saveQuote } from "./featurePricing";
 import { shareOf } from "../shared/returns";
 import { checkTaxId } from "../shared/gst";
 import { delivery, whatsappWebhook } from "./delivery";
@@ -6,6 +7,7 @@ import { labels } from "../shared/invoice";
 import { dispatch } from "./dispatch";
 import { numberOf, entryPass, scanTicket } from "./tickets";
 import { ticketNumber } from "../shared/tickets";
+import { printerJob } from "../shared/printer";
 import { receiptPdf, ticketPdf } from "./pdf";
 import { mobile } from "../shared/model";
 import { enrollment, team } from "./enrollment";
@@ -15,7 +17,11 @@ import {
   hasActivePlatformOwner,
   hasVerifiedDatabase,
 } from "./installation";
+import { agreements } from "./agreements";
+import { homepage, media } from "./homepage";
 import { owner, plans } from "./owner";
+import { native, billingOwner, requestPlan } from "./native";
+import { nativeControl, nativeBusiness, pairSheet, isSheetFailure, nativeStaffAvailable, nativeDirectoryBlocked, directoryUnavailable } from "./nativeSheets";
 import { sessions } from "./sessions";
 import { security, resets, verifyFactor, limited, ip } from "./security";
 
@@ -33,6 +39,8 @@ import {
   readSession,
   revokeSession,
   sessionLifetime,
+  cookieToken,
+  sessionOptions,
 } from "./sessions";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 
@@ -44,11 +52,11 @@ import { hashPassword, checkPassword, digest, open, seal } from "./crypto";
 import { perform, snapshot, salesChannels, allow, base } from "./operations";
 
 import type { Tenant, User } from "../shared/model";
-import { notify, stream } from "./live";
+import { notify, stream, notifyProgramme } from "./live";
 import { orderPayment, gatewayWebhook } from "./gateways";
 import { bookingRoutes, bookingWebhook, seedProgramme } from "./bookings";
 import { studioRoutes } from "./studio";
-import { digitalRoutes } from "./digital";
+import { digitalRoutes, digitalPdf } from "./digital";
 if (process.env.NODE_ENV === "test") {
   await seed();
   await seedProgramme();
@@ -130,7 +138,10 @@ app.post(
   express.raw({ type: "application/json", limit: "256kb" }),
   gatewayWebhook,
 );
-app.use(express.json({ limit: "2mb" }));
+const parseBody = express.json({ limit: "2mb" });
+app.use((req, res, next) =>
+  req.path === "/api/owner/promotions" ? next() : parseBody(req, res, next),
+);
 let calls = 0;
 app.use("/api", (req, res, next) => {
   calls++;
@@ -140,17 +151,22 @@ app.use("/api", (req, res, next) => {
     (req.get("sec-fetch-site") === "cross-site" ||
       (req.get("origin") &&
         process.env.NODE_ENV === "production" &&
-        req.get("origin") !== process.env.PUBLIC_BASE_URL))
+        req.get("origin") !== process.env.PUBLIC_BASE_URL?.replace(/\/$/, "")))
   )
     return res.status(403).json({ error: "Cross-site request rejected" });
   if (req.method === "POST" && !req.is("application/json"))
     return res.status(415).json({ error: "JSON required" });
   next();
 });
+app.get("/api/public/homepage", async (_req, res) =>
+  res.json(await homepage()),
+);
+app.use("/api/public/promotions", media);
+app.get("/api/public/feature-pricing", publicRates);
 app.get("/api/public/plans", async (_req, res) => {
   const configured = await query.find(
     "plans",
-    {},
+    { name: { $in: [...plans] } },
     {},
     "name monthly annual trialDays features limits",
   );
@@ -163,8 +179,7 @@ app.use("/api/public/bill", digitalRoutes());
 app.use("/api/portal", bookingRoutes());
 type Context = { user: User; tenant: Tenant };
 const ctx = (r: Response) => r.locals as Context;
-const tokenOf = (req: Request) =>
-  /\btm_session=([a-f0-9]{64})\b/.exec(req.get("cookie") || "")?.[1] || "";
+const tokenOf = (req: Request) => cookieToken(req.get("cookie"), "tm_session");
 async function session(res: Response, row: any, ttl = sessionLifetime) {
   const token = await createSession(
     {
@@ -179,13 +194,8 @@ async function session(res: Response, row: any, ttl = sessionLifetime) {
     { tenant_id: row.tenant_id, id: row.id },
     { $set: { last_login: new Date(), last_seen: new Date() } },
   );
-  res.cookie("tm_session", token, {
-    maxAge: ttl,
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "strict",
-    path: "/",
-  });
+  await revokeSession("staff", tokenOf(res.req));
+  res.cookie("tm_session", token, { ...sessionOptions("staff"), maxAge: ttl });
   res.json({ ok: true });
 }
 async function staffAvailable() {
@@ -286,6 +296,7 @@ app.post("/api/demo", async (req, res) => {
 app.post("/api/contact", async (req, res) => {
   if (await limited("contact/" + ip(req), 5))
     return res.status(429).json({ error: "Please try later" });
+  if (req.body?.type === "quote") return saveQuote(req,res);
   const data = z
     .object({
       email: z.string().email().max(250),
@@ -295,15 +306,23 @@ app.post("/api/contact", async (req, res) => {
   await query.insert("notifications", { ...data, created_at: new Date() });
   res.json({ ok: true });
 });
+app.use("/api", nativeControl);
+app.get("/api/native/ready",async (req,res)=>{
+  if(req.get("X-BM-Client")!=="native") return directoryUnavailable(res);
+  if(!await nativeStaffAvailable()) return nativeDirectoryBlocked(res);
+  res.set("Cache-Control","no-store").json({storage:"sheets",schema:1});
+});
 app.use("/api/auth", resets);
 app.use("/api", enrollment(session), phone);
 app.post("/api/login", async (req, res) => {
   // No credential can work in an empty directory. Don't record a bad
   // password or consume login attempts while operators restore access.
-  if (!(await staffAvailable()))
+  if (!(await staffAvailable())) {
+    if (req.get("X-BM-Client") === "native") return nativeDirectoryBlocked(res);
     return res.set("Retry-After", "15").status(503).json({
       error: "Sign-in is temporarily unavailable. Please try again shortly.",
     });
+  }
   const input = z
     .object({
       email: z.string().trim().max(250).toLowerCase(),
@@ -340,11 +359,11 @@ app.post("/api/login", async (req, res) => {
     input.password,
     u?.password || "unknown:" + "0".repeat(128),
   );
-  if (valid && u?.factor && !input.code)
+  if (valid && !u?.disabled && u?.factor && !input.code)
     return res
       .status(401)
       .json({ error: "Enter your authenticator or recovery code" });
-  const ok = !!u && valid && (await verifyFactor(u, input.code));
+  const ok = !!u && !u.disabled && valid && (await verifyFactor(u, input.code));
   const email = u?.email || input.email,
     agent = (req.get("user-agent") || "").slice(0, 150);
   const [prior] = await query.find(
@@ -365,6 +384,16 @@ app.post("/api/login", async (req, res) => {
   });
   if (!ok) return res.status(401).json({ error: "Check your credentials" });
   const [tenant] = await query.find("tenants", { id: u.tenant_id });
+  if (req.get("X-BM-Client") === "native") {
+    if (u.agency) return res.status(403).json({error:"Use your business workspace account"});
+    if (tenant?.status === "active" && tenant.expires && tenant.expires <= new Date() && billingOwner(u)) {
+      // Expired accounts can request renewal after password and MFA verification.
+      // Never create a session or grant business data access on this path.
+      if (req.body.renew === true)
+        return res.json({...await requestPlan(tenant,u,"Renew expired license"),renewal:true});
+      return res.status(403).json({error:"License expired",renewable:true});
+    }
+  }
   if (
     !tenant ||
     tenant.status !== "active" ||
@@ -375,7 +404,7 @@ app.post("/api/login", async (req, res) => {
 });
 app.post("/api/logout", async (req, res) => {
   await revokeSession("staff", tokenOf(req));
-  res.clearCookie("tm_session");
+  res.clearCookie("tm_session", sessionOptions("staff"));
   res.json({ ok: true });
 });
 app.get("/api/public/ticket/:token/pdf", async (req, res) => {
@@ -415,6 +444,11 @@ app.get("/api/public/receipt/:token{/pdf}", async (req, res) => {
   );
   if (!sale) throw Error("Receipt unavailable");
   const seller = sale.seller || t;
+  if (req.query.format === "escpos" && !req.path.endsWith("/pdf")) {
+    const width = z.enum(["58mm", "80mm"]).parse(req.query.width);
+    const job = printerJob(sale, seller, base() + "/r/" + req.params.token, width);
+    return res.attachment(sale.reference + ".bin").send(Buffer.from(job));
+  }
   if (req.path.endsWith("/pdf")) {
     const bytes = await receiptPdf(
       sale,
@@ -456,6 +490,7 @@ app.post("/api/public/receipt/:token", async (req, res) => {
     } else if (req.body.action === "claim") {
       if (s.loyalty_claimed) throw Error("Points have already been claimed");
       const [c] = await q.find("customers", {
+        archived_at: null,
         phone: {
           $in: [
             z.string().max(22).parse(req.body.phone),
@@ -495,7 +530,7 @@ app.use("/api", async (req, res, next) => {
     return res.status(401).json({ error: "Sign in to your workspace" });
   const [u] = await query.find(
     "staff",
-    { tenant_id: identity.tenant, id: identity.user },
+    { tenant_id: identity.tenant, id: identity.user, disabled: {$ne:true} },
     {},
     "id tenant_id role name agency department platform_role event_id",
   );
@@ -545,6 +580,7 @@ app.use("/api", async (req, res, next) => {
   const [t] = await query.find("tenants", { id: u.tenant_id });
   if (!t || t.status !== "active" || (t.expires && t.expires <= new Date()))
     return res.status(403).json({ error: "Business access is inactive" });
+  res.locals.licenseEnd = t.expires;
   if (t.parent_id) {
     const [parent] = await query.find("tenants", {
       id: t.parent_id,
@@ -553,6 +589,8 @@ app.use("/api", async (req, res, next) => {
     if (!parent || (parent.expires && parent.expires <= new Date()))
       throw Error("Main business inactive");
     const [parentPlan] = await query.find("plans", { name: parent.plan });
+    if (parent.expires && (!t.expires || parent.expires < t.expires))
+      res.locals.licenseEnd = parent.expires;
     for (const key of ["retail", "events", "commerce"])
       t.features[key] =
         t.features[key] &&
@@ -560,6 +598,7 @@ app.use("/api", async (req, res, next) => {
         parentPlan?.features?.[key] !== false;
   }
   const [plan] = await query.find("plans", { name: t.plan });
+  res.locals.planLimits = plan?.limits;
   if (plan)
     for (const k of ["retail", "events", "commerce"])
       t.features[k] = t.features[k] && plan.features[k];
@@ -573,6 +612,33 @@ app.use("/api", async (req, res, next) => {
   Object.assign(res.locals, { user: u, tenant: t });
   next();
 });
+app.post("/api/native/sheets", pairSheet);
+app.use("/api", nativeBusiness);
+app.get("/api/native/document/:kind/:token",async(req,res)=>{
+  const {user,tenant}=ctx(res);
+  if (!res.locals.sheetStore) throw Error("Private workspace required");
+  const kind=z.enum(["receipt","bill"]).parse(req.params.kind);
+  const claim=open(req.params.token,kind);
+  if(claim.t!==tenant.id)throw Error("Document unavailable");
+  if(kind==="bill"){
+    allow(user,["owner","manager"]);
+    const [bill]=await transaction(tenant.id,q=>q.find("bills",{id:claim.id,
+      ...((user.department||"all")==="all"?{}:{department:user.department})}));
+    if(!bill)throw Error("Document unavailable");
+    return res.type("application/pdf").send(await digitalPdf(bill,tenant));
+  }
+  allow(user,["owner","manager","cashier"]);
+  const [sale]=await transaction(tenant.id,q=>q.sales({id:claim.id,
+    ...(user.role==="cashier"?{cashier_id:user.id}:{}),channel:{$in:salesChannels(tenant)}}));
+  if(!sale)throw Error("Receipt unavailable");
+  if(req.query.format==="escpos"){
+    const job=printerJob(sale,sale.seller||tenant,req.params.token,z.enum(["58mm","80mm"]).parse(req.query.width));
+    return res.type("application/octet-stream").send(Buffer.from(job));
+  }
+  res.type("application/pdf").send(await receiptPdf(sale,sale.seller||tenant,req.params.token,
+    z.enum(["58mm","80mm","A4"]).parse(req.query.width)));
+});
+app.use("/api/native", native);
 app.use("/api/workspace", workspace);
 app.use("/api/delivery", delivery);
 app.use("/api/dispatch", dispatch);
@@ -580,6 +646,7 @@ app.use("/api/team", team);
 app.use("/api/register", register);
 app.use("/api/security", security);
 app.use("/api/owner", owner);
+app.use("/api/agreements", agreements());
 app.post("/api/presence", async (_req, res) => {
   const { user } = ctx(res);
   await query.change(
@@ -618,7 +685,34 @@ app.get("/api/data", async (req, res) => {
     res.locals.user.platform_role === "SUPER_ADMIN"
   )
     return res.json({ ownerOnly: true, user, tenant });
-  res.json(await snapshot(user, tenant));
+  const view = await snapshot(user, tenant, req.get("X-BM-Client") === "native");
+  if (req.get("X-BM-Client") === "native" && tenant.features.retail &&
+      ["owner", "manager", "floor", "cashier", "packer"].includes(user.role)) {
+    const detail = ["owner", "manager", "floor"].includes(user.role);
+    const lots = await transaction(tenant.id, (q) =>
+      q.find("lots", {quantity: {$gt: 0}}, {expiry: 1},
+        detail ? "id product_id batch expiry quantity bins" : "product_id expiry quantity"));
+    // The 12-hour offline window can cross one business midnight. Give the
+    // register totals for both days without exposing shelf or batch details.
+    const day = new Date(Date.now()+19800000).toISOString().slice(0,10);
+    const units = new Map<string, {today:number; tomorrow:number}>();
+    for (const lot of lots) {
+      const expiry = lot.expiry?.slice(0,10);
+      if (expiry != null && expiry < day) continue;
+      const counts = units.get(lot.product_id) ?? {today:0,tomorrow:0};
+      const amount = Math.round(lot.quantity*1000);
+      counts.today += amount;
+      if (expiry == null || expiry > day) counts.tomorrow += amount;
+      units.set(lot.product_id,counts);
+    }
+    const products = view.products.map(product=>{
+      const counts = units.get(product.id);
+      return {...product,stockDay:day,availableToday:(counts?.today??0)/1000,
+        availableTomorrow:(counts?.tomorrow??0)/1000};
+    });
+    return res.json({...view,products,...(detail ? {lots} : {})});
+  }
+  res.json(view);
 });
 app.post("/api/action/:kind", async (req, res) => {
   const { user, tenant } = ctx(res);
@@ -630,8 +724,14 @@ app.post("/api/action/:kind", async (req, res) => {
     req.params.kind,
     req.body.input,
     req.body.id,
+    req.app.locals.media,
   );
   res.json(result);
+  if (res.locals.sheetStore) return;
+  if (
+    ["event", "deleteEvent", "restoreEvent", "issue"].includes(req.params.kind)
+  )
+    notifyProgramme(req.params.kind !== "issue");
   void notify(tenant.id);
 });
 app.post("/api/register/receipt", async (req, res) => {
@@ -684,7 +784,9 @@ app.post("/api/verify-ticket", async (req, res) => {
   const { user, tenant } = ctx(res);
   allow(user, ["owner", "manager", "gate"]);
   if (!tenant.features.events) throw Error("Feature disabled");
-  const event_id = z.string().min(1).max(250).parse(req.body.event_id);
+  const event_id = req.get("X-BM-Client") === "native" && req.body.event_id === ""
+    ? user.event_id
+    : z.string().min(1).max(250).parse(req.body.event_id);
   res
     .set("Cache-Control", "no-store")
     .json(
@@ -711,7 +813,7 @@ app.get("/api/passlist/:event", async (req, res) => {
       "id holder digest shortHash tier admit used_at gate",
     ),
   );
-  res.json(rows);
+  res.set("Cache-Control", "private, no-store").json(rows);
 });
 app.get("/api/tokens/:type/:id", async (req, res) => {
   const { user, tenant } = ctx(res);
@@ -880,7 +982,13 @@ app.post("/api/settings", async (req, res) => {
 });
 app.get("/api/agency", async (_req, res) => {
   const { user } = ctx(res);
-  if (user.role !== "owner" || !user.agency) throw Error("Permission denied");
+  if (
+    user.role !== "owner" ||
+    !user.agency ||
+    res.locals.user.platform_role !== "SUPER_ADMIN" ||
+    res.locals.user.support
+  )
+    throw Error("Permission denied");
   res.json({
     tenants: await query.businesses(),
     calls,
@@ -891,7 +999,13 @@ app.get("/api/agency", async (_req, res) => {
 });
 app.post("/api/agency", async (req, res) => {
   const { user } = ctx(res);
-  if (user.role !== "owner" || !user.agency) throw Error("Permission denied");
+  if (
+    user.role !== "owner" ||
+    !user.agency ||
+    res.locals.user.platform_role !== "SUPER_ADMIN" ||
+    res.locals.user.support
+  )
+    throw Error("Permission denied");
   if (req.body.create) {
     const a = z
       .object({
@@ -989,10 +1103,13 @@ app.use("/api", (_req, res) =>
   res.status(404).json({ error: "Unknown API route" }),
 );
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+  if (isSheetFailure(err)) return res.status(503).json({error:"Workspace changed or disconnected. Retry sync."});
   if (err.code === 11000)
-    return res
-      .status(409)
-      .json({ error: "This unique value is already in use" });
+    return res.status(409).json({
+      error: err.keyPattern?.slug
+        ? "That event address is already taken. Choose another one."
+        : "This unique value is already in use",
+    });
   if (err instanceof MongoError) {
     console.error("Database request failed", databaseFailure(err));
     return res.set("Retry-After", "2").status(503).json({

@@ -1,3 +1,5 @@
+import { salesPhase, eventMetadata } from "../shared/eventPage";
+import { upiUri } from "../shared/model";
 import { stageTicket, buyerDelivery } from "./dispatch";
 import { newCode, codeFields, validateAnswers } from "./tickets";
 import { ip, limited } from "./security";
@@ -14,12 +16,14 @@ import { digest, seal, hashPassword, checkPassword } from "./crypto";
 import { invoiceNumber } from "./invoices";
 import { connections, configFor } from "./integrations";
 import { demo } from "./seed";
-import { notify } from "./live";
+import { notify, notifyProgramme, programmeStream } from "./live";
 import {
   createSession,
   readSession,
   revokeSession,
   sessionLifetime,
+  cookieToken,
+  sessionOptions,
 } from "./sessions";
 const role = z.enum(["attendee", "business"]);
 
@@ -31,9 +35,7 @@ const site = () =>
     "http://localhost:" + (process.env.PORT || 3000)
   ).replace(/\/$/, "");
 function cookie(req: Request) {
-  return (
-    /\btm_portal=([a-f0-9]{64})\b/.exec(req.get("cookie") || "")?.[1] || ""
-  );
+  return cookieToken(req.get("cookie"), cookieName);
 }
 async function account(req: Request) {
   const identity = await readSession("portal", cookie(req));
@@ -54,11 +56,9 @@ async function signIn(res: Response, id: string) {
     { id: id },
     { $set: { last_login: new Date(), last_seen: new Date() } },
   );
+  await revokeSession("portal", cookie(res.req));
   res.cookie(cookieName, token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
+    ...sessionOptions("portal"),
     maxAge: sessionLifetime,
   });
   res.json({ ok: true });
@@ -73,6 +73,8 @@ export async function settleBooking(
   if (!b || b.provider !== provider)
     throw Error("Payment does not match the reservation");
   if (b.state === "paid") return;
+  if (provider === "upi" && (!b.upi_ref || b.verified_upi !== b.upi_ref))
+    throw Error("Bank verification required");
   if (
     b.state !== "reserved" ||
     (provider === "demo" && +new Date(b.expires_at) <= Date.now())
@@ -159,18 +161,28 @@ export async function settleBooking(
   await q.insert("payments", {
     tenant_id: t,
     sale_id: id,
+    ref: b.upi_ref || b.checkout_id,
     method:
-      provider === "demo"
-        ? "Demo payment"
-        : provider === "free"
-          ? "Complimentary"
-          : "Card",
+      provider === "upi"
+        ? "UPI"
+        : provider === "demo"
+          ? "Demo payment"
+          : provider === "free"
+            ? "Complimentary"
+            : "Card",
     amount: total,
   });
   await q.change(
     "bookings",
     { id: id },
-    { $set: { state: "paid", passes: passes, invoice_id: id } },
+    {
+      $set: {
+        state: "paid",
+        paid_at: new Date(),
+        passes: passes,
+        invoice_id: id,
+      },
+    },
   );
   if ((await connections(t)).Accounting)
     await q.insert("outbox", {
@@ -220,30 +232,22 @@ export async function bookingWebhook(req: Request, res: Response) {
     })
   )
     return res.sendStatus(401);
-  if (b.checkout_id && session.id !== b.checkout_id) return res.sendStatus(409);
-  if (event.type === "checkout.session.expired") {
-    await transaction(b.tenant_id, (q) =>
-      q.change(
-        "bookings",
-        { id: id, state: "reserved" },
-        { $set: { state: "expired" } },
-      ),
-    );
-    return res.sendStatus(204);
-  }
+  const expired = event.type === "checkout.session.expired";
   if (
-    event.type !== "checkout.session.completed" ||
-    session.payment_status !== "paid"
+    !expired &&
+    (![
+      "checkout.session.completed",
+      "checkout.session.async_payment_succeeded",
+    ].includes(event.type) ||
+      session.payment_status !== "paid")
   )
     return res.sendStatus(204);
   if (
-    session.amount_total !== b.quantity * b.unit_price ||
-    session.currency !== b.currency.toLowerCase()
+    (expired && session.payment_status === "paid") ||
+    !(await applyStripe(b, session, expired))
   )
     return res.sendStatus(409);
-  await transaction(b.tenant_id, (q) =>
-    settleBooking(q, b.tenant_id, id, "stripe"),
-  );
+  notifyProgramme();
   void notify(b.tenant_id);
   res.sendStatus(204);
 }
@@ -315,9 +319,45 @@ export async function seedProgramme() {
 }
 export function bookingRoutes() {
   const r = express.Router();
+  r.get("/live", programmeStream);
+  r.get("/availability", async (_req, res) => {
+    const events = await query.programme(true);
+    res.json(
+      events.map(({ id, tenant_id, tiers }) => ({ id, tenant_id, tiers })),
+    );
+  });
   r.get("/programme", async (_req, res) => {
     const events = await query.programme();
     res.json({ events, demo });
+  });
+  r.get("/event-meta/:slug", async (req,res)=>{
+    const slug=req.params.slug;
+    if(!/^[a-z0-9-]{3,100}$/.test(slug)) return res.sendStatus(404);
+    const [row]=await query.find("event_listings",{slug,published:true},{},"tenant_id event_id");
+    if(!row&&!/^[a-z0-9-]+--[a-f0-9]{12}$/.test(slug))return res.sendStatus(404);
+    // Legacy generated links can predate persisted slugs. Always verify the
+    // current listing, tenant, parent plan and end time in the public query.
+    const candidate=row|| (await query.programme(true,true)).find(e=>e.slug===slug);
+    if(!candidate)return res.sendStatus(404);
+    const target={tenant_id:candidate.tenant_id,id:candidate.event_id||candidate.id};
+    const event=(await query.programme(false,false,target)).find(e=>e.slug===slug);
+    if(!event)return res.sendStatus(404);
+    res.json(eventMetadata(event,site()+"/e/"+slug));
+  });
+  r.get("/methods/:tenant/:event", async (req, res) => {
+    const [listing] = await query.find(
+      "event_listings",
+      {
+        tenant_id: req.params.tenant,
+        event_id: req.params.event,
+        published: true,
+      },
+      {},
+      "event_id",
+    );
+    if (!listing) return res.sendStatus(404);
+    const methods = await connections(req.params.tenant);
+    res.json({ gateway: methods["Event tickets (Stripe)"] || demo });
   });
   r.get("/account", async (req, res) =>
     res.json({ account: (await account(req)) || null, demo }),
@@ -335,7 +375,7 @@ export function bookingRoutes() {
   });
   r.post("/logout", async (req, res) => {
     await revokeSession("portal", cookie(req));
-    res.clearCookie(cookieName, { path: "/" });
+    res.clearCookie(cookieName, sessionOptions("portal"));
     res.json({ ok: true });
   });
   r.post("/auth", async (req, res) => {
@@ -345,7 +385,7 @@ export function bookingRoutes() {
         role,
         name: z.string().trim().max(100).optional(),
         company: z.string().trim().max(160).optional(),
-        email: z.string().email().max(250).optional(),
+        email: z.string().trim().email().max(250).toLowerCase().optional(),
         password: z.string().max(128).optional(),
       })
       .parse(req.body);
@@ -385,11 +425,17 @@ export function bookingRoutes() {
       });
       return signIn(res, id);
     }
+    if (await limited("portal-account/" + a.role + "/" + a.email, 15))
+      return res.status(429).json({ error: "Try again in 15 minutes" });
     const [row] = await query.find("portal_accounts", {
       role: a.role,
       email: a.email.toLowerCase(),
     });
-    if (!row || !(await checkPassword(a.password, row.password)))
+    const valid = await checkPassword(
+      a.password,
+      row?.password || "unknown:" + "0".repeat(128),
+    );
+    if (!row || !valid)
       return res.status(401).json({ error: "Email or password is incorrect" });
     return signIn(res, row.id);
   });
@@ -399,14 +445,21 @@ export function bookingRoutes() {
     res.locals.buyer = a;
     next();
   });
-  r.get("/bookings", async (_req, res) => {
+  r.get("/bookings", async (req, res) => {
+    if (
+      req.query.account !== undefined &&
+      req.query.account !== res.locals.buyer.id
+    )
+      return res
+        .status(401)
+        .json({ error: "Your account changed. Sign in again." });
     const buyer = res.locals.buyer,
       rows = await query.bookings(buyer.id, false);
     const received = await query.bookings(buyer.id, true);
     const booked = rows.map((b) => ({
       ...b,
       state:
-        b.provider === "demo" &&
+        (b.provider === "demo" || (b.provider === "upi" && !b.upi_ref)) &&
         b.state === "reserved" &&
         +new Date(b.expires_at) <= Date.now()
           ? "expired"
@@ -439,6 +492,9 @@ export function bookingRoutes() {
         ...b,
         quantity: passes.length,
         passes,
+        upi_ref: undefined,
+        upi_uri: undefined,
+        review_note: undefined,
         unit_price: 0,
         checkout_url: null,
         receipt: null,
@@ -464,7 +520,8 @@ export function bookingRoutes() {
     await transaction(booking.tenant_id, async (q) => {
       const [b] = await q.find("bookings", { id: v.id }),
         p = b.passes.find((p: any) => p.id === v.ticket);
-      if (!p || p.claimedBy) throw Error("Pass is unavailable for transfer");
+      if (!p || p.voided || p.claimedBy)
+        throw Error("Pass is unavailable for transfer");
       const [t] = await q.find("tickets", { id: p.id });
       if (t.used_at) throw Error("Pass is already used");
       await q.change(
@@ -507,7 +564,7 @@ export function bookingRoutes() {
       if (claim.claimed_by === buyer.id) return;
       if (claim.claimed_by) throw Error("Invitation was already claimed");
       const [ticket] = await q.ticket({ id: v.ticket_id });
-      if (ticket.used_at || +new Date(ticket.ends_at) <= Date.now())
+      if (!ticket || ticket.used_at || +new Date(ticket.ends_at) <= Date.now())
         throw Error("This pass can no longer be transferred");
       const pass = b.passes.find((p: any) => p.id === v.ticket_id);
       pass.token = seal({
@@ -559,10 +616,21 @@ export function bookingRoutes() {
           event: z.string().max(100),
           tier: z.string().max(250),
           quantity: z.number().int().min(1).max(20),
+          account: z.string().max(100).optional(),
+          method: z.enum(["upi", "gateway"]).default("gateway"),
+          quotedPrice: z.number().int().nonnegative().optional(),
+          quotedGroup:z.number().int().positive().optional(),
+          quotedCurrency:z.string().length(3).optional(),
           answers: z.array(z.array(z.string()).max(15)).max(20).optional(),
           names: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
         })
         .parse(req.body);
+    if (v.account !== undefined && v.account !== a.id)
+      return res
+        .status(401)
+        .json({ error: "Your account changed. Sign in again." });
+    if (await limited("reserve/" + a.id, 60))
+      throw Error("Please wait before reserving more passes");
     const names = v.names || (v.quantity === 1 ? [a.name] : []);
     if (names.length !== v.quantity)
       throw Error("Enter a name for every ticket");
@@ -575,21 +643,52 @@ export function bookingRoutes() {
         false
     )
       throw Error("Ticketing is unavailable");
+    if (tenant.parent_id) {
+      const [parent] = await query.find("tenants", {
+        id: tenant.parent_id,
+        status: "active",
+      });
+      if (
+        !parent?.features.events ||
+        (parent.expires && parent.expires <= new Date()) ||
+        (await query.find("plans", { name: parent.plan }))[0]?.features
+          .events === false
+      )
+        throw Error("Ticketing is unavailable");
+    }
     const b = await transaction(v.tenant, async (q) => {
       const [event] = await q.lockEvent(v.event, true);
       if (!event || !event.published || +new Date(event.ends_at) <= Date.now())
         throw Error("Event is unavailable");
-      const tier = event.tiers.find((x: any) => x.name === v.tier);
+      const tier = event.tiers?.find((x: any) => x.name === v.tier);
       if (!tier) throw Error("Unknown pass type");
       if (v.answers && v.answers.length !== v.quantity)
         throw Error("Complete a form for each ticket");
       const answers = names.map((_, i) =>
         validateAnswers(event.questions, v.answers?.[i]),
       );
-      const [old] = await q.find("bookings", { id: v.id });
+      const [previous] = await q.find("bookings", { id: v.id });
+      const old =
+        previous ||
+        (
+          await q.find("bookings", {
+            account_id: a.id,
+            event_id: v.event,
+            tier: v.tier,
+            quantity: v.quantity,
+            state: "reserved",
+            $or: [
+              { provider: "stripe" },
+              { provider: "upi", expires_at: { $gt: new Date() } },
+              { provider: "upi", upi_ref: { $type: "string" } },
+            ],
+          })
+        ).find((r) => JSON.stringify(r.buyer.names) === JSON.stringify(names));
       if (old) {
         if (
           old.account_id !== a.id ||
+          (old.provider === "upi") !==
+            (v.method === "upi" && old.unit_price > 0) ||
           old.tier !== tier.name ||
           old.event_id !== v.event ||
           old.quantity !== v.quantity ||
@@ -601,6 +700,15 @@ export function bookingRoutes() {
           throw Error("Booking reference is in use");
         return old;
       }
+      // Existing holds retain their original checkout, price and expiry.
+      const phase=salesPhase(event.sales);
+      if(phase!=="open") throw Error(phase==="scheduled"?"Ticket sales have not opened.":"Ticket sales have closed.");
+      if(v.quantity>(event.sales?.limit ?? 20)) throw Error("Too many passes for one booking.");
+      if((v.quotedGroup!=null&&v.quotedGroup!==tier.group)||
+        (v.quotedCurrency!=null&&v.quotedCurrency!==(tenant.brand.currency||"INR")))
+        throw Error("Pass details changed. Refresh before paying.");
+      if (v.quotedPrice != null && v.quotedPrice !== tier.price)
+        throw Error("Pass price changed. Refresh before paying.");
       const [used] = await q.capacity(v.event, tier.name, false),
         [held] = await q.capacity(v.event, tier.name, true);
       if (used.n + held.n + v.quantity * tier.group > tier.capacity)
@@ -609,12 +717,18 @@ export function bookingRoutes() {
         provider =
           tier.price === 0
             ? "free"
-            : cfg.STRIPE_KEY &&
-                (cfg.STRIPE_BOOKING_SECRET || cfg.STRIPE_WEBHOOK_SECRET)
-              ? "stripe"
-              : demo
-                ? "demo"
-                : null;
+            : v.method === "upi"
+              ? tenant.event_upi?.enabled &&
+                tenant.event_upi.vpa &&
+                (tenant.brand.currency || "INR") === "INR"
+                ? "upi"
+                : null
+              : cfg.STRIPE_KEY &&
+                  (cfg.STRIPE_BOOKING_SECRET || cfg.STRIPE_WEBHOOK_SECRET)
+                ? "stripe"
+                : demo
+                  ? "demo"
+                  : null;
       if (!provider)
         throw Error("The organizer has not connected event payments");
       const [row] = await q.insert("bookings", {
@@ -629,6 +743,20 @@ export function bookingRoutes() {
         currency: tenant.brand.currency || "INR",
         state: "reserved",
         provider: provider,
+        ...(provider === "upi"
+          ? {
+              upi_payee: tenant.event_upi.vpa,
+              upi_uri:
+                upiUri(
+                  { name: tenant.name, brand: { upi: tenant.event_upi.vpa } },
+                  tier.price * v.quantity,
+                ) +
+                "&tr=" +
+                v.id.replaceAll("-", "") +
+                "&tn=" +
+                encodeURIComponent("Booking " + v.id),
+            }
+          : {}),
         expires_at: new Date(Date.now() + 45 * 60000),
         buyer: { ...a, names },
         answers,
@@ -640,67 +768,83 @@ export function bookingRoutes() {
       }
       return row;
     });
-    if (b.state === "expired") throw Error("Start a new booking");
+    notifyProgramme();
+    if (["expired", "rejected"].includes(b.state))
+      return res
+        .status(410)
+        .json({ error: "Hold closed. Start a new booking." });
+    if (b.provider === "upi")
+      return res.json({ id: b.id, state: b.state, provider: b.provider });
     if (b.state === "paid" || b.provider === "demo" || b.checkout_url)
       return res.json({
         id: b.id,
         provider: b.provider,
         state: b.state,
-        url: b.checkout_url,
+        url:
+          b.state === "reserved" && +new Date(b.expires_at) > Date.now()
+            ? b.checkout_url
+            : undefined,
       });
-    const portal = a.role === "business" ? "/business" : "/tickets",
-      returnUrl = site() + portal + "?booking=" + b.id;
-    const form = new URLSearchParams({
-      mode: "payment",
-      "payment_method_types[0]": "card",
-      success_url: returnUrl,
-      cancel_url: returnUrl,
-      client_reference_id: b.id,
-      customer_email: a.email,
-      "line_items[0][price_data][currency]": b.currency.toLowerCase(),
-      "line_items[0][price_data][product_data][name]":
-        b.tier + " · event admission",
-      "line_items[0][price_data][unit_amount]": String(b.unit_price),
-      "line_items[0][quantity]": String(b.quantity),
-      expires_at: String(Math.floor(+new Date(b.expires_at) / 1000)),
-    });
-    const response = await fetch(
-      "https://api.stripe.com/v1/checkout/sessions",
-      {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer " + (await configFor(b.tenant_id)).STRIPE_KEY,
-          "Idempotency-Key": b.id,
-        },
-        body: form,
-        signal: AbortSignal.timeout(12000),
-      },
-    );
-    if (!response.ok) {
-      if (response.status === 400)
-        await transaction(b.tenant_id, (q) =>
-          q.change(
-            "bookings",
-            { id: b.id, state: "reserved", checkout_id: null },
-            { $set: { state: "expired" } },
-          ),
-        );
-      throw Error("Checkout could not start. Please try again.");
-    }
-    const result: any = await response.json();
-    await transaction(b.tenant_id, (q) =>
-      q.change(
-        "bookings",
-        { id: b.id },
-        { $set: { checkout_id: result.id, checkout_url: result.url } },
-      ),
-    );
+    const result = await openStripe(b);
     res.json({
       id: b.id,
       provider: b.provider,
       state: b.state,
       url: result.url,
     });
+  });
+  r.post("/reconcile", async (req, res) => {
+    const buyer = res.locals.buyer;
+    if (await limited("booking-recovery/" + buyer.id, 30))
+      throw Error("Please wait before checking again");
+    const [b] = await query.find("bookings", {
+      id: z.string().uuid().parse(req.body.id),
+      account_id: buyer.id,
+      provider: "stripe",
+    });
+    if (!b) throw Error("Booking unavailable");
+    if (b.state === "reserved") await reconcileBooking(b);
+    res.json({ ok: true });
+  });
+  r.post("/upi-reference", async (req, res) => {
+    const { id, reference } = z
+      .object({
+        id: z.string().uuid(),
+        reference: z
+          .string()
+          .trim()
+          .regex(/^\d{12}$/, "Enter the 12-digit bank reference"),
+      })
+      .parse(req.body);
+    const buyer = res.locals.buyer;
+    if (await limited("upi/" + buyer.id, 30)) throw Error("Try again later");
+    const [b] = await query.find("bookings", {
+      id,
+      account_id: buyer.id,
+      provider: "upi",
+    });
+    if (!b) throw Error("Booking unavailable");
+    await transaction(b.tenant_id, async (q) => {
+      if (b.upi_ref === reference) return;
+      const rows = await q.change(
+        "bookings",
+        {
+          id,
+          state: "reserved",
+          expires_at: { $gt: new Date() },
+          upi_ref: null,
+        },
+        { $set: { upi_ref: reference, submitted_at: new Date() } },
+      );
+      if (!rows.length)
+        throw Error(
+          "Hold closed or already submitted. Contact the organizer if debited.",
+        );
+      await audit(q, b.tenant_id, buyer.id, "upi.submitted", id);
+    });
+    notifyProgramme();
+    void notify(b.tenant_id);
+    res.json({ ok: true });
   });
   r.post("/demo-payment", async (req, res) => {
     if (!demo) return res.status(403).json({ error: "Demo disabled" });
@@ -713,8 +857,220 @@ export function bookingRoutes() {
     await transaction(b.tenant_id, (q) =>
       settleBooking(q, b.tenant_id, b.id, "demo"),
     );
+    notifyProgramme();
     void notify(b.tenant_id);
     res.json({ ok: true });
   });
   return r;
+}
+
+async function openStripe(b: any) {
+  if (b.provider !== "stripe") throw Error("Invalid payment method");
+  // A lost response is not a declined payment. Never recreate a session
+  // once Stripe could have discarded the original idempotency key.
+  if (!b.created_at || Date.now() - +new Date(b.created_at) >= day)
+    throw Error(
+      "The organizer must verify the original checkout. Do not pay again.",
+    );
+  const key = (await configFor(b.tenant_id)).STRIPE_KEY;
+  if (!key)
+    throw Error(
+      "Payment setup unavailable. Check your ticket wallet before retrying.",
+    );
+  const a = b.buyer;
+  const portal = a.role === "business" ? "/business" : "/tickets",
+    returnUrl = site() + portal + "?booking=" + b.id;
+  const form = new URLSearchParams({
+    mode: "payment",
+    "payment_method_types[0]": "card",
+    success_url: returnUrl,
+    cancel_url: returnUrl,
+    client_reference_id: b.id,
+    customer_email: a.email,
+    "line_items[0][price_data][currency]": b.currency.toLowerCase(),
+    "line_items[0][price_data][product_data][name]":
+      b.tier + " · event admission",
+    "line_items[0][price_data][unit_amount]": String(b.unit_price),
+    "line_items[0][quantity]": String(b.quantity),
+    expires_at: String(Math.floor(+new Date(b.expires_at) / 1000)),
+  });
+  const response = await fetch("https://api.stripe.com/v1/checkout/sessions", {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + key,
+      "Idempotency-Key": b.id,
+    },
+    body: form,
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!response.ok) {
+    const failure = (await response.json().catch(() => null)) as {
+      error?: { type?: string };
+    } | null;
+    // Only an explicit validation rejection rules out a new checkout.
+    // A timeout, idempotency conflict or unknown response keeps the hold.
+    if (
+      response.status === 400 &&
+      failure?.error?.type === "invalid_request_error"
+    ) {
+      await transaction(b.tenant_id, async (q) => {
+        const changed = await q.change(
+          "bookings",
+          { id: b.id, state: "reserved", checkout_id: null },
+          { $set: { state: "expired", checked_at: new Date() } },
+        );
+        if (changed.length)
+          await audit(
+            q,
+            b.tenant_id,
+            "Stripe",
+            "booking.checkout_rejected",
+            b.id,
+          );
+      });
+      notifyProgramme();
+      throw Error(
+        "Checkout was rejected. Check the booking in your ticket wallet.",
+      );
+    }
+    throw Error(
+      "Checkout could not be verified. Check your ticket wallet before retrying.",
+    );
+  }
+  const result: any = await response.json();
+  if (
+    !/^cs_[\w-]+$/.test(result.id) ||
+    result.client_reference_id !== b.id ||
+    result.amount_total !== b.quantity * b.unit_price ||
+    result.currency !== b.currency.toLowerCase() ||
+    (result.status != null && result.status !== "open") ||
+    typeof result.url !== "string" ||
+    !/^https:\/\//.test(result.url)
+  )
+    throw Error("Unexpected Stripe checkout response");
+  const saved = await transaction(b.tenant_id, (q) =>
+    q.change(
+      "bookings",
+      {
+        id: b.id,
+        state: "reserved",
+        $or: [{ checkout_id: null }, { checkout_id: result.id }],
+      },
+      { $set: { checkout_id: result.id, checkout_url: result.url } },
+    ),
+  );
+
+  if (!saved.length)
+    throw Error("Checkout changed. Check your ticket wallet before paying.");
+  return result;
+}
+async function applyStripe(b: any, session: any, expired: boolean) {
+  if (
+    !session?.id ||
+    typeof session.id !== "string" ||
+    session.client_reference_id !== b.id ||
+    (b.checkout_id && session.id !== b.checkout_id) ||
+    (!expired &&
+      (session.payment_status !== "paid" ||
+        session.amount_total !== b.quantity * b.unit_price ||
+        session.currency !== b.currency.toLowerCase()))
+  )
+    return false;
+  return transaction(b.tenant_id, async (q) => {
+    const [current] = await q.find("bookings", {
+      id: b.id,
+      provider: "stripe",
+    });
+    if (!current || (current.checkout_id && session.id !== current.checkout_id))
+      return false;
+    if (current.state !== "reserved")
+      return current.state === (expired ? "expired" : "paid");
+    await q.change(
+      "bookings",
+      { id: b.id },
+      {
+        $set: {
+          checkout_id: session.id,
+          checked_at: new Date(),
+          ...(expired ? { state: "expired" } : {}),
+        },
+      },
+    );
+    if (expired) await audit(q, b.tenant_id, "Stripe", "booking.expired", b.id);
+    else await settleBooking(q, b.tenant_id, b.id, "stripe");
+    return true;
+  });
+}
+export async function reconcileBooking(b: any) {
+  if (!b.checkout_id) {
+    // Recreate the same request only. Stripe deduplicates by booking id.
+    await openStripe(b);
+    return;
+  }
+  const key = (await configFor(b.tenant_id)).STRIPE_KEY;
+  if (!key) throw Error("Stripe is unavailable");
+  const response = await fetch(
+    "https://api.stripe.com/v1/checkout/sessions/" +
+      encodeURIComponent(b.checkout_id),
+    {
+      headers: { Authorization: "Bearer " + key },
+      signal: AbortSignal.timeout(9000),
+    },
+  );
+  if (!response.ok) throw Error("Unable to verify checkout. Do not pay again.");
+  const session: any = await response.json();
+  if (
+    session.status === "open" &&
+    session.id === b.checkout_id &&
+    session.client_reference_id === b.id
+  )
+    return;
+  if (
+    !["complete", "expired"].includes(session.status) ||
+    !(await applyStripe(
+      b,
+      session,
+      session.status === "expired" && session.payment_status !== "paid",
+    ))
+  )
+    throw Error("Payment has not been verified");
+  notifyProgramme();
+  void notify(b.tenant_id);
+}
+export async function bookingMaintenance() {
+  const rows = await query.find(
+    "bookings",
+    {
+      state: "reserved",
+      provider: "stripe",
+      $and: [
+        {
+          $or: [
+            { checkout_id: { $type: "string" } },
+            { created_at: { $gt: new Date(Date.now() - day) } },
+          ],
+        },
+      ],
+      $or: [
+        { checked_at: null },
+        { checked_at: { $lt: new Date(Date.now() - 60000) } },
+      ],
+    },
+    { checked_at: 1 },
+    "",
+    12,
+  );
+  for (const b of rows) {
+    const claimed = await query.change(
+      "bookings",
+      { id: b.id, state: "reserved", checked_at: b.checked_at ?? null },
+      { $set: { checked_at: new Date() } },
+    );
+    if (claimed.length)
+      try {
+        await reconcileBooking(claimed[0]);
+      } catch {
+        console.warn("Stripe booking verification pending", b.id);
+      }
+  }
 }

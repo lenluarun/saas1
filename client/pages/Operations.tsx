@@ -2,8 +2,9 @@ import { confirmPdf, recipient, sendWaiting } from "./direct";
 import { GuestList } from "./GuestList";
 import { ItemCapture } from "../ItemCapture";
 import { QRDownloads } from "../QRDownloads";
-import { QuestionEditor, TicketFields } from "../TicketForm";
-import { passDate, type Question } from "../../shared/tickets";
+import { ListingEditor, type Listing } from "./Platform";
+import { TicketFields } from "../TicketForm";
+import { passDate } from "../../shared/tickets";
 import { ReplaceCatalog } from "./Enrollment";
 import { CameraItem, Codes, ImportItems, identifyItem } from "./RegisterTools";
 import { useEffect, useRef, useState } from "react";
@@ -25,6 +26,7 @@ import {
   Users,
 } from "lucide-react";
 import { api } from "../offline";
+import { pending, type Bin } from "../../shared/putAway";
 import {
   CardHead,
   dateLabel,
@@ -256,36 +258,58 @@ export function BarcodeLabel({ p }: { p: Product }) {
     </>
   );
 }
-function StockLots({ p }: { p: Product }) {
+function StockLots({ p, put = false }: { p: Product; put?: boolean }) {
   const { act, notice } = useWS(),
     [rows, R] = useState<any[]>([]),
+    [loading, setLoading] = useState(true),
     [err, E] = useState(""),
     [busy, B] = useState(false);
   const load = () =>
-    api("/lots/" + p.id)
+    api("/lots/" + encodeURIComponent(p.id))
       .then(R)
-      .catch((e) => E(e.message));
+      .catch((e) => { R([]); E(e.message) })
+      .finally(() => setLoading(false));
   useEffect(() => {
     load();
   }, [p.id]);
   return (
     <>
-      <h2>Stock batches</h2>
+      <h2>{put ? "Put away" : "Stock batches"}</h2>
       <p className="muted">
         {p.name} · {p.sku}
       </p>
-      {rows.map((r) => (
+      {put && <p>Assign received stock to a shelf or bin. Stock on hand stays the same.</p>}
+      {rows.map((r) => <div className="stock-lot" key={r.id}>
         <div className="listrow" key={r.batch}>
           <div>
             <b>{r.batch}</b>
             <small>{r.expiry?.slice(0, 10) || "No expiry"}</small>
+            {r.bins?.map((b: Bin) => <small key={b.location}>{b.location} · {b.quantity} {p.unit}</small>)}
+            <small>{pending(r.quantity,r.bins)} {p.unit} awaiting put away</small>
           </div>
           <span>
             {Number(r.quantity)} {p.unit}
           </span>
         </div>
-      ))}
-      <form
+        {put && pending(r.quantity,r.bins)>0 && <form className="form mt" onSubmit={async e=>{
+          e.preventDefault();
+          if (busy) return;
+          const form=e.currentTarget, values=new FormData(form);
+          B(true); E("");
+          try {
+            await act("putAway",{product_id:p.id,lot:r.id,quantity:Number(values.get("quantity")),location:values.get("location")});
+            form.reset(); notice("Location saved");
+          } catch (e) { E((e as Error).message) }
+          finally { await load(); B(false) }
+        }}>
+          <label>Shelf or bin<input name="location" required maxLength={60} placeholder="Aisle 2 · B4"/></label>
+          <label>Quantity<input type="number" name="quantity" required min={p.unit==="kg"?0.001:1} step={p.unit==="kg"?0.001:1} max={pending(r.quantity,r.bins)}/></label>
+          <button className="btn primary" disabled={busy}>Put away · {r.batch}</button>
+        </form>}
+      </div>)}
+      {put && !loading && !rows.length && !err && <p>No batches available.</p>}
+      {put && err && <p className="error" role="alert">{err}</p>}
+      {!put && <form
         className="form mt"
         onSubmit={async (e) => {
           e.preventDefault();
@@ -294,6 +318,7 @@ function StockLots({ p }: { p: Product }) {
             f = Object.fromEntries(new FormData(form));
           B(true);
           try {
+            E("");
             await act("receive", {
               product_id: p.id,
               batch: f.batch,
@@ -303,7 +328,6 @@ function StockLots({ p }: { p: Product }) {
             await load();
             form.reset();
             notice("Stock received");
-            E("");
           } catch (e) {
             E((e as Error).message);
           } finally {
@@ -333,7 +357,7 @@ function StockLots({ p }: { p: Product }) {
         <button className="btn primary" disabled={busy}>
           Receive stock
         </button>
-      </form>
+      </form>}
     </>
   );
 }
@@ -570,6 +594,9 @@ export function Inventory() {
                       >
                         <Barcode size={16} />
                       </button>
+                      {d.tenant.features.retail && (edit || d.user.role === "floor") && <button className="btn mini" onClick={() => modal(<StockLots p={p} put />)}>
+                        Put away
+                      </button>}
                       {edit && (
                         <>
                           <button
@@ -1022,150 +1049,24 @@ export function Orders() {
   );
 }
 function NewEvent({ copy }: { copy?: EventRow }) {
-  const { act, close, notice, d } = useWS(),
-    [questions, Questions] = useState<Question[]>(copy?.questions || []),
-    [busy, Busy] = useState(false),
-    [tiers, T] = useState(
-      copy?.tiers.map((t) => ({ ...t, price: t.price / 100 })) || [
-        { name: "General Admission", price: 15, capacity: 100, group: 1 },
-      ],
-    ),
-    [err, E] = useState("");
+  const { act, close, notice, d } = useWS();
   return (
-    <>
-      <h2>Create event</h2>
-      <form
-        className="form"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const f = Object.fromEntries(new FormData(e.currentTarget));
-          try {
-            if (busy) return;
-            Busy(true);
-            await act("event", {
-              ...f,
-              publish: f.publish === "on",
-              questions: questions.map((q) => ({
-                ...q,
-                options: q.options?.map((s) => s.trim()).filter(Boolean),
-              })),
-              starts_at: new Date(String(f.starts_at)).toISOString(),
-              ends_at: new Date(String(f.ends_at)).toISOString(),
-              tiers: tiers.map((t) => ({
-                ...t,
-                price: Math.round(t.price * 100),
-              })),
-            });
-            close();
-            notice(
-              f.publish
-                ? "Event published on the homepage"
-                : "Private event created",
-            );
-          } catch (e) {
-            E((e as Error).message);
-          } finally {
-            Busy(false);
-          }
-        }}
-      >
-        {[
-          ["name", "Event name", "text"],
-          ["venue", "Venue", "text"],
-          ["starts_at", "Start", "datetime-local"],
-          ["ends_at", "End", "datetime-local"],
-        ].map(([k, l, t]) => (
-          <label key={k}>
-            {l}
-            <input
-              name={k}
-              type={t}
-              defaultValue={
-                copy &&
-                (k === "venue"
-                  ? copy.venue
-                  : k === "name"
-                    ? copy.name + " (copy)"
-                    : "")
-              }
-              required
-            />
-          </label>
-        ))}
-        {tiers.map((t, i) => (
-          <fieldset key={i}>
-            <legend>Pass tier {i + 1}</legend>
-            {(["name", "price", "capacity", "group"] as const).map((k, n) => (
-              <label key={k}>
-                {
-                  [
-                    "Pass name",
-                    "Price (" + (d.tenant.brand.currency || "INR") + ")",
-                    "Capacity (people)",
-                    "People per pass",
-                  ][n]
-                }
-                <input
-                  type={k === "name" ? "text" : "number"}
-                  step={k === "price" ? ".01" : "1"}
-                  min={k === "price" ? 0 : 1}
-                  required
-                  value={t[k]}
-                  onChange={(e) =>
-                    T(
-                      tiers.map((v, j) =>
-                        j === i
-                          ? {
-                              ...v,
-                              [k]:
-                                k === "name"
-                                  ? e.target.value
-                                  : Number(e.target.value),
-                            }
-                          : v,
-                      ),
-                    )
-                  }
-                />
-              </label>
-            ))}
-            {tiers.length > 1 && (
-              <button
-                className="btn"
-                type="button"
-                onClick={() => T(tiers.filter((_, j) => j !== i))}
-              >
-                Remove tier
-              </button>
-            )}
-          </fieldset>
-        ))}
-        <button
-          type="button"
-          className="btn"
-          onClick={() =>
-            T([...tiers, { name: "VIP", price: 35, capacity: 50, group: 1 }])
-          }
-        >
-          Add pass tier
-        </button>
-        <QuestionEditor fields={questions} onChange={Questions} />
-        <label className="check">
-          <input type="checkbox" name="publish" />
-          Publish on the homepage and open public bookings
-        </label>
-        <small>
-          Leave unchecked to keep the event private. You can change the poster
-          and description in Booking office.
-        </small>
-        {err && <p className="error">{err}</p>}
-        <button className="btn primary" disabled={busy}>
-          Create event
-        </button>
-      </form>
-    </>
+    <ListingEditor
+      copy={copy}
+      currency={d.tenant.brand.currency || "INR"}
+      create={async (input, id) => {
+        await act("event", input, id);
+        notice(
+          input.publish
+            ? "Event published on the homepage"
+            : "Private event created",
+        );
+      }}
+      done={async () => close()}
+    />
   );
 }
+
 function Issue({ ev }: { ev: EventRow }) {
   const { d, act } = useWS(),
     [holder, Holder] = useState(""),
@@ -1450,7 +1351,7 @@ function EventStatus({ ev }: { ev: EventRow }) {
   );
 }
 export function Events() {
-  const { d, go, modal } = useWS();
+  const { d, go, modal, notice, close, refresh } = useWS();
   const [deleted, Deleted] = useState(false),
     [search, Search] = useState("");
   const visible = d.events.filter(
@@ -1464,7 +1365,7 @@ export function Events() {
     <>
       <Head
         title="Events"
-        sub="Choose whether to publish when creating an event. Manage public listings in the booking office."
+        sub="Design an event page, set ticket limits and choose when to publish."
       >
         <button className="btn" onClick={() => go("Booking office")}>
           <Ticket size={15} />
@@ -1560,6 +1461,37 @@ export function Events() {
                   {Date.parse(ev.ends_at) <= Date.now()
                     ? "Event ended"
                     : "Issue ticket"}
+                </button>
+              )}
+              {!deleted && !d.user.event_id && (
+                <button
+                  className="btn"
+                  onClick={async () => {
+                    try {
+                      const rows: Listing[] = await api(
+                        "/studio/listings?id=" + encodeURIComponent(ev.id),
+                      );
+                      const listing = rows.find((row) => row.id === ev.id);
+                      if (!listing) throw Error("Event unavailable");
+                      modal(
+                        <ListingEditor
+                          r={listing}
+                          currency={d.tenant.brand.currency || "INR"}
+                          done={async () => {
+                            close();
+                            notice("Event page saved");
+                            void refresh().catch(() =>
+                              notice("Saved. Refresh to load the latest data."),
+                            );
+                          }}
+                        />,
+                      );
+                    } catch (error: any) {
+                      notice(error.message);
+                    }
+                  }}
+                >
+                  Customize page
                 </button>
               )}
               <button

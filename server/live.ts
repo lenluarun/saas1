@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import type { Request, Response } from "express";
 
-import { readSession } from "./sessions";
+import { readSession, cookieToken } from "./sessions";
 import { database } from "./db";
 const changes = new EventEmitter();
 changes.setMaxListeners(0);
@@ -32,7 +32,7 @@ export function listenDatabase() {
 }
 export function stream(req: Request, res: Response) {
   const tenant = res.locals.tenant.id,
-    token = /\btm_session=([a-f0-9]{64})\b/.exec(req.get("cookie") || "")?.[1];
+    token = cookieToken(req.get("cookie"), "tm_session");
   res.set({
     "Content-Type": "text/event-stream",
     "Cache-Control": "no-store",
@@ -56,6 +56,29 @@ export function stream(req: Request, res: Response) {
   }, 25000);
   res.on("close", () => {
     changes.off(tenant, send);
+    clearInterval(heartbeat);
+  });
+}
+
+// Only invalidation signals leave the public stream. No workspace, booking or buyer identifiers.
+const programmeChanges = new EventEmitter();
+programmeChanges.setMaxListeners(0);
+export function notifyProgramme(listing = false) {
+  programmeChanges.emit("changed", listing ? "programme" : "availability");
+}
+export function programmeStream(_req: Request, res: Response) {
+  res.set({
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-store",
+    "X-Accel-Buffering": "no",
+  });
+  res.flushHeaders();
+  res.write(": connected\n\n");
+  const send = (kind: string) => res.write("data: " + kind + "\n\n");
+  programmeChanges.on("changed", send);
+  const heartbeat = setInterval(() => res.write(": heartbeat\n\n"), 25000);
+  res.on("close", () => {
+    programmeChanges.off("changed", send);
     clearInterval(heartbeat);
   });
 }

@@ -5,13 +5,10 @@ import {
   createHash,
   randomBytes,
   timingSafeEqual,
-  scrypt as derive,
 } from "node:crypto";
-import { promisify } from "node:util";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { dataDir } from "./db";
-const scrypt = promisify(derive);
 async function secret() {
   if (process.env.QR_SECRET) {
     if (Buffer.byteLength(process.env.QR_SECRET) < 32)
@@ -37,6 +34,10 @@ async function secret() {
 const master = await secret();
 const key = (purpose: string) =>
   createHmac("sha256", master).update(purpose).digest();
+// Only delivered over the authenticated native session. Domain separation
+// keeps this device journal key independent of ticket and receipt secrets.
+export const journalKey = (tenant: string, actor: string) =>
+  key("native-journal/v1/" + JSON.stringify([tenant, actor])).toString("hex");
 export const digest = (s: string) =>
   createHash("sha256").update(s).digest("hex");
 export type Pass = {
@@ -89,17 +90,7 @@ export function open(token: string, p: Pass["p"]): Pass {
     throw Error("Invalid or expired code");
   }
 }
-export async function hashPassword(p: string) {
-  const s = randomBytes(16).toString("hex");
-  return s + ":" + ((await scrypt(p, s, 64)) as Buffer).toString("hex");
-}
-export async function checkPassword(p: string, h: string) {
-  const [s, k] = h.split(":");
-  return timingSafeEqual(
-    (await scrypt(p, s, 64)) as Buffer,
-    Buffer.from(k, "hex"),
-  );
-}
+export { checkPassword, hashPassword } from "./passwords";
 export function protect(value: string) {
   const iv = randomBytes(12),
     cipher = createCipheriv("aes-256-gcm", key("account/v1"), iv);

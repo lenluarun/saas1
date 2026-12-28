@@ -1,0 +1,128 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { businessDate, plusDays, cashbook, status, balance, overdueDays } from "../shared/billing";
+Object.assign(process.env,{NODE_ENV:"test",DEMO_MODE:"true",QR_SECRET:randomUUID()});
+const today=businessDate();
+const document={
+  customer:"Market",address:"Hill Road",date:plusDays(today,-10),due:plusDays(today,-5),
+  title:"Invoice",currency:"INR",payment:"",template:"Grid",notes:"",
+  items:[{label:"Repairs",quantity:2,price:5000,tax:10,discount:10}],
+};
+test("IST ageing, month boundaries and historical cashbook entries",()=>{
+  assert.equal(businessDate(new Date("2025-12-31T18:31:00Z")),"2026-01-01");
+  assert.equal(plusDays("2024-02-28",1),"2024-02-29");
+  const bill={id:"1",reference:"INV",total:9900,document,collected:1200};
+  assert.equal(status(bill,today),"Overdue");
+  assert.equal(overdueDays(bill,today),5);
+  assert.equal(balance(bill),8700);
+  const paid={...bill,paid_at:new Date().toISOString(),collected:undefined};
+  assert.equal(balance(paid),0);
+  assert.equal(cashbook([paid],[],today,today)[0].received,9900);
+  assert.equal(cashbook([paid],[],document.date,document.due).length,0);
+});
+test("quotations, receipts, expense audit, visibility and archived collections",async t=>{
+  const {app}=await import("../server/index");
+  const {createTenant}=await import("../server/seed");
+  const {transaction,connection}=await import("../server/db");
+  const {db,client}=connection();
+  const server=app.listen(0,"127.0.0.1");
+  await once(server,"listening");
+  t.after(async()=>{server.close();await db.dropDatabase();await client.close()});
+  const base="http://127.0.0.1:"+(server.address() as any).port+"/api/";
+  async function request(path:string,cookie:string,body?:object,want=200){
+    const r=await fetch(base+path,{headers:{cookie,"Content-Type":"application/json"},
+      method:body?"POST":"GET",body:body?JSON.stringify(body):undefined});
+    if(r.status!==want)assert.fail(path+" returned "+r.status+" instead of "+want+" "+(await r.text()).slice(0,150));
+    return r;
+  }
+  const login=async(role:string)=>(await request("demo","",{role})).headers.get("set-cookie")!.split(";")[0];
+  const owner=await login("owner"),manager=await login("manager"),cashier=await login("cashier");
+  const use=async(path:string,body?:object,want=200,cookie=owner)=>
+    (await request("studio/"+path,cookie,body,want)).json();
+  await use("register",undefined,401,"");
+  await use("register",undefined,403,cashier);
+  await db.collection("staff").updateOne({id:"demo-manager"},{$set:{department:"North"}});
+  const qid=randomUUID();
+  const quote={id:qid,document:{...document,due:plusDays(today,10),couponPercent:100}};
+  await use("quotes",{...quote,document},400);
+  await use("quotes",quote,200,manager);
+  await use("quotes",quote,200,manager);
+  const book=await use("register");
+  assert.equal(book.quotes.length,1);
+  assert.equal(book.quotes[0].total,9900);
+  assert.equal((await use("bills")).length,0);
+  const action={id:qid,action:"convert",terms:30};
+  await use("quote-action",action,400);
+  await use("quote-action",{id:qid,action:"accept"});
+  const converted=await use("quote-action",action);
+  assert.equal((await use("quote-action",action)).invoice,converted.invoice);
+  const bills=await use("bills",undefined,200,manager);
+  assert.equal(bills.length,1);
+  const bill=bills[0];
+  assert.equal(bill.document.due,plusDays(today,30));
+  assert.equal(bill.quotation,book.quotes[0].reference);
+  const entry={id:randomUUID(),amount:1000,method:"UPI",ref:"BANK002",note:"internal note",date:today};
+  const payment={...entry,bill:bill.id,version:1};
+  await use("receipts",{...payment,amount:9901},400);
+  await use("receipts",{...payment,amount:1.5},400);
+  await use("receipts",{...payment,date:plusDays(today,1)},400);
+  await use("receipts",{...payment,ref:""},400);
+  await use("receipts",payment,403,cashier);
+  await use("receipts",payment);
+  await use("receipts",payment);
+  await use("receipts",{...payment,amount:2000},400);
+  await use("receipts",{...payment,id:randomUUID(),ref:"other"},400);
+  await use("receipts",{...payment,id:randomUUID(),ref:"bank002",version:2},400);
+  const partial=(await use("bills"))[0];
+  assert.equal(partial.receipts.length,1);
+  assert.equal(partial.collected,1000);
+  await use("bills",{id:bill.id,document,version:2},400);
+  const link="public/bill/"+bill.token;
+  const pub=await (await request(link,"")).json();
+  assert.equal(pub.canPay,false);
+  assert.equal(pub.collected,1000);
+  assert.equal(pub.receipts,undefined);
+  assert.doesNotMatch(JSON.stringify(pub),/BANK002|internal note/);
+  await request(link+"/pay","",{},400);
+  const pdf=await request(link+"/pdf","");
+  assert.match(pdf.headers.get("content-type")||"",/pdf/);
+  const remaining={...payment,version:2,amount:8900,method:"Cash",ref:""};
+  const concurrent=await Promise.all([1,2].map(()=>fetch(base+"studio/receipts",{method:"POST",headers:{
+    cookie:owner,"Content-Type":"application/json"},body:JSON.stringify({...remaining,id:randomUUID()})})));
+  assert.deepEqual(concurrent.map(r=>r.status).sort(),[200,400]);
+  const full=(await use("bills"))[0];
+  assert.ok(full.paid_at);
+  assert.equal(full.collected,9900);
+  const correction={bill:bill.id,id:full.receipts[1].id,version:3,reason:"Entered against wrong bill"};
+  await use("void-receipt",correction,403,manager);
+  await use("void-receipt",correction);
+  assert.equal(balance((await use("bills"))[0]),8900);
+  const expense={...entry,id:randomUUID(),method:"Cash",amount:400,category:"Supplies",vendor:"Stationer",ref:""};
+  await use("expenses",expense,403,manager);
+  await use("expenses",expense);
+  await use("expenses",expense);
+  const reg=await use("register");
+  assert.equal(reg.expenses.length,1);
+  assert.equal((await use("register",undefined,200,manager)).expenses.length,0);
+  assert.equal(cashbook(await use("bills"),reg.expenses,today,today).reduce((s,r)=>s+r.received-r.spent,0),600);
+  await use("void-expense",{id:expense.id,reason:"Duplicate voucher"});
+  assert.ok((await use("register")).expenses[0].voided);
+  await db.collection("staff").updateOne({id:"demo-manager"},{$set:{department:"South"}});
+  assert.equal((await use("register",undefined,200,manager)).quotes.length,0);
+  await use("receipts",{...remaining,id:randomUUID(),version:4},400,manager);
+  await use("receipts",{...remaining,id:randomUUID(),version:4});
+  await db.collection("bills").updateOne({id:bill.id},{$set:{paid_at:new Date(Date.now()-61*86400000)}});
+  const {expirePaidBills}=await import("../server/digital");
+  await expirePaidBills();
+  const archived=(await use("register")).archive;
+  assert.equal(archived.length,1);
+  assert.equal(cashbook(archived,[],today,today).reduce((s,r)=>s+r.received,0),9900);
+  assert.equal(await db.collection("audit").countDocuments({action:"bill.receipt"}),3);
+  const password=randomUUID();
+  await transaction(null,q=>createTenant(q,"other","Other shop","other-shop","Other","other@shop.invalid",password));
+  const other=(await request("login","",{email:"other@shop.invalid",password})).headers.get("set-cookie")!.split(";")[0];
+  assert.deepEqual(await use("register",undefined,200,other),{quotes:[],expenses:[],archive:[]});
+  await use("quote-action",action,400,other);
+});

@@ -1,6 +1,8 @@
+import { FeaturePricing } from "./FeaturePricing";
 import {
   googleAllowance,
   googleExtraPrice,
+  annualPrice,
   monthlyContract,
 } from "../../shared/workspacePlans";
 import { useEffect, useState } from "react";
@@ -25,6 +27,7 @@ import {
 } from "lucide-react";
 import { api, loadApi } from "../offline";
 import Security from "./Security";
+import { HomepageEditor, OrganizerOffice } from "./Platform";
 import "./owner.css";
 const reports: Record<string, string> = {
   notifications: "notifications",
@@ -63,6 +66,7 @@ const groups: [string, [string, string, any][]][] = [
       ["businesses", "All businesses", Building2],
       ["branches", "Branches", Store],
       ["subscriptions", "Subscription plans", CreditCard],
+      ["feature-pricing", "Feature pricing", CreditCard],
       ["branding", "Branding & access", Settings],
     ],
   ],
@@ -91,6 +95,8 @@ const groups: [string, [string, string, any][]][] = [
   [
     "Events",
     [
+      ["organizers", "Organizer controls", Building2],
+      ["homepage", "Homepage & ads", FileText],
       ["events", "All events", Ticket],
       ["bookings", "Bookings", Ticket],
       ["tickets", "Tickets", Ticket],
@@ -208,6 +214,96 @@ function Trend({ data }: any) {
     </section>
   );
 }
+function BusinessOwnerInvite({
+  tenant,
+}: {
+  tenant: { id: string; name: string };
+}) {
+  const [link, setLink] = useState(""),
+    [err, setError] = useState(""),
+    [busy, setBusy] = useState(false);
+  return (
+    <details className="bm-box control-panel">
+      <summary>Invite another owner for {tenant.name}</summary>
+      <p>
+        Business owners can manage this workspace and its payments. Existing
+        owners keep access. This invitation grants no platform privileges.
+      </p>
+      {link ? (
+        <div>
+          <label>
+            Private invitation link
+            <input readOnly value={link} onFocus={(e) => e.target.select()} />
+          </label>
+          <p>
+            Share privately with the approved owner. The link works once for the
+            specified email and expires in one hour.
+          </p>
+          <button type="button" onClick={() => setLink("")}>
+            Hide link
+          </button>
+        </div>
+      ) : (
+        <form
+          className="form"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (busy) return;
+            const form = e.currentTarget,
+              fields = Object.fromEntries(new FormData(form));
+            if (
+              !confirm(
+                "Give " +
+                  fields.email +
+                  " owner access to " +
+                  tenant.name +
+                  " when they accept?",
+              )
+            )
+              return;
+            setBusy(true);
+            setError("");
+            try {
+              const result = await api("/owner/business-owner-invite", {
+                id: tenant.id,
+                ...fields,
+              });
+              setLink(location.origin + "/join#" + result.token);
+            } catch (error: any) {
+              setError(error.message);
+            } finally {
+              form.reset();
+              setBusy(false);
+            }
+          }}
+        >
+          <label>
+            New owner email
+            <input type="email" name="email" autoComplete="off" required />
+          </label>
+          <label>
+            Confirm your platform password
+            <input
+              name="password"
+              type="password"
+              required
+              autoComplete="current-password"
+            />
+          </label>
+          <label>
+            Authenticator or recovery code if enabled
+            <input name="code" autoComplete="one-time-code" maxLength={32} />
+          </label>
+          {err && <p role="alert">{err}</p>}
+          <button className="gold" disabled={busy}>
+            Create private invitation
+          </button>
+        </form>
+      )}
+    </details>
+  );
+}
+
 export default function Owner({ user, logout, toggle, legacy }: any) {
   const tab = location.pathname.split("/")[2] || "dashboard";
   const title =
@@ -224,15 +320,17 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
     [page, P] = useState(1),
     [sort, T] = useState(""),
     [order, A] = useState("-1"),
+    [customerBusy, setCustomerBusy] = useState(false),
     [edit, B] = useState<any>(),
     [plan, L] = useState("Free"),
     [tick, U] = useState(0);
   useEffect(() => {
-    if (tab === "branding" || tab === "security") return;
+    if (tab === "branding" || tab === "security" || tab === "feature-pricing") return;
     const section =
       tab === "settings" || tab === "businesses"
         ? tab
-        : reports[tab] || tab === "subscriptions"
+        : reports[tab] ||
+            ["subscriptions", "organizers", "homepage"].includes(tab)
           ? "directory"
           : "dashboard";
     let live = true;
@@ -281,6 +379,7 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
     }
   }, [page, search, sort, order, tick, tab]);
   async function save(path: string, body: any) {
+    if (path === "/owner/customer") setCustomerBusy(true);
     E("");
     M("");
     try {
@@ -303,6 +402,8 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
     } catch (e: any) {
       E(e.message);
       window.scrollTo(0, 0);
+    } finally {
+      if (path === "/owner/customer") setCustomerBusy(false);
     }
   }
   const selected = data?.configured.find((p: any) => p.name === plan);
@@ -427,8 +528,14 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
             legacy
           ) : tab === "security" ? (
             <Security />
+          ) : tab === "feature-pricing" ? (
+            <FeaturePricing />
           ) : !data && !(tab === "users" && record) ? (
             !overviewError && <p role="status">Loading platform records…</p>
+          ) : tab === "homepage" ? (
+            <HomepageEditor />
+          ) : tab === "organizers" ? (
+            <OrganizerOffice tenants={data.tenants} />
           ) : tab === "settings" ? (
             <>
               <div className="bm-grid">
@@ -522,6 +629,18 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
             </>
           ) : tab === "businesses" ? (
             <>
+              {!edit && data.pending?.length>0 && (
+                <section className="bm-box">
+                  <h3>Workspace requests</h3>
+                  {data.pending.map(({workspaceRequest:r}:any)=>{
+                    const business=data.tenants.find((t:any)=>t.id===r.tenant);
+                    return business && <div className="bm-row" key={r.id}>
+                      <span style={{overflowWrap:"anywhere",minWidth:0}}>{business.name} · {r.request}</span>
+                      <button onClick={()=>B(business)}>Review request</button>
+                    </div>;
+                  })}
+                </section>
+              )}
               {edit && (
                 <form
                   className="bm-box form"
@@ -548,6 +667,7 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                       id: edit.id,
                       features: collect(f),
                       monthly_fee: Math.round(+fields.monthly_fee * 100),
+                      annual_discount: Number(fields.annual_discount || 0),
                       google_extras: Number(fields.google_extras || 0),
                       paymentConfirmed: f.has("paymentConfirmed"),
                       expires: fields.expires
@@ -634,6 +754,36 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                           required
                         />
                       </label>
+                      <label>
+                        Contract name
+                        <input
+                          name="contract"
+                          defaultValue={edit.contract || ""}
+                          maxLength={100}
+                          placeholder="Optional negotiated plan"
+                        />
+                      </label>
+                      <label>
+                        Billing period
+                        <select
+                          name="billing_cycle"
+                          defaultValue={edit.billing_cycle || "monthly"}
+                        >
+                          <option value="monthly">Monthly</option>
+                          <option value="yearly">Yearly</option>
+                        </select>
+                      </label>
+                      <label>
+                        Contract yearly discount (%)
+                        <input
+                          name="annual_discount"
+                          type="number"
+                          min="0"
+                          max="100"
+                          step=".01"
+                          defaultValue={edit.annual_discount ?? 0}
+                        />
+                      </label>
                       {(edit.chosenPlan ?? edit.plan) === "Growth" && (
                         <fieldset className="form">
                           <legend>Google Workspace add-ons</legend>
@@ -692,6 +842,21 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                         />
                       </label>
                       {flags(edit)}
+                      {data.pending?.some((r:any)=>r.workspaceRequest.tenant===edit.id) && (
+                        <fieldset className="form">
+                          <legend>Workspace requests</legend>
+                          <p>Review the plan, features and expiry above. Select a request to approve it when you save this business.</p>
+                          {data.pending.filter((r:any)=>r.workspaceRequest.tenant===edit.id).map(({workspaceRequest:r,email,created_at}:any)=>(
+                            <label className="check" key={r.id}>
+                              <input type="radio" name="approveRequest" value={r.id}/>
+                              <span style={{overflowWrap:"anywhere"}}>{r.request} · {email} · {new Date(created_at).toLocaleDateString()}</span>
+                            </label>
+                          ))}
+                          <button type="button" onClick={e=>{
+                            for(const radio of e.currentTarget.form!.querySelectorAll<HTMLInputElement>('input[name="approveRequest"]')) radio.checked=false;
+                          }}>Clear selection</button>
+                        </fieldset>
+                      )}
                     </>
                   )}
                   <div className="bm-row">
@@ -702,6 +867,11 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                   </div>
                 </form>
               )}
+              {edit?.id &&
+                edit.id !== user.tenant_id &&
+                edit.status === "active" && (
+                  <BusinessOwnerInvite key={"invite-" + edit.id} tenant={edit} />
+                )}
               <section className="bm-box">
                 <div className="bm-row">
                   {filter}
@@ -713,6 +883,9 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                             name,
                             plan,
                             monthly_fee,
+                            billing_cycle,
+                            annual_discount,
+                            contract,
                             google_extras = 0,
                             status,
                             volume,
@@ -721,7 +894,12 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                             plan,
                             monthly_fee,
                             google_extras,
+                            billing_cycle,
+                            annual_discount,
+                            contract,
                             total_monthly: monthlyContract({
+                              billing_cycle,
+                              annual_discount,
                               plan,
                               monthly_fee,
                               google_extras,
@@ -742,7 +920,17 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                     <div>
                       <h3>{t.name}</h3>
                       <small>
-                        {t.plan} · {money(monthlyContract(t))} / month ·{" "}
+                        {t.contract || t.plan} · {money(monthlyContract(t))} /
+                        month ·{" "}
+                        {t.billing_cycle === "yearly" &&
+                          "Base " +
+                            money(
+                              annualPrice(
+                                t.monthly_fee,
+                                t.annual_discount || 0,
+                              ),
+                            ) +
+                            " / year · "}
                         {t.status}
                         {t.plan === "Growth" &&
                           t.google_extras > 0 &&
@@ -779,6 +967,8 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
             <section className="bm-box">
               <div className="bm-row">
                 <h3>Plan terms</h3>
+                <a href="/owner/feature-pricing">Set feature and quantity prices ↗</a>
+                <a href="/owner/notifications">Custom pricing requests ↗</a>
                 <select
                   aria-label="Plan"
                   value={plan}
@@ -805,6 +995,10 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                     features: collect(f),
                     monthly: Math.round(Number(f.get("monthly")) * 100),
                     annual: Math.round(Number(f.get("annual")) * 100),
+                    discount:
+                      f.get("discount") === ""
+                        ? null
+                        : Number(f.get("discount")),
                     trialDays: Number(f.get("trialDays")),
                     limits: Object.fromEntries(
                       limits.map((k) => [
@@ -842,12 +1036,162 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                     </label>
                   ))}
                 </div>
+                <label>
+                  Yearly discount (%)
+                  <input
+                    name="discount"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step=".01"
+                    defaultValue={selected?.discount ?? ""}
+                    placeholder="Leave blank to use the annual price"
+                    onInput={(e) => {
+                      const form = e.currentTarget.form!;
+                      const annual = form.elements.namedItem(
+                        "annual",
+                      ) as HTMLInputElement;
+                      annual.required = !e.currentTarget.value;
+                      if (e.currentTarget.value)
+                        annual.value = String(
+                          annualPrice(
+                            Math.round(
+                              +(
+                                form.elements.namedItem(
+                                  "monthly",
+                                ) as HTMLInputElement
+                              ).value * 100,
+                            ),
+                            +e.currentTarget.value,
+                          ) / 100,
+                        );
+                    }}
+                  />
+                </label>
+                <small>
+                  When set, the discount overrides the annual price and applies
+                  to 12 monthly payments.
+                </small>
                 {flags(selected)}
                 <button className="gold">Save plan</button>
               </form>
             </section>
           ) : reports[tab] ? (
             <>
+              {tab === "notifications" && (
+                <section className="bm-box">
+                  <h3>Custom pricing requests</h3>
+                  <p>Review the pricing breakdown and requested quantities below. To set an agreed rate, open All businesses, choose Edit and enter the contract name, monthly fee and yearly discount.</p>
+                  <a href="/owner/businesses"><b>Set business pricing ↗</b></a>
+                </section>
+              )}
+              {tab === "customers" &&
+                (edit ? (
+                  <form
+                    key={edit.id || "new"}
+                    className="bm-box form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const f = new FormData(e.currentTarget);
+                      void save("/owner/customer", {
+                        ...(edit.id
+                          ? {
+                              action: "edit",
+                              id: edit.id,
+                              profile_version: edit.profile_version ?? 0,
+                              tenant_id: edit.tenant_id,
+                            }
+                          : {
+                              action: "create",
+                              tenant_id: f.get("tenant"),
+                              phone: f.get("phone"),
+                            }),
+                        name: f.get("name"),
+                        email: f.get("email"),
+                      });
+                    }}
+                  >
+                    <h3>{edit.id ? "Edit customer" : "Add customer"}</h3>
+                    <label>
+                      Business
+                      <select
+                        name="tenant"
+                        required
+                        disabled={!!edit.id}
+                        defaultValue={edit.tenant_id || ""}
+                      >
+                        <option value="" disabled>
+                          Choose a business
+                        </option>
+                        {data.tenants.map((t: any) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <div className="bm-grid">
+                      <label>
+                        Customer name
+                        <input
+                          name="name"
+                          required
+                          maxLength={100}
+                          defaultValue={edit.name}
+                        />
+                      </label>
+                      <label>
+                        Phone number
+                        <input
+                          name="phone"
+                          type="tel"
+                          required
+                          disabled={!!edit.id}
+                          maxLength={22}
+                          defaultValue={edit.phone}
+                        />
+                      </label>
+                      <label>
+                        Customer email
+                        <input
+                          name="email"
+                          type="email"
+                          maxLength={250}
+                          defaultValue={edit.email}
+                        />
+                      </label>
+                    </div>
+                    {edit.id && (
+                      <small>
+                        The phone number identifies this loyalty account.
+                        Editing contact details preserves all balances and
+                        receipts.
+                      </small>
+                    )}
+                    <div className="bm-row">
+                      <button type="button" onClick={() => B(null)}>
+                        Cancel
+                      </button>
+                      <button className="gold" disabled={customerBusy}>
+                        Save customer
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="bm-box bm-row">
+                    <p>
+                      Archived customers retain their balances and history.
+                      Restore a customer to use their account at checkout.
+                    </p>
+                    <button
+                      className="gold"
+                      disabled={customerBusy}
+                      onClick={() => B({})}
+                    >
+                      Add customer
+                    </button>
+                  </div>
+                ))}
               {tab === "branches" && (
                 <form
                   className="bm-box form"
@@ -900,6 +1244,7 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                       <table>
                         <thead>
                           <tr>
+                            {tab === "customers" && <th>Manage</th>}
                             {record.fields.map((k: string) => (
                               <th key={k}>
                                 <button
@@ -923,6 +1268,72 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                         <tbody>
                           {record.rows.map((r: any, i: number) => (
                             <tr key={i}>
+                              {tab === "customers" && (
+                                <td>
+                                  {!r.archived_at && (
+                                    <button
+                                      disabled={customerBusy}
+                                      onClick={async () => {
+                                        setCustomerBusy(true);
+                                        E("");
+                                        M("");
+                                        try {
+                                          const row = await loadApi(
+                                            "/owner/customer?" +
+                                              new URLSearchParams({
+                                                tenant_id: r.tenant_id,
+                                                id: r.id,
+                                              }),
+                                          );
+                                          if (row.archived_at)
+                                            throw Error(
+                                              "Refresh the directory to see the latest changes.",
+                                            );
+                                          B(row);
+                                        } catch (e: any) {
+                                          E(e.message);
+                                        } finally {
+                                          setCustomerBusy(false);
+                                          window.scrollTo(0, 0);
+                                        }
+                                      }}
+                                    >
+                                      Edit
+                                    </button>
+                                  )}{" "}
+                                  <button
+                                    disabled={customerBusy}
+                                    onClick={() => {
+                                      const business =
+                                        data.tenants.find(
+                                          (t: any) => t.id === r.tenant_id,
+                                        )?.name || r.tenant_id;
+                                      if (
+                                        !confirm(
+                                          (r.archived_at
+                                            ? "Restore "
+                                            : "Archive ") +
+                                            r.name +
+                                            " at " +
+                                            business +
+                                            "? Sales, store credit and points will be retained.",
+                                        )
+                                      )
+                                        return;
+                                      void save("/owner/customer", {
+                                        action: r.archived_at
+                                          ? "restore"
+                                          : "archive",
+                                        tenant_id: r.tenant_id,
+                                        id: r.id,
+                                        profile_version: r.profile_version ?? 0,
+                                      });
+                                    }}
+                                  >
+                                    {r.archived_at ? "Restore" : "Archive"}
+                                  </button>
+                                </td>
+                              )}
                               {record.fields.map((k: string) => (
                                 <td key={k}>
                                   {k === "tenant_id" ? (
@@ -975,7 +1386,7 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                                       Revoke
                                     </button>
                                   ) : (
-                                    display(k, r[k])
+                                    tab === 'notifications' && k === 'message' ? <div style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',width:'min(62vw, 460px)',lineHeight:1.55}}>{r[k]}</div> : display(k, r[k])
                                   )}
                                 </td>
                               ))}

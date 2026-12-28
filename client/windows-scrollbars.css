@@ -1,0 +1,54 @@
+/* Edge and WebView2 position the native arrow glyphs one pixel apart.
+   Use the same Fluent dimensions and colors in both Windows staff views.
+   Leave touch, high contrast and print layouts alone. */
+@media screen and (pointer: fine) and (forced-colors: none) and (prefers-contrast: no-preference) {
+  :is(html.windows:has(.app .sidebar), html.windows .app .sidebar nav) {
+    &::-webkit-scrollbar {
+      width: 15px;
+      height: 15px;
+      background-color: light-dark(#fcfcfc, #2c2c2c);
+    }
+    &::-webkit-scrollbar-thumb {
+      min-width: 17px;
+      min-height: 17px;
+      background: light-dark(#8b8b8b, #9f9f9f) padding-box;
+      border: solid transparent;
+    }
+    &::-webkit-scrollbar-thumb:vertical {
+      border-width: 0 3px;
+      border-radius: 7.5px / 4.5px;
+    }
+    &::-webkit-scrollbar-thumb:horizontal {
+      border-width: 3px 0;
+      border-radius: 4.5px / 7.5px;
+    }
+    &::-webkit-scrollbar-button:single-button {
+      display: block;
+      color: light-dark(#8b8b8b, #9f9f9f);
+      background-repeat: no-repeat;
+    }
+    &::-webkit-scrollbar-thumb:hover { background-color: light-dark(#636363, #bfbfbf); }
+    &::-webkit-scrollbar-button:single-button:hover { color: light-dark(#636363, #bfbfbf); }
+    &::-webkit-scrollbar-button:single-button:active { background-color: light-dark(#eee, #444); }
+    &::-webkit-scrollbar-button:single-button:vertical {
+      height: 18px;
+      background-size: 9px 5px;
+      background-position: center 7px;
+      background-image: conic-gradient(from 135deg at top, currentColor 90deg, transparent 0);
+    }
+    &::-webkit-scrollbar-button:single-button:vertical:increment {
+      background-position: center 5px;
+      background-image: conic-gradient(from -45deg at bottom, currentColor 90deg, transparent 0);
+    }
+    &::-webkit-scrollbar-button:single-button:horizontal {
+      width: 18px;
+      background-size: 5px 9px;
+      background-position: 7px center;
+      background-image: conic-gradient(from 45deg at left, currentColor 90deg, transparent 0);
+    }
+    &::-webkit-scrollbar-button:single-button:horizontal:increment {
+      background-position: 5px center;
+      background-image: conic-gradient(from 225deg at right, currentColor 90deg, transparent 0);
+    }
+  }
+}

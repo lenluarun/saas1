@@ -78,6 +78,9 @@ import "./style.css";
 import { Programme } from "./pages/Programme";
 import { DigitalBill, Billing, BookingOffice } from "./pages/Billing";
 import "./workspace-print.css";
+import "./windows-scrollbars.css";
+if (navigator.userAgent.includes("Windows NT"))
+  document.documentElement.classList.add("windows");
 const Owner = React.lazy(() => import("./pages/Owner"));
 const Security = React.lazy(() => import("./pages/Security"));
 const Website = React.lazy(() => import("./pages/Website"));
@@ -584,6 +587,11 @@ function App() {
           data = await loadApi(startupPath);
         } catch (err) {
           if ((err as any).status !== 401) throw err;
+          // An expired or revoked login must not unlock an old offline
+          // workspace after a subsequent reload. Retain pending sale records.
+          current.current = null;
+          Platform(null);
+          await forget().catch(() => {});
           // Only signed-out visitors need setup, demo and login branding.
           // Display the form while checking the service, preserving typed input.
           D(null);
@@ -709,9 +717,12 @@ function App() {
     if ((!d && !platform) || !online || (d?.user as any)?.support) return;
     const beat = () =>
       api("/presence", {}).catch((e) => {
-        if (platform && (e.status === 401 || e.status === 403)) {
+        if (e.status === 401 || e.status === 403) {
+          current.current = null;
+          D(null);
           Platform(null);
-          void forget();
+          M(null);
+          void forget().catch(() => {});
         }
       });
     void beat();
@@ -745,9 +756,9 @@ function App() {
     M(null);
     window.scrollTo(0, 0);
   }
-  async function act(kind: string, input: any) {
+  async function act(kind: string, input: any, requestId?: string) {
     if (!current.current) throw Error("Sign in to continue");
-    const r = await action(current.current, kind, input);
+    const r = await action(current.current, kind, input, requestId);
     if (r.offline) {
       Count((await pending(current.current)).length);
     } else {
@@ -1202,7 +1213,7 @@ createRoot(document.getElementById("root")!).render(
       "events",
       "fulfilment",
     ].includes(route) ||
-    (!route && location.hash && location.hash !== "#programme") ? (
+    (!route && location.hash && !["#programme","#custom-pricing"].includes(location.hash)) ? (
     <App />
   ) : (
     <Programme />

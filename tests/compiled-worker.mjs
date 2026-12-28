@@ -9,6 +9,7 @@ const id = randomUUID(),
   uri = "mongodb://127.0.0.1:27017/?replicaSet=rs0";
 const client = new MongoClient(uri);
 const db = client.db(name);
+const control = client.db("lenlu_bm_control_"+id.replaceAll("-",""));
 const mf = new Miniflare(
   convertV4MiniflareOptions({
     workers: [
@@ -19,12 +20,16 @@ const mf = new Miniflare(
         bindings: {
           NODE_ENV: "production",
           EDGE_RUNTIME: "1",
+          RELEASE: "local-release",
           EDGE_LOCAL: "1",
           MONGODB_URI: uri,
           MONGODB_DB: name,
+          BM_CONTROL_DB: control.databaseName,
+          BM_CONTROL_URI: uri,
           PUBLIC_BASE_URL: "https://example.invalid",
           QR_SECRET: randomBytes(48).toString("hex"),
         },
+        serviceBindings:{ASSETS:async()=>new Response(readFileSync(".cloudflare/output/v1/workers/default/assets/index.html","utf8"),{headers:{"content-type":"text/html"}})},
         queueProducers: { JOBS: "lenlu-bm-jobs" },
         queueConsumers: { "lenlu-bm-jobs": { maxBatchSize: 1 } },
         durableObjects: { API: { className: "Application", useSQLite: true } },
@@ -123,6 +128,45 @@ try {
     password: hash,
   });
   assert.equal((await call("/health/ready")).status, 200);
+  const nativeHeaders = {"X-BM-Client":"native"};
+  async function probe(expected) {
+    const r = await call("/api/native/ready", {headers:nativeHeaders});
+    assert.equal(r.status, expected);
+    assert.match(r.headers.get("cache-control"), /no-store/);
+    if (expected === 200) assert.deepEqual(await r.json(), {storage:"sheets", schema:1});
+    else if (expected === 409) {
+      assert.equal((await r.json()).code, "BM_SETUP_REQUIRED");
+      assert.equal(r.headers.get("retry-after"), null);
+      assert.equal(r.headers.get("set-cookie"), null);
+    }
+    else assert.equal(r.headers.get("retry-after"), "15");
+  }
+  await probe(409); // A website account cannot finish private enrollment.
+  const emptyLogin = await call("/api/login", {method:"POST",headers:{
+    ...nativeHeaders, "content-type":"application/json"
+  },body:JSON.stringify({email:"employee@example.invalid",password})});
+  assert.equal(emptyLogin.status,409);
+  assert.equal((await emptyLogin.json()).code, "BM_SETUP_REQUIRED");
+  assert.equal(emptyLogin.headers.get("set-cookie"), null);
+  // The empty private directory must not take the website offline.
+  for (const path of ["/health/public", "/health/ready"])
+    assert.equal((await call(path)).status, 200);
+  assert.equal((await (await call("/api/mode")).json()).available, undefined);
+  for (const col of ["sessions","login_history","limits"])
+    assert.equal(await control.collection(col).countDocuments(),0);
+  for (const col of ["audit", "tenants"]) {
+    const {insertedId} = await control.collection(col).insertOne({id: "prior"});
+    await probe(503); // A partially cleared directory must not reopen setup.
+    await control.collection(col).deleteOne({_id: insertedId});
+  }
+  await control.collection("staff").insertMany(await db.collection("staff").find({}).toArray());
+  await probe(503); // Orphan staff
+  await control.collection("staff").updateOne({id:"qa"},{$set:{disabled:true}});
+  await control.collection("tenants").insertOne({...tenant,name:"Native shop"});
+  await probe(503);
+  await control.collection("staff").updateOne({id:"qa"},{$set:{disabled:false}});
+  await probe(200);
+  assert.equal((await call("/api/native/ready")).status,503);
   assert.equal((await (await call("/api/mode")).json()).available, undefined);
   for (const [email, admin] of [
     ["primaryowner", true],
@@ -137,6 +181,40 @@ try {
     assert.equal(data.tenant.id, admin ? "platform" : id);
     const records = await get("/api/owner/records/staff");
     assert.equal(records.status, admin ? 200 : 403);
+    const mixed = await call("/api/native/manifest", {
+      headers: { cookie, "X-BM-Client": "native" },
+    });
+    assert.equal(mixed.status,401);
+    const nativeLogin=await call("/api/login",{method:"POST",body:JSON.stringify({email,password}),
+      headers:{"content-type":"application/json","X-BM-Client":"native"}});
+    assert.equal(nativeLogin.status,admin?403:200);
+    if (!admin) {
+      const headers={cookie:nativeLogin.headers.get("set-cookie").split(";")[0],"X-BM-Client":"native"};
+      const manifest=await call("/api/native/manifest",{headers});
+      assert.equal(manifest.status,200);
+      const access = await manifest.json();
+      assert.equal(access.storage,"sheets");
+      assert.equal(access.name,"Native shop");
+      assert.equal(access.tenant, id);
+      assert.equal(access.actor, "qa");
+      assert.equal(access.license, "active");
+      assert.ok(/^[0-9a-f]{64}$/.test(access.journalKey));
+      assert.match(manifest.headers.get("cache-control"), /no-store/);
+      assert.equal((await (await get("/api/native/manifest")).json()).journalKey, undefined);
+      assert.ok(access.packages.some(pkg => pkg.id === "retail"));
+      for (const pkg of access.packages) {
+        for (const [route, hash] of [["packages", pkg.sha256], ["resources", pkg.resourceSha256]]) {
+          const file = await call("/api/native/" + route + "/" + pkg.id,{headers});
+          assert.equal(file.status, 200);
+          const bytes = Buffer.from(await file.arrayBuffer());
+          assert.equal(createHash("sha256").update(bytes).digest("hex"), hash);
+          if (route === "resources") assert.equal(bytes.toString("ascii", 0, 4), "qres");
+        }
+      }
+      assert.equal((await post("/api/native/setup", {field:"address", action:"skip"}, cookie)).status, 200);
+      assert.equal((await (await get("/api/native/manifest")).json()).setup.address, "skip");
+      console.log("Compiled native manifest, package hashes, resources and setup passed");
+    }
     if (admin) {
       const directory = await records.json();
       assert.equal(directory.total, 2);
@@ -149,6 +227,7 @@ try {
     }
     assert.equal((await post("/api/logout", {}, cookie)).status, 200);
     assert.equal((await get("/api/data")).status, 401);
+    assert.equal((await get("/api/native/manifest")).status, 401);
   }
   console.log(
     "Read-only startup, account outage, recovery and isolated sign-ins passed",
@@ -178,14 +257,56 @@ try {
   ]);
   for (const response of responses) {
     assert.equal(response.status, 200);
+    const { events } = await response.json();
     assert.deepEqual(
-      (await response.json()).events.map((e) => e.name),
+      events.map((e) => e.name),
       ["Public event"],
     );
+    assert.deepEqual(events[0].tiers, []);
+    assert.match(events[0].slug, /^public-event--[a-f0-9]{12}$/);
   }
   console.log(
     "Durable Object readiness, maintenance and programme isolation passed",
   );
+  const eventSlug=(await (await call(programme)).json()).events[0].slug;
+  const eventPage=await call("/e/"+eventSlug);
+  const html=await eventPage.text();
+  assert.equal(eventPage.status,200);
+  assert.match(html,/og:title" content="Public event/);
+  assert.match(html,/application\/ld\+json/);
+  assert.ok(html.includes("https://example.invalid/e/"+eventSlug));
+  assert.ok(!html.includes("tm_session"));
+  const hidden=await call("/e/absent");
+  assert.equal(hidden.headers.get("x-robots-tag"),"noindex");
+  assert.ok(!(await hidden.text()).includes("og:title"));
+  console.log("Event metadata and unpublished listing privacy passed");
+  const worker = await mf.getWorker("lenlu-bm");
+  const upgrade = (release) =>
+    worker.queue("lenlu-bm-jobs", [
+      {
+        id: randomUUID(),
+        timestamp: new Date(),
+        attempts: 1,
+        body: { type: "booking-indexes-v1", release },
+      },
+    ]);
+  await upgrade("different-release");
+  assert.equal(
+    (await other.upgradeBookings("different-release")).reason,
+    "release_mismatch",
+  );
+  assert.equal(await db.collection("maintenance_history").countDocuments(), 0);
+  const result = await upgrade("local-release");
+  assert.equal(result.outcome, "ok");
+  const upgraded = await db.collection("maintenance_history").findOne({});
+  assert.equal(upgraded?.repaired.length, 6);
+  assert.equal(
+    (await db.collection("bookings").indexes()).filter(
+      (i) => i.unique && i.partialFilterExpression,
+    ).length,
+    2,
+  );
+  console.log("Private, release-bound index upgrade passed");
   await db.collection("products").insertMany([
     { tenant_id: id, id: "qa", name: "product", stock: 10 },
     { tenant_id: "other", name: "other" },
@@ -198,7 +319,6 @@ try {
     paid_at: new Date(Date.now() - 61 * 86400000),
   });
   await new Promise((resolve) => setTimeout(resolve, 35000));
-  const worker = await mf.getWorker("lenlu-bm");
   const scheduled = await worker.scheduled({ cron: "* * * * *" });
   assert.equal(scheduled.outcome, "ok");
   const archived = { tenant_id: id, id: "expired" };
@@ -281,6 +401,7 @@ try {
   );
 } finally {
   await mf.dispose();
+  await control.dropDatabase();
   await db.dropDatabase();
   await client.close();
 }

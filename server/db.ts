@@ -1,7 +1,9 @@
+import { validateWindow } from "../shared/eventPage";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { MongoClient, type ClientSession, type Document } from "mongodb";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { initialize, keys } from "./schema";
+import { businessTables, sheetScope } from "./sheetStore";
 
 const test = process.env.NODE_ENV === "test";
 export const dataDir = process.env.DATA_DIR || ".data/live";
@@ -37,8 +39,14 @@ if (
     /tls=false|ssl=false|invalidcertificates=true|insecure=true/i.test(uri))
 )
   throw Error("HTTPS and secure Atlas connection required");
-function createConnection() {
-  const client = new MongoClient(uri, {
+function createConnection(control = false) {
+  const address = control ? process.env.BM_CONTROL_URI : uri;
+  if (!address || (control && (!/^lenlu_bm_control(?:_[a-z0-9]+)?$/.test(process.env.BM_CONTROL_DB || "") ||
+      process.env.BM_CONTROL_DB === (process.env.MONGODB_DB || "lenlu_bm") ||
+      (!test && !(process.env.EDGE_LOCAL==="1" && !production && address===uri && uri==="mongodb://127.0.0.1:27017/?replicaSet=rs0") && (!address.startsWith("mongodb+srv://") ||
+        /tls=false|ssl=false|invalidcertificates=true|invalidhostnames=true|insecure=true/i.test(address))))))
+    throw Error("Configure the separate OGD control database");
+  const client = new MongoClient(address, {
     appName: "lenlu-bm",
     maxPoolSize: 15,
     serverSelectionTimeoutMS: 8000,
@@ -57,11 +65,11 @@ function createConnection() {
     ...(production ? { tls: true } : {}),
   });
   const db = client.db(
-    test
+    control ? process.env.BM_CONTROL_DB : test
       ? "lenlu_test_" + randomUUID().replaceAll("-", "")
       : process.env.MONGODB_DB || "lenlu_bm",
   );
-  return { client, db };
+  return { client, db, control };
 }
 
 // A Worker isolate can outlive a Durable Object and host several objects.
@@ -78,7 +86,32 @@ export function connection() {
   if (!current) throw Error("Database accessed outside its Durable Object");
   return current;
 }
-export const database = () => connection().db;
+const controls = new WeakMap<Connection, Connection>();
+export function withControl<T>(run: () => T) {
+  const site = connection();
+  let control = controls.get(site);
+  if (!control) {
+    control = createConnection(true);
+    controls.set(site, control);
+  }
+  return active.run(control, run);
+}
+export function database() {
+  const {db, control} = connection();
+  const store = sheetScope.getStore();
+  if (!store && !control) return db;
+  return new Proxy(db, {
+    get(target, prop) {
+      if (prop !== "collection") return Reflect.get(target, prop, target);
+      return (name: string) => {
+        if (store && businessTables.has(name)) return store.collection(name);
+        if (control && businessTables.has(name) && !["operations","audit"].includes(name))
+          throw Error("Pair your workspace spreadsheet first");
+        return target.collection(name);
+      };
+    },
+  });
+}
 if (test) await initialize(database());
 export const dayStart = (days = 0) =>
   new Date(
@@ -111,7 +144,7 @@ function defaults(table: string): Document {
     orders: { status: "Awaiting packing", packed: {}, created_at: new Date() },
     tickets: { holder: "", used_at: null, gate: null },
     gateway_sessions: { state: "pending" },
-    bookings: { passes: [] },
+    bookings: { passes: [], created_at: new Date() },
     bills: { updated_at: new Date(), paid_at: null },
     outbox: { state: "pending", attempts: 0, next_attempt: new Date() },
   };
@@ -126,6 +159,82 @@ const projection = (fields: string) => ({
       .map((k) => [k, 1]),
   ),
 });
+export function eventSlug(tenant: string, id: string, name: string) {
+  const prefix =
+    name
+      .normalize("NFKD")
+      .toLowerCase()
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9]+/g, "-")
+      .slice(0, 42)
+      .replace(/^-|-$/g, "") || "event";
+  return (
+    prefix +
+    "--" +
+    createHash("sha256")
+      .update(JSON.stringify([tenant, id]))
+      .digest("hex")
+      .slice(0, 12)
+  );
+}
+// Keep uncertain Stripe sessions and submitted bank transfers reserved until verified.
+export const activeHold = () => ({
+  state: "reserved",
+  $or: [
+    { provider: "stripe" },
+    { upi_ref: { $type: "string" } },
+    { expires_at: { $gt: new Date() } },
+  ],
+});
+function inventoryStages() {
+  return (["tickets", "bookings"] as const).map((from) => {
+    const held = from === "bookings";
+    return {
+      $lookup: {
+        from,
+        localField: "id",
+        foreignField: "event_id",
+        let: { tenant: "$tenant_id" },
+        pipeline: [
+          {
+            $match: {
+              $expr: { $eq: ["$tenant_id", "$$tenant"] },
+              ...(held ? activeHold() : { voided_at: null }),
+            },
+          },
+          {
+            $group: {
+              _id: "$tier",
+              n: {
+                $sum: held ? { $multiply: ["$quantity", "$admit"] } : "$admit",
+              },
+            },
+          },
+        ],
+        as: held ? "heldRows" : "soldRows",
+      },
+    };
+  });
+}
+function withInventory(rows: any[]) {
+  return rows.map(({ soldRows, heldRows, ...event }) => ({
+    ...event,
+    slug: event.slug || eventSlug(event.tenant_id, event.id, event.name || ""),
+    // Older public listings can predate pass setup. Keep them discoverable but closed for sale.
+    tiers: (Array.isArray(event.tiers) ? event.tiers : []).map((t: any) => {
+      const sold = soldRows.find((r: any) => r._id === t.name)?.n || 0;
+      const held = heldRows.find((r: any) => r._id === t.name)?.n || 0;
+      const remaining = Math.max(0, t.capacity - sold - held);
+      return {
+        ...t,
+        sold,
+        held,
+        remaining,
+        available: Math.floor(remaining / t.group),
+      };
+    }),
+  }));
+}
 export class Query {
   constructor(
     private readonly tenant: string | null,
@@ -190,7 +299,7 @@ export class Query {
     const limit = plan?.limits?.[bucket];
     if (limit == null) return;
     // Write conflict forces concurrent claims for the same allowance to retry.
-    await database()
+    if (!sheetScope.getStore()) await database()
       .collection("tenants")
       .updateOne(
         { id: this.tenant },
@@ -207,6 +316,7 @@ export class Query {
           {
             tenant_id: this.tenant,
             ...(k === "products" ? { catalog_kind: "retail" } : {}),
+            ...(k === "staff" ? { disabled: {$ne:true} } : {}),
           },
           { session },
         );
@@ -300,9 +410,24 @@ export class Query {
       },
     };
   }
-  async sales(filter: Document) {
+  async olderCreditPayments(channels: (string | false)[], cutoff: Date, day: Date) {
+    // Sale dates are BSON dates. Nested credit notes use UTC ISO strings on both stores.
+    const dates = { $gte: day.toISOString(), $lt: new Date(+day + 86400000).toISOString() };
+    return this.aggregate("sales", {
+      channel: { $in: channels }, created_at: { $lt: cutoff },
+      "credits.created_at": { $gte: dates.$gte },
+    }, [
+      { $unwind: "$credits" },
+      { $match: { "credits.created_at": dates } },
+      { $unwind: "$credits.payments" },
+      { $group: { _id: "$credits.payments.method", amount: { $sum: "$credits.payments.amount" } } },
+      { $project: { _id: 0, method: "$_id", amount: 1 } },
+    ]);
+  }
+  async sales(filter: Document, limit?: number) {
     return this.aggregate("sales", filter, [
-      { $sort: { created_at: -1 } },
+      { $sort: limit ? { created_at: -1, id: 1 } : { created_at: -1 } },
+      ...(limit ? [{ $limit: limit }] : []),
       this.join("sale_lines", "id", "sale_id", "items"),
       this.join("payments", "id", "sale_id", "payments", "method amount ref"),
       { $project: { _id: 0, "items.tenant_id": 0, "items.sale_id": 0 } },
@@ -311,7 +436,23 @@ export class Query {
   async events(id?: string) {
     return this.aggregate("events", id ? { id } : {}, [
       { $sort: { starts_at: -1 } },
-      this.join("tickets", "id", "event_id", "entries", "admit used_at"),
+      this.join(
+        "tickets",
+        "id",
+        "event_id",
+        "entries",
+        "admit used_at voided_at",
+      ),
+      {
+        $set: {
+          entries: {
+            $filter: {
+              input: "$entries",
+              cond: { $eq: [{ $ifNull: ["$$this.voided_at", null] }, null] },
+            },
+          },
+        },
+      },
       this.join("event_listings", "id", "event_id", "visibility", "published"),
       {
         $set: {
@@ -384,7 +525,7 @@ export class Query {
     );
   }
   async replaceRetail(products: Document[]) {
-    if (!this.tenant || !this.session?.inTransaction())
+    if (!this.tenant || (!this.session?.inTransaction() && !sheetScope.getStore()))
       throw Error("Scoped transaction required");
     const tenant_id = this.tenant,
       session = this.session;
@@ -415,7 +556,7 @@ export class Query {
       ).length
     )
       throw Error("Finish held carts and open packing orders first.");
-    await database()
+    if (!sheetScope.getStore()) await database()
       .collection("tenants")
       .updateOne(
         { id: tenant_id },
@@ -489,15 +630,7 @@ export class Query {
       {
         event_id,
         tier,
-        ...(held
-          ? {
-              state: "reserved",
-              $or: [
-                { provider: "stripe" },
-                { expires_at: { $gt: new Date() } },
-              ],
-            }
-          : {}),
+        ...(held ? activeHold() : { voided_at: null }),
       },
       [
         {
@@ -519,14 +652,15 @@ export class Query {
       { id, deleted_at: null },
       { $inc: { revision: 1 } },
     );
-    if (rows.length && publicOnly)
-      rows[0].published = !!(
-        await this.find("event_listings", { event_id: id, published: true })
-      ).length;
+    if (rows.length && publicOnly) {
+      const [listing]=await this.find("event_listings",{event_id:id,published:true},{},"sales");
+      rows[0].published=!!listing;
+      rows[0].sales=listing?.sales;
+    }
     return rows;
   }
   async ticket(filter: Document, fields = "") {
-    return this.aggregate("tickets", filter, [
+    return this.aggregate("tickets", { ...filter, voided_at: null }, [
       this.join(
         "events",
         "event_id",
@@ -542,8 +676,23 @@ export class Query {
         : []),
     ]);
   }
-  async publish({ id, ...fields }: any) {
-    if (!(await this.lockEvent(id)).length) throw Error("Unknown event");
+  async publish({ id, pageVersion, ...fields }: any) {
+    const [event] = await this.lockEvent(id);
+    if (!event) throw Error("Unknown event");
+    const [existing] = await this.find(
+      "event_listings",
+      { event_id: id },
+      {},
+      "slug sales pageVersion",
+    );
+    if(pageVersion !== undefined && pageVersion !== (existing?.pageVersion || 0))
+      throw Error("Another editor saved changes. Reopen the listing before saving.");
+    validateWindow(fields.sales || existing?.sales, new Date(event.ends_at));
+    fields.pageVersion=(existing?.pageVersion || 0)+1;
+    fields.slug =
+      fields.slug ||
+      existing?.slug ||
+      eventSlug(event.tenant_id, id, event.name);
     await this.change(
       "event_listings",
       { event_id: id },
@@ -551,71 +700,141 @@ export class Query {
       true,
     );
   }
-  async listings() {
-    return this.aggregate("events", { deleted_at: null }, [
-      { $sort: { starts_at: 1 } },
-      this.join("event_listings", "id", "event_id", "listing"),
-      {
-        $replaceWith: {
-          $mergeObjects: [
-            { published: false },
-            "$$ROOT",
-            { $first: "$listing" },
-          ],
+  async listings(includeDeleted = false, id?: string) {
+    return withInventory(
+      await this.aggregate(
+        "events",
+        {
+          ...(!includeDeleted ? { deleted_at: null } : {}),
+          ...(id ? { id } : {}),
         },
-      },
-      {
-        $project: projection(
-          "id name venue category description cover published",
-        ),
-      },
-    ]);
+        [
+          { $sort: { starts_at: 1 } },
+          this.join("event_listings", "id", "event_id", "listing"),
+          {
+            $replaceWith: {
+              $mergeObjects: [
+                { published: false },
+                "$$ROOT",
+                { $first: "$listing" },
+              ],
+            },
+          },
+          {
+            $project: projection(
+              "id tenant_id name venue category description cover banner slug theme info sales pageVersion published starts_at ends_at tiers questions deleted_at",
+            ),
+          },
+          ...inventoryStages(),
+        ],
+      ),
+    );
   }
-  async programme() {
+  async programme(light = false, choicesOnly = false, target?: {tenant_id:string; id:string}) {
     const disabled = await database()
       .collection("plans")
       .distinct("name", { "features.events": false });
-    return this.aggregate(
-      "events",
-      { deleted_at: null, ends_at: { $gt: new Date() } },
-      [
-        { $sort: { starts_at: 1, name: 1 } },
-        this.join("event_listings", "id", "event_id", "listing"),
-        { $unwind: "$listing" },
-        { $match: { "listing.published": true } },
-        {
-          $lookup: {
-            from: "tenants",
-            localField: "tenant_id",
-            foreignField: "id",
-            as: "business",
+    return withInventory(
+      await this.aggregate(
+        "events",
+        { ...target, deleted_at: null, ends_at: { $gt: new Date() } },
+        [
+          { $sort: { starts_at: 1, name: 1 } },
+          this.join("event_listings", "id", "event_id", "listing"),
+          { $unwind: "$listing" },
+          { $match: { "listing.published": true } },
+          {
+            $lookup: {
+              from: "tenants",
+              localField: "tenant_id",
+              foreignField: "id",
+              as: "business",
+            },
           },
-        },
-        { $unwind: "$business" },
-        {
-          $match: {
-            "business.features.events": true,
-            "business.status": "active",
-            "business.plan": { $nin: disabled },
-            $or: [
-              { "business.expires": null },
-              { "business.expires": { $gt: new Date() } },
-            ],
+          { $unwind: "$business" },
+          {
+            $lookup: {
+              from: "tenants",
+              localField: "business.parent_id",
+              foreignField: "id",
+              pipeline: [
+                {
+                  $match: {
+                    status: "active",
+                    "features.events": true,
+                    plan: { $nin: disabled },
+                    $or: [{ expires: null }, { expires: { $gt: new Date() } }],
+                  },
+                },
+                { $project: { _id: 1 } },
+              ],
+              as: "parent",
+            },
           },
-        },
-        {
-          $project: {
-            ...projection(
-              "id tenant_id name venue starts_at ends_at tiers questions",
-            ),
-            category: "$listing.category",
-            description: "$listing.description",
-            cover: "$listing.cover",
-            organizer: "$business.name",
-            currency: { $ifNull: ["$business.brand.currency", "INR"] },
+          {
+            $match: {
+              $or: [
+                { "business.parent_id": null },
+                { "parent.0": { $exists: true } },
+              ],
+            },
           },
-        },
-      ],
+          {
+            $match: {
+              "business.features.events": true,
+              "business.status": "active",
+              "business.plan": { $nin: disabled },
+              $or: [
+                { "business.expires": null },
+                { "business.expires": { $gt: new Date() } },
+              ],
+            },
+          },
+          {
+            $project: {
+              ...projection(
+                "id tenant_id name venue starts_at ends_at tiers questions",
+              ),
+              category: "$listing.category",
+              description: "$listing.description",
+              slug: "$listing.slug",
+              theme: "$listing.theme",
+              sales: "$listing.sales",
+              ...(!light && { info: "$listing.info" }),
+              ...(light
+                ? {}
+                : { cover: "$listing.cover", banner: "$listing.banner" }),
+              acceptsUpi: {
+                $and: [
+                  { $eq: ["$business.event_upi.enabled", true] },
+                  {
+                    $eq: [
+                      { $ifNull: ["$business.brand.currency", "INR"] },
+                      "INR",
+                    ],
+                  },
+                ],
+              },
+              organizer: "$business.name",
+              currency: { $ifNull: ["$business.brand.currency", "INR"] },
+            },
+          },
+          ...(choicesOnly
+            ? [
+                {
+                  $project: {
+                    _id: 0,
+                    id: 1,
+                    tenant_id: 1,
+                    slug: 1,
+                    name: 1,
+                    organizer: 1,
+                  },
+                },
+              ]
+            : inventoryStages()),
+        ],
+      ),
     );
   }
   async bookings(account_id: string, received: boolean) {
@@ -641,19 +860,58 @@ export class Query {
       { $replaceWith: { $mergeObjects: ["$$ROOT", "$event"] } },
       {
         $project: projection(
-          "id tenant_id event_id tier quantity unit_price currency state provider passes created_at checkout_url invoice_id name venue starts_at ends_at expires_at",
+          "id tenant_id event_id tier quantity unit_price currency state provider upi_uri upi_ref review_note passes created_at checkout_url invoice_id name venue starts_at ends_at expires_at",
         ),
       },
     ]);
   }
+  async passPage(event_id: string, page: number) {
+    return this.aggregate("tickets", { event_id }, [
+      { $sort: { issued_at: -1, id: 1 } },
+      { $skip: (page - 1) * 50 },
+      { $limit: 50 },
+      { $project: projection("id holder tier admit used_at voided_at") },
+    ]);
+  }
   async bookingReport() {
     return this.aggregate("bookings", {}, [
-      { $sort: { created_at: -1 } },
+      {
+        $set: {
+          state: {
+            $cond: [
+              {
+                $and: [
+                  { $eq: ["$state", "reserved"] },
+                  { $ne: ["$provider", "stripe"] },
+                  { $eq: [{ $ifNull: ["$upi_ref", null] }, null] },
+                  { $lte: ["$expires_at", new Date()] },
+                ],
+              },
+              "expired",
+              "$state",
+            ],
+          },
+        },
+      },
+      {
+        $set: {
+          review: {
+            $and: [
+              { $eq: ["$state", "reserved"] },
+              { $eq: ["$provider", "upi"] },
+              { $ne: [{ $ifNull: ["$upi_ref", null] }, null] },
+            ],
+          },
+        },
+      },
+      { $sort: { review: -1, created_at: -1 } },
       { $limit: 200 },
       this.join("events", "event_id", "id", "event", "name"),
       {
         $project: {
-          ...projection("id quantity tier state currency created_at"),
+          ...projection(
+            "id quantity tier state currency created_at provider upi_ref upi_payee checked_at paid_at expires_at review_note checkout_id",
+          ),
           buyer: "$buyer.name",
           company: "$buyer.company",
           name: { $first: "$event.name" },
@@ -872,6 +1130,13 @@ export async function transaction<T>(
   fn: (q: Query) => Promise<T>,
 ): Promise<T> {
   if (tenant !== null && !tenant) throw Error("Tenant scope required");
+  const store = sheetScope.getStore();
+  if (store) {
+    if (tenant !== store.tenant) throw Error("Tenant scope violation");
+    const result = await fn(new Query(tenant));
+    await store.publish();
+    return result;
+  }
   return connection().client.withSession((session) =>
     session.withTransaction(() => fn(new Query(tenant, session)), {
       readConcern: { level: "snapshot" },

@@ -1,3 +1,10 @@
+import {
+  Agreements,
+  ListingEditor,
+  type Listing,
+  Review,
+  UpiSettings,
+} from "./Platform";
 import { Share } from "./Share";
 import {
   billAmount,
@@ -22,42 +29,21 @@ import { api } from "../offline";
 import { Head, CardHead, useWS, Empty } from "../ui";
 import { QR } from "./Receipts";
 
-type BillDoc = {
-  title: string;
-  customer: string;
-  address: string;
-  date: string;
-  due: string;
-  currency: string;
-  template: "Grid" | "Ledger" | "Minimal";
-  items: Line[];
-  notes: string;
-  payment: string;
-  merchantUpi?: boolean;
-  coupon?: string;
-  couponPercent?: number;
-};
-type Bill = {
-  token?: string;
-  paid_at?: string;
-  id: string;
-  reference: string;
-  version: number;
-  document: BillDoc;
-  total: number;
-};
-const today = () => new Date().toISOString().slice(0, 10);
+import { businessDate as today, plusDays, type BillDoc, type Bill } from "../../shared/billing";
+import { BillingDesk } from "./BillingDesk";
 const format = (v: number, c: string) =>
   new Intl.NumberFormat("en-IN", { style: "currency", currency: c }).format(
     v / 100,
   );
 function PrintBill({
   canPay = false,
+  received = 0,
   doc,
   refno,
   tenant,
 }: {
   canPay?: boolean;
+  received?: number;
   doc: BillDoc;
   refno: string;
   tenant: any;
@@ -83,7 +69,7 @@ function PrintBill({
         <div>
           <small>Issued</small>
           <b>{doc.date}</b>
-          <small>Due</small>
+          <small>{doc.title==="Quotation"?"Valid until":"Due"}</small>
           <b>{doc.due}</b>
         </div>
       </section>
@@ -129,13 +115,17 @@ function PrintBill({
           ),
         )}
       </div>
+      {received>0 && <div className="billtotal">
+        <div>Received <b>{format(received,doc.currency)}</b></div>
+        <strong>Balance due <b>{format(s.total-received,doc.currency)}</b></strong>
+      </div>}
       {doc.notes && <p className="billnotes">{doc.notes}</p>}
       {doc.payment && (
         <div className="payqr">
           <QR value={doc.payment} size={108} />
           <div>
             <b>{canPay && s.total > 0 ? "Scan to pay" : "View digital bill"}</b>
-            <small>{format(s.total, doc.currency)}</small>
+            <small>{format(s.total-received, doc.currency)}</small>
           </div>
         </div>
       )}
@@ -149,36 +139,35 @@ function PrintBill({
 }
 export function Billing() {
   const { d, notice } = useWS(),
-    [bills, L] = useState<Bill[]>([]),
+    [quote,Q]=useState(false),
+    [operation,op]=useState(""),
+    [tab,T]=useState("Invoices"),
     [doc, D] = useState<BillDoc | null>(null),
     [selected, S] = useState<Bill | null>(null),
     [busy, B] = useState(false),
     [err, E] = useState("");
-  const load = () =>
-    api("/studio/bills")
-      .then(L)
-      .catch((e) => E(e.message));
-  useEffect(() => {
-    load();
-  }, []);
-  function edit(b?: Bill) {
+  function edit(b?:Bill,asQuote=false,copy?:BillDoc) {
+    Q(asQuote);
+    op(crypto.randomUUID());
     S(b || null);
     E("");
     D(
-      b
+      copy ? {...structuredClone(copy),date:today(),due:plusDays(today(),asQuote?14:0),
+          title:asQuote?"Quotation":"Invoice",payment:"",merchantUpi:!asQuote&&!!d.tenant.brand.upi,
+          coupon:"",couponPercent:0} : b
         ? structuredClone(b.document)
         : {
-            title: "Invoice",
+            title: asQuote?"Quotation":"Invoice",
             customer: "",
             address: "",
             date: today(),
-            due: today(),
+            due: plusDays(today(),asQuote?14:0),
             currency: d.tenant.brand.currency || "INR",
             template: "Grid",
             items: [{ label: "", quantity: 1, price: 0, tax: 0 }],
             notes: d.tenant.brand.footer || "",
             payment: "",
-            merchantUpi: !!d.tenant.brand.upi,
+            merchantUpi: !asQuote && !!d.tenant.brand.upi,
           },
     );
   }
@@ -197,15 +186,22 @@ export function Billing() {
     B(true);
     E("");
     try {
+      if(quote){
+        await api("/studio/quotes",{id:operation,document:doc});
+        notice("Quotation saved");
+        T("Quotations"); D(null); S(null);
+        return;
+      }
       const row = await api("/studio/bills", {
+        operation,
         id: selected?.id,
         version: selected?.version || 0,
         document: doc,
       });
       S(row);
+      op(crypto.randomUUID());
       // The database can normalize whitespace and reorder JSON fields.
       D((current) => (current === doc ? row.document : current));
-      await load();
       notice("Bill saved");
     } catch (e) {
       E((e as Error).message);
@@ -213,72 +209,8 @@ export function Billing() {
       B(false);
     }
   }
-  if (!doc)
-    return (
-      <>
-        <Head
-          title="Bill generator"
-          sub="Create, edit and print customer invoices with a payment QR."
-        >
-          <button className="btn primary" onClick={() => edit()}>
-            <Plus size={16} />
-            New bill
-          </button>
-        </Head>
-        <section className="card">
-          <CardHead
-            title="Saved bills"
-            sub="Open a bill to edit its details or print a copy."
-          />
-          {err && <p className="error pad">{err}</p>}
-          {bills.length ? (
-            <div className="scrolltable">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Reference</th>
-                    <th>Customer</th>
-                    <th>Template</th>
-                    <th>Total</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {bills.map((b) => (
-                    <tr key={b.id}>
-                      <td>
-                        <b>{b.reference}</b>
-                        <small>
-                          {b.paid_at ? "Paid" : "Unpaid"} ·{" "}
-                          <a href={"/bill/" + b.token}>Digital bill ↗</a>
-                        </small>
-                      </td>
-                      <td>{b.document.customer}</td>
-                      <td>{b.document.template}</td>
-                      <td>{format(b.total, b.document.currency)}</td>
-                      <td>
-                        <button
-                          className="btn mini"
-                          disabled={!!b.paid_at}
-                          onClick={() => edit(b)}
-                        >
-                          Edit bill <ArrowUpRight size={13} />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <Empty>
-              <FileText />
-              Create your first bill.
-            </Empty>
-          )}
-        </section>
-      </>
-    );
+  if(!doc) return <BillingDesk tab={tab} select={T} edit={edit}
+    printQuote={q=><PrintBill doc={q.document} refno={q.reference} tenant={d.tenant}/>}/>;
   const saved =
     selected && JSON.stringify(doc) === JSON.stringify(selected.document);
   const percent = saved
@@ -296,22 +228,22 @@ export function Billing() {
   return (
     <>
       <Head
-        title={selected ? "Edit bill" : "New bill"}
+        title={quote?"New quotation":selected ? "Edit bill" : "New bill"}
         sub={
           selected
             ? selected.reference
-            : "Build an invoice and preview changes as you type."
+            : quote?"Prepare an estimate without allocating an invoice number.":"Build an invoice and preview changes as you type."
         }
       >
         <button
-          className="btn"
+          className="btn" disabled={busy}
           onClick={() => {
             D(null);
             S(null);
           }}
         >
           <ArrowLeft size={14} />
-          All bills
+          {quote?"All quotations":"All bills"}
         </button>
         <button
           className="btn"
@@ -326,7 +258,7 @@ export function Billing() {
         </button>
         <button className="btn primary" form="bill-form" disabled={busy}>
           <Save size={14} />
-          Save bill
+          {quote?"Save quotation":"Save bill"}
         </button>
       </Head>
       <div className="editorlayout">
@@ -338,7 +270,15 @@ export function Billing() {
             void save();
           }}
         >
-          <h2>Bill details</h2>
+          <h2>{quote?"Quotation details":"Bill details"}</h2>
+          {!!d.customers.length && <label>Use saved customer
+            <select value="" onChange={e=>{
+              const c=d.customers.find(x=>x.id===e.target.value);
+              if(c)D({...doc,customer:c.name,address:""});
+            }}><option value="">Choose from customers</option>
+              {d.customers.map(c=><option key={c.id} value={c.id}>{c.name} · {c.phone}</option>)}
+            </select>
+          </label>}
           <label>
             Template
             <select
@@ -357,6 +297,7 @@ export function Billing() {
             Document title
             <input
               required
+              readOnly={quote}
               value={doc.title}
               onChange={(e) => update("title", e.target.value)}
             />
@@ -379,7 +320,7 @@ export function Billing() {
           <div className="inlinefields">
             {(["date", "due"] as const).map((k) => (
               <label key={k}>
-                {k === "date" ? "Issue date" : "Due date"}
+                {k === "date" ? "Issue date" : quote?"Valid until":"Due date"}
                 <input
                   required
                   type="date"
@@ -388,6 +329,11 @@ export function Billing() {
                 />
               </label>
             ))}
+          </div>
+          <div className="ledger-actions" aria-label="Date shortcuts">
+            {[0,7,14,30,60].map(days=><button type="button" className="btn mini" key={days}
+              disabled={!doc.date} onClick={()=>update("due",plusDays(doc.date,days))}>
+              {days?days+" days":"Same day"}</button>)}
           </div>
           <label>
             Currency
@@ -401,6 +347,18 @@ export function Billing() {
             </select>
           </label>
           <h2>Line items</h2>
+          {!!d.products.length && <label>Add from inventory
+            <select value="" disabled={doc.items.length>=80} onChange={e=>{
+              const p=d.products.find(x=>x.id===e.target.value);
+              if(!p)return;
+              const row={label:p.name,price:p.price,tax:p.tax/100,quantity:1};
+              const first=doc.items[0];
+              update("items",doc.items.length===1&&!first.label&&!first.price?[row]:[...doc.items,row]);
+            }}>
+              <option value="">Choose a product</option>
+              {d.products.map(p=><option value={p.id} key={p.id}>{p.name} · {p.sku}</option>)}
+            </select><small>Copies the current price and tax. Use Point of sale for stock deductions.</small>
+          </label>}
           {doc.items.map((l, i) => (
             <div key={i} className="lineedit">
               <label>
@@ -485,6 +443,7 @@ export function Billing() {
           <button
             className="btn"
             type="button"
+            disabled={doc.items.length>=80}
             onClick={() =>
               update("items", [
                 ...doc.items,
@@ -504,7 +463,7 @@ export function Billing() {
               />
             </label>
           )}
-          {d.tenant.brand.upi && (
+          {!quote && d.tenant.brand.upi && (
             <label className="check">
               <input
                 type="checkbox"
@@ -516,7 +475,7 @@ export function Billing() {
               Use merchant UPI · {d.tenant.brand.upi}
             </label>
           )}
-          {!doc.merchantUpi && (
+          {!quote && !doc.merchantUpi && (
             <label>
               Payment QR destination
               <input
@@ -588,95 +547,8 @@ export function Billing() {
     </>
   );
 }
-type Listing = {
-  id: string;
-  name: string;
-  venue: string;
-  published: boolean;
-  category: string;
-  description: string;
-  cover: string;
-};
-function ListingEditor({ r, done }: { r: Listing; done: () => Promise<void> }) {
-  const [poster, Poster] = useState(r.cover || "hall");
-  const [err, E] = useState(""),
-    { close, notice } = useWS();
-  return (
-    <>
-      <h2>{r.name}</h2>
-      <form
-        className="form"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const f = new FormData(e.currentTarget);
-          try {
-            await api("/studio/listings", {
-              id: r.id,
-              category: f.get("category"),
-              cover: poster,
-              description: f.get("description"),
-              published: f.has("published"),
-            });
-            await done();
-            close();
-            notice("Programme updated");
-          } catch (e) {
-            E((e as Error).message);
-          }
-        }}
-      >
-        <label>
-          Category
-          <input
-            required
-            name="category"
-            defaultValue={r.category || "Events"}
-          />
-        </label>
-        <label>
-          Event description
-          <textarea name="description" defaultValue={r.description || ""} />
-        </label>
-        <label>
-          Event poster (PNG, JPEG or WebP, up to 650 KB)
-          <input
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            onChange={async (e) => {
-              const f = e.target.files?.[0];
-              if (!f) return;
-              if (f.size > 650000) {
-                E("Choose an image under 650 KB");
-                return;
-              }
-              const reader = new FileReader();
-              reader.onload = () => {
-                Poster(String(reader.result));
-                E("");
-              };
-              reader.readAsDataURL(f);
-            }}
-          />
-          {poster.startsWith("data:") && (
-            <img width="180" src={poster} alt="Poster preview" />
-          )}
-        </label>
-        <label className="check">
-          <input
-            type="checkbox"
-            name="published"
-            defaultChecked={r.published}
-          />
-          Publish on the booking website
-        </label>
-        {err && <p className="error">{err}</p>}
-        <button className="btn primary">Save listing</button>
-      </form>
-    </>
-  );
-}
 export function BookingOffice() {
-  const { d, go, modal, refresh } = useWS(),
+  const { d, go, modal, refresh, close } = useWS(),
     [list, L] = useState<Listing[]>([]),
     [orders, O] = useState<any[]>([]),
     [err, E] = useState("");
@@ -692,8 +564,16 @@ export function BookingOffice() {
       E((e as Error).message);
     }
   };
+  const fullOwner =
+    d.user.role === "owner" &&
+    (d.user.department || "all") === "all" &&
+    !(d.user as any).support;
   useEffect(() => {
     load();
+    const interval = setInterval(() => {
+      if (!document.hidden) void load();
+    }, 15000);
+    return () => clearInterval(interval);
   }, [d.sync]);
   return (
     <>
@@ -709,6 +589,18 @@ export function BookingOffice() {
         </button>
       </Head>
       {err && <p className="error">{err}</p>}
+      {fullOwner && (
+        <>
+          <UpiSettings
+            base="/studio"
+            settings={(d.tenant as any).event_upi}
+            done={async () => {
+              await refresh();
+            }}
+          />
+          <Agreements />
+        </>
+      )}
       <section className="card">
         <CardHead title="Event listings" />
         {list.map((r) => (
@@ -718,15 +610,28 @@ export function BookingOffice() {
               <small>
                 {r.venue} · {r.published ? "Published" : "Private"}
               </small>
+              {r.published && (
+                <a href={"/e/" + r.slug} target="_blank" rel="noreferrer">
+                  /e/{r.slug} ↗
+                </a>
+              )}
+              {r.tiers?.map((t) => (
+                <small key={t.name}>
+                  {t.name} · {t.sold} issued · {t.held} held · {t.available}{" "}
+                  passes left
+                </small>
+              ))}
             </div>
             <button
               className="btn"
               onClick={() =>
                 modal(
                   <ListingEditor
+                    currency={d.tenant.brand.currency || "INR"}
                     r={r}
                     done={async () => {
                       await load();
+                      close();
                       void refresh().catch(() => {});
                     }}
                   />,
@@ -766,7 +671,12 @@ export function BookingOffice() {
                     <td>
                       {r.quantity} × {r.tier}
                     </td>
-                    <td>{r.state}</td>
+                    <td>
+                      {r.provider} · {r.state}
+                      {fullOwner && (
+                        <Review row={r} base="/studio" done={load} />
+                      )}
+                    </td>
                     <td>{format(r.total, r.currency)}</td>
                   </tr>
                 ))}
@@ -816,6 +726,7 @@ export function DigitalBill({ token }: { token: string }) {
       {data && (
         <>
           <PrintBill
+            received={data.collected||0}
             canPay={!data.paid_at && (data.canPay || !!data.document.payment)}
             doc={{
               ...data.document,

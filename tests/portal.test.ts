@@ -18,7 +18,7 @@ const { seed } = await import("../server/seed"),
     await import("../server/bookings"),
   { studioRoutes } = await import("../server/studio");
 const { gatewayWebhook } = await import("../server/gateways");
-const { digitalRoutes, expirePaidBills } = await import("../server/digital");
+const { digitalRoutes, expirePaidBills, billMaintenance } = await import("../server/digital");
 let server: Server, base: string;
 const nativeFetch = globalThis.fetch;
 const call = (url: string, body?: unknown, cookie = "") =>
@@ -53,7 +53,7 @@ before(async () => {
     "/studio",
     (_req, res, next) => {
       Object.assign(res.locals, {
-        user: { id: "owner", role: "owner" },
+        user: { id: "owner", role: "owner", tenant_id:"maple", name:"Test owner" },
         tenant: { id: "maple", features: { events: true } },
       });
       next();
@@ -91,6 +91,9 @@ test("verified Stripe payment turns a team reservation into two single-use passe
     checkoutRequest = new URLSearchParams(String(init?.body));
     return Response.json({
       id: "cs_example",
+      client_reference_id: id,
+      amount_total: 6400,
+      currency: "inr",
       url: "https://checkout.stripe.com/test",
     });
   };
@@ -252,6 +255,44 @@ test("a business invitation grants one attendee a fresh pass and keeps the compa
   assert.equal(team.passes[0].assigned, true);
   assert.equal(team.passes[0].token, undefined);
 });
+test("scheduled reconciliation recovers an interrupted checkout without creating another link",async()=>{
+  process.env.RAZORPAY_KEY="test";
+  process.env.RAZORPAY_SECRET="test";
+  const b=await (await call("/studio/bills",{version:0,document:{
+    title:"Invoice",customer:"Recovery",address:"",date:"2026-01-01",due:"2026-02-14",
+    currency:"INR",template:"Grid",items:[{label:"Delivery",quantity:1,price:7400,tax:0}],
+    notes:"",payment:"",
+  }})).json();
+  let remote:any,creates=0,connected=false;
+  globalThis.fetch=async(url,init)=>{
+    if(!String(url).startsWith("https://api.razorpay.com/"))return nativeFetch(url,init);
+    if(init?.method==="POST"){
+      creates++;
+      remote={...JSON.parse(String(init.body)),id:"plink_interrupted",short_url:"https://rzp.io/recovery",status:"paid",amount_paid:7400};
+    }
+    if(!connected)throw Error("Connection interrupted");
+    return Response.json(String(url).includes("?")?{payment_links:[remote]}:remote);
+  };
+  try{
+    assert.equal((await call("/b/"+b.token+"/pay",{})).status,400);
+    const [waiting]=await query.find("bills",{id:b.id});
+    assert.ok(waiting.gateway_pending);
+    assert.equal(waiting.paid_at,null);
+    await query.change("bills",{id:b.id},{$set:{gateway_pending:new Date(Date.now()-60000)}});
+    connected=true;
+    await billMaintenance();
+    const [recovered]=await query.find("bills",{id:b.id});
+    assert.equal(recovered.gateway_id,remote.id);
+    assert.equal(recovered.gateway_pending,undefined);
+    assert.ok(recovered.paid_at);
+    assert.equal(creates,1);
+  }finally{
+    globalThis.fetch=nativeFetch;
+    delete process.env.RAZORPAY_KEY;
+    delete process.env.RAZORPAY_SECRET;
+  }
+});
+
 test("digital bill verifies the amount, reuses checkout, and expires 60 days after payment", async () => {
   process.env.RAZORPAY_KEY = "test";
   process.env.RAZORPAY_SECRET = "test";
@@ -303,6 +344,8 @@ test("digital bill verifies the amount, reuses checkout, and expires 60 days aft
         .status,
       400,
     );
+    assert.equal((await call("/studio/receipts", { id:randomUUID(), bill:bill.id, version:1,
+      date:"2026-12-09", amount:1200, method:"Cash", ref:"", note:"" })).status,400);
     remote.status = "paid";
     remote.amount_paid = 11199;
     assert.equal((await (await call(path)).json()).paid_at, null);
@@ -511,4 +554,187 @@ test("Razorpay orders require a signed full payment for the assigned link and re
   } finally {
     delete process.env.RAZORPAY_WEBHOOK_SECRET;
   }
+});
+
+test("a missing Stripe response reuses the same request and reconciles a missed webhook only for the exact amount", async (t) => {
+  process.env.STRIPE_KEY = "test-fixture";
+  process.env.STRIPE_BOOKING_SECRET = "test-booking-signature";
+  t.after(() => {
+    globalThis.fetch = nativeFetch;
+    delete process.env.STRIPE_KEY;
+    delete process.env.STRIPE_BOOKING_SECRET;
+  });
+  const customer = await identity("attendee"),
+    other = await identity("attendee"),
+    id = randomUUID();
+  const body = {
+    id,
+    tenant: "maple",
+    event: "after-hours",
+    tier: "General Admission",
+    quantity: 1,
+  };
+  const requests: string[] = [];
+  let match = false;
+  globalThis.fetch = async (url, init) => {
+    if (String(url) === "https://api.stripe.com/v1/checkout/sessions") {
+      assert.equal(new Headers(init?.headers).get("Idempotency-Key"), id);
+      requests.push(String(init?.body));
+      if (requests.length === 1) throw Error("lost checkout response");
+      return Response.json({
+        id: "cs_recovered",
+        client_reference_id: id,
+        amount_total: 2400,
+        currency: "inr",
+        url: "https://checkout.stripe.com/recovered",
+      });
+    }
+    if (
+      String(url) === "https://api.stripe.com/v1/checkout/sessions/cs_recovered"
+    )
+      return Response.json({
+        id: "cs_recovered",
+        client_reference_id: id,
+        status: "complete",
+        payment_status: "paid",
+        amount_total: match ? 2400 : 1,
+        currency: "inr",
+      });
+    return nativeFetch(url, init);
+  };
+  assert.equal((await call("/p/bookings", body, customer)).status, 400);
+  assert.equal((await call("/p/reconcile", { id }, other)).status, 400);
+  assert.equal((await call("/p/reconcile", { id }, customer)).status, 200);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0], requests[1]);
+  assert.equal((await call("/p/reconcile", { id }, customer)).status, 400);
+  assert.equal((await query.find("sales", { id })).length, 0);
+  match = true;
+  const checks = await Promise.all([
+    call("/p/reconcile", { id }, customer),
+    call("/p/reconcile", { id }, customer),
+  ]);
+  assert.deepEqual(
+    checks.map((r) => r.status),
+    [200, 200],
+  );
+  assert.equal((await query.find("sales", { id })).length, 1);
+  assert.equal((await query.find("tickets", { bookingId: id })).length, 1);
+});
+
+test("ambiguous checkout holds stay reserved, mismatches never redirect, stale account tabs and old retries fail safely", async (t) => {
+  process.env.STRIPE_KEY = "test-fixture";
+  process.env.STRIPE_BOOKING_SECRET = "test-booking-signature";
+  t.after(() => {
+    globalThis.fetch = nativeFetch;
+    delete process.env.STRIPE_KEY;
+    delete process.env.STRIPE_BOOKING_SECRET;
+  });
+  const customer = await identity("attendee");
+  const body = {
+    id: randomUUID(),
+    tenant: "maple",
+    event: "after-hours",
+    tier: "General Admission",
+    quantity: 1,
+  };
+  assert.equal(
+    (await call("/p/bookings?account=" + randomUUID(), undefined, customer))
+      .status,
+    401,
+  );
+  assert.equal(
+    (await call("/p/bookings", { ...body, account: randomUUID() }, customer))
+      .status,
+    401,
+  );
+  assert.equal((await query.find("bookings", { id: body.id })).length, 0);
+  let attempts = 0;
+  globalThis.fetch = async (url, init) => {
+    if (String(url) !== "https://api.stripe.com/v1/checkout/sessions")
+      return nativeFetch(url, init);
+    ++attempts;
+    assert.equal(new Headers(init?.headers).get("Idempotency-Key"), body.id);
+    if (attempts === 1)
+      return Response.json(
+        { error: { type: "idempotency_error" } },
+        { status: 400 },
+      );
+    if (attempts === 2)
+      return Response.json({
+        id: "cs_partial",
+        url: "https://checkout.stripe.com/partial",
+      });
+    return Response.json({
+      id: "cs_unrelated",
+      client_reference_id: randomUUID(),
+      url: "https://checkout.stripe.com/unrelated",
+    });
+  };
+  for (let i = 0; i < 3; i++) {
+    assert.equal((await call("/p/bookings", body, customer)).status, 400);
+    const [b] = await query.find("bookings", { id: body.id });
+    assert.equal(b.state, "reserved");
+    assert.equal(b.checkout_url, undefined);
+  }
+  await query.change(
+    "bookings",
+    { id: body.id },
+    { $set: { created_at: new Date(Date.now() - 25 * 3600000) } },
+  );
+  const stale = await call("/p/reconcile", { id: body.id }, customer);
+  assert.equal(stale.status, 400);
+  assert.match((await stale.json()).error, /Do not pay again/);
+  assert.equal(attempts, 3);
+  assert.equal((await query.find("sales", { id: body.id })).length, 0);
+});
+
+test("Stripe order retries bind the checkout to the original order and amount", async (t) => {
+  const { orderPayment } = await import("../server/gateways");
+  const [owner] = await query.find("staff", {
+    tenant_id: "maple",
+    agency: true,
+  });
+  const orders = await query.find("orders", { tenant_id: "maple" });
+  const used = await query.find("gateway_sessions", { tenant_id: "maple" });
+  const order = orders.find((o) => !used.some((g) => g.order_id === o.id));
+  const previousKey = process.env.STRIPE_KEY,
+    previousHook = process.env.STRIPE_WEBHOOK_SECRET;
+  process.env.STRIPE_KEY = randomUUID();
+  process.env.STRIPE_WEBHOOK_SECRET = randomUUID();
+  t.after(() => {
+    globalThis.fetch = nativeFetch;
+    if (previousKey) process.env.STRIPE_KEY = previousKey;
+    else delete process.env.STRIPE_KEY;
+    if (previousHook) process.env.STRIPE_WEBHOOK_SECRET = previousHook;
+    else delete process.env.STRIPE_WEBHOOK_SECRET;
+  });
+  const refs: string[] = [];
+  globalThis.fetch = async (url, init) => {
+    assert.equal(String(url), "https://api.stripe.com/v1/checkout/sessions");
+    const form = new URLSearchParams(String(init?.body));
+    const ref = form.get("client_reference_id")!;
+    refs.push(ref);
+    assert.equal(new Headers(init?.headers).get("Idempotency-Key"), ref);
+    return Response.json({
+      id: "cs_order",
+      client_reference_id: ref,
+      status: "open",
+      currency: "inr",
+      amount_total:
+        refs.length === 1
+          ? 0
+          : Number(form.get("line_items[0][price_data][unit_amount]")),
+      url: "https://checkout.stripe.com/order",
+    });
+  };
+  await assert.rejects(
+    orderPayment(owner, order.id, "Stripe"),
+    /could not be verified/,
+  );
+  const retry = await orderPayment(owner, order.id, "Stripe");
+  assert.equal(retry.url, "https://checkout.stripe.com/order");
+  assert.deepEqual(await orderPayment(owner, order.id, "Stripe"), retry);
+  assert.equal(refs.length, 2);
+  assert.equal(refs[0], refs[1]);
 });

@@ -21,7 +21,7 @@ export const Workspace = createContext<{
   d: Data;
   go: (p: Page) => void;
   refresh: () => Promise<void>;
-  act: (kind: string, input: any) => Promise<any>;
+  act: (kind: string, input: any, requestId?: string) => Promise<any>;
   notice: (msg: string) => void;
   modal: (v: React.ReactNode) => void;
   close: () => void;
@@ -344,7 +344,7 @@ export function csv(name: string, rows: any[][]) {
           r
             .map((v) => {
               const raw = String(v ?? ""),
-                s = /^[=+@-]/.test(raw) ? "'" + raw : raw;
+                s = /^\s*[=+@-]/.test(raw) ? "'" + raw : raw;
               return '"' + s.replaceAll('"', '""') + '"';
             })
             .join(","),

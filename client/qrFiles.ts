@@ -8,13 +8,17 @@ function filename(p: Product) {
   return p.sku.replace(/[^\p{L}\p{N}_-]+/gu, "-").slice(0, 70) || "product";
 }
 
+// Chromium schedules HTMLCanvasElement.toBlob on idle frames. In a
+// background tab a 50-product archive can wait for 100 separate idle tasks.
+// Export each lossless PNG from its in-memory bitmap instead.
 function png(c: HTMLCanvasElement) {
-  return new Promise<Blob>((resolve, reject) =>
-    c.toBlob(
-      (b) => (b ? resolve(b) : reject(Error("Could not create a PNG."))),
-      "image/png",
-    ),
-  );
+  const url = c.toDataURL("image/png");
+  if (!url.startsWith("data:image/png;base64,"))
+    throw Error("Could not create a PNG.");
+  const binary = atob(url.slice(url.indexOf(",") + 1));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
 }
 
 function label(p: Product, qr: HTMLCanvasElement) {
@@ -96,15 +100,21 @@ export async function createQRFile(
     if (format !== "svg") {
       const qr = await QRCode.toCanvas(value, { ...options, width: 1024 });
       if (all || format === "png") {
-        const blob = await png(qr);
-        if (single && !all) return { name: prefix + "-qr.png", blob };
-        files["PNG/" + id + ".png"] = new Uint8Array(await blob.arrayBuffer());
+        const bytes = png(qr);
+        if (single && !all)
+          return {
+            name: prefix + "-qr.png",
+            blob: new Blob([bytes], { type: "image/png" }),
+          };
+        files["PNG/" + id + ".png"] = bytes;
       }
       if (pdf || format === "label") {
-        const blob = await png(label(p, qr));
+        const bytes = png(label(p, qr));
         if (single && format === "label")
-          return { name: prefix + "-label.png", blob };
-        const bytes = new Uint8Array(await blob.arrayBuffer());
+          return {
+            name: prefix + "-label.png",
+            blob: new Blob([bytes], { type: "image/png" }),
+          };
         if (all || format === "label") files["Labels/" + id + ".png"] = bytes;
         if (pdf) {
           // 3 columns by 8 rows on A4, with space for printer margins.
@@ -121,7 +131,7 @@ export async function createQRFile(
       qr.width = 0;
     }
     progress(i + 1);
-    if (i % 10 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+    if (i % 3 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
   }
   if (pdf) {
     const bytes = new Uint8Array(await pdf.save());

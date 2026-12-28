@@ -1,3 +1,4 @@
+import { pageFields, storePoster } from "./listing";
 import { debitAmount, remaining, quoteReturn } from "../shared/returns";
 import { validGstin } from "../shared/gst";
 import {
@@ -16,7 +17,7 @@ import {
 } from "./dispatch";
 import { installCatalog } from "./catalog";
 import { mobile } from "../shared/model";
-import { dayStart } from "./db";
+import { connection, dayStart } from "./db";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { audit, transaction, type Query } from "./db";
@@ -31,6 +32,7 @@ import { invoiceNumber } from "./invoices";
 import { seal, digest, hashPassword } from "./crypto";
 import { connections } from "./integrations";
 import { receive, consume, restore } from "./stock";
+import { allocate, moveStock } from "../shared/putAway";
 const text = z.string().trim().min(1).max(250);
 const line = z.object({
   product_id: text,
@@ -41,7 +43,7 @@ const pay = z.object({
   method: z.enum(["Cash", "Card", "UPI", "Wallet", "Store credit"]),
   amount: z.number().int().nonnegative().max(2147483647).max(100000000),
 });
-const tiers = z
+export const tiers = z
   .array(
     z.object({
       name: text,
@@ -69,8 +71,9 @@ export function salesChannels(tenant: Tenant) {
     tenant.features.commerce && "E-commerce",
   ].filter(Boolean);
 }
-export async function snapshot(user: User, tenant: Tenant) {
+export async function snapshot(user: User, tenant: Tenant, native = false) {
   return transaction(tenant.id, async (q) => {
+    const today = dayStart(), cutoff = new Date(+today - 61 * 86400000);
     const { role } = user,
       inventory =
         (tenant.features.retail || tenant.features.commerce) &&
@@ -79,24 +82,36 @@ export async function snapshot(user: User, tenant: Tenant) {
       role === "owner"
         ? await q.sales({
             channel: { $in: salesChannels(tenant) },
-            created_at: { $gte: dayStart(61) },
+            created_at: { $gte: cutoff },
           })
         : role === "cashier" && tenant.features.retail
           ? await q.sales({
               cashier_id: user.id,
-              created_at: { $gte: dayStart() },
+              created_at: { $gte: today },
             })
           : [];
+    const workspace = { ...tenant };
+    if (role !== "owner" || user.event_id || (user.department || "all") !== "all" || "support" in user) {
+      delete workspace.contract;
+      delete workspace.monthly_fee;
+      delete workspace.annual_discount;
+      delete workspace.billing_cycle;
+    }
     return {
       user,
-      tenant,
+      tenant: workspace,
       products: inventory
         ? await q.find("products", { catalog_kind: "retail" }, { sku: 1 })
         : [],
       sales,
+      ...(native && role === "owner" && !user.agency && !user.event_id &&
+          (user.department || "all") === "all" && !("support" in user) ? {
+        reportDay: new Date(+today + 19800000).toISOString().slice(0, 10),
+        lateCreditPayments: await q.olderCreditPayments(salesChannels(tenant), cutoff, today),
+      } : {}),
       customers:
         inventory && ["owner", "manager", "cashier", "floor"].includes(role)
-          ? await q.find("customers", {}, { name: 1 })
+          ? await q.find("customers", { archived_at: null }, { name: 1 })
           : [],
       events:
         ["owner", "manager", "gate"].includes(role) && tenant.features.events
@@ -111,15 +126,16 @@ export async function snapshot(user: User, tenant: Tenant) {
         ? await q.find(
             "staff",
             (user.department || "all") === "all"
-              ? {}
+              ? {disabled: {$ne:true}}
               : {
+                  disabled: {$ne:true},
                   $or: [
                     { department: user.department || "all" },
                     { id: user.id },
                   ],
                 },
             { name: 1 },
-            "id name email role agency tenant_id department event_id",
+            "id name email role agency tenant_id department event_id last_login last_seen",
           )
         : [],
       holds:
@@ -192,8 +208,30 @@ export async function perform(
   kind: string,
   input: any,
   requestId: string,
+  media?: Parameters<typeof storePoster>[1],
 ) {
   z.string().uuid().parse(requestId);
+  // A replay must not expose a previous location map after a downgrade.
+  if (kind === "putAway") {
+    allow(user, ["owner", "manager", "floor"]);
+    roleFeature(t, "retail");
+  }
+  if (kind === "sale" || kind === "checkin") {
+    allow(user, kind === "sale" ? ["owner", "manager", "cashier", "floor"] : ["owner", "manager", "gate"]);
+    roleFeature(t, kind === "sale" ? "retail" : "events");
+  }
+  // Resolve uploaded images once, outside the retriable Mongo transaction.
+  let page: z.infer<typeof pageFields> | undefined;
+  if (kind === "event") {
+    allow(user, ["owner", "manager"]);
+    roleFeature(t, "events");
+    if (user.event_id) throw Error("Permission denied");
+    if (input?.page !== undefined) {
+      page = pageFields.parse(input.page);
+      page.cover = await storePoster(page.cover, media);
+      if (page.banner) page.banner = await storePoster(page.banner, media);
+    }
+  }
   return transaction(t.id, async (q) => {
     // Insert before mutating. Concurrent retries wait for the original transaction.
     const inserted = await q.insertOnce(
@@ -306,6 +344,10 @@ export async function perform(
               });
           }
         }
+        if (customer?.archived_at)
+          throw Error(
+            "Customer archived. Restore the customer before checkout.",
+          );
         const credit =
           a.payments.find((p) => p.method === "Store credit")?.amount || 0;
         if (credit && (!customer || customer.wallet < credit))
@@ -361,6 +403,7 @@ export async function perform(
           total: amount.total,
           cashier: user.name,
           cashier_id: user.id,
+          ...(connection().control ? {cashier_role:user.role,cashier_department:user.department || "all"} : {}),
           coupon: a.coupon.toUpperCase(),
           points: customer ? Math.floor(amount.total / 100) : 0,
           loyalty_claimed: !!customer,
@@ -531,6 +574,8 @@ export async function perform(
             .parse(entry);
           if (a.regular != null && a.regular < a.price)
             throw Error("Regular price must cover the selling price");
+          if (Math.round(a.stock * 1000) / 1000 !== a.stock)
+            throw Error("Use up to three decimals for weight");
           if (a.unit === "ea" && !Number.isInteger(a.stock))
             throw Error("Unit stock must be a whole number");
           if (a.symbology !== "code128") {
@@ -598,6 +643,26 @@ export async function perform(
         }
         break;
       }
+      case "putAway": {
+        const a = z.object({
+          product_id: text, lot: text, location: text.max(60),
+          from: text.max(60).optional(),
+          quantity: z.number().positive().max(1000000),
+        }).strict().parse(input);
+        const [product] = await q.find("products", { id: a.product_id, catalog_kind: "retail" });
+        const [lot] = await q.find("lots", { product_id: a.product_id, id: a.lot });
+        if (!product || !lot || (product.unit === "ea" && !Number.isInteger(a.quantity)))
+          throw Error("Invalid batch or quantity");
+        const bins = a.from
+          ? moveStock(lot.quantity, lot.bins || [], a.from, a.location, a.quantity)
+          : allocate(lot.quantity, lot.bins, a.location, a.quantity);
+        await q.change("lots", { id: lot.id }, { $set: { bins } });
+        await q.insert("stock_movements",{tenant_id:t.id,id:randomUUID(),source:"putAway/"+requestId,
+          actor:user.id,product_id:a.product_id,lot_id:lot.id,quantity:a.quantity,
+          from:a.from||"",to:a.location.toUpperCase(),created_at:new Date()});
+        result = { ...a, id: lot.id, bins };
+        break;
+      }
       case "receive": {
         allow(user, ["owner", "manager"]);
         const a = z
@@ -612,7 +677,8 @@ export async function perform(
           id: a.product_id,
           catalog_kind: "retail",
         });
-        if (!p || (p.unit === "ea" && !Number.isInteger(a.quantity)))
+        if (!p || Math.round(a.quantity * 1000) / 1000 !== a.quantity ||
+            (p.unit === "ea" && !Number.isInteger(a.quantity)))
           throw Error("Invalid item quantity");
         await receive(q, t.id, p.id, a.batch, a.expiry || null, a.quantity);
         await q.stock(p.id, a.quantity);
@@ -809,10 +875,12 @@ export async function perform(
           })
           .parse(input);
         if (
-          a.ends_at <= a.starts_at ||
-          new Set(a.tiers.map((k) => k.name)).size !== a.tiers.length
+          Date.parse(a.ends_at) <= Date.parse(a.starts_at) ||
+          a.tiers.some((k) => k.group > k.capacity) ||
+          new Set(a.tiers.map((k) => k.name.toLowerCase())).size !==
+            a.tiers.length
         )
-          throw Error("Check event dates and pass names");
+          throw Error("Check event dates, pass names and group sizes");
         await q.insert("events", {
           tenant_id: t.id,
           id: id,
@@ -823,15 +891,16 @@ export async function perform(
           tiers: a.tiers,
           questions: a.questions,
         });
-        if (a.publish) {
-          if (new Date(a.ends_at) <= new Date())
+        if (a.publish || page) {
+          if (a.publish && new Date(a.ends_at) <= new Date())
             throw Error("Choose a future end time to publish your event.");
           await q.publish({
             id,
             category: "Events",
             description: "",
             cover: "hall",
-            published: true,
+            ...page,
+            published: a.publish,
           });
           await audit(q, t.id, user.id, "listing.updated", id);
         }
@@ -954,8 +1023,9 @@ export async function perform(
             discount: 0,
             tax: 0,
             total: tier.price,
-            cashier: user.name,
-            seller: { name: t.name, brand: t.brand },
+          cashier: user.name,
+          ...(connection().control ? {cashier_id:user.id,cashier_role:user.role,cashier_department:user.department || "all"} : {}),
+          seller: { name: t.name, brand: t.brand },
           });
           await q.insert("sale_lines", {
             tenant_id: t.id,
@@ -1119,6 +1189,7 @@ export async function perform(
         } else if (wallet) throw Error("Store credit requires a customer");
         const note = {
           ...credit,
+          ...(connection().control ? {processed_by:user.id,processed_name:user.name} : {}),
           reference: "CN-" + s.reference + "-" + (prior.length + 1),
           created_at: new Date().toISOString(),
         };

@@ -1,0 +1,248 @@
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { spawn } from "node:child_process";
+import { resolve } from "node:path";
+import { mkdirSync, mkdtempSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import express from "express";
+import QRCode from "qrcode";
+Object.assign(process.env, {
+  NODE_ENV: "test",
+  ADMIN_EMAIL: "admin@example.invalid",
+  ADMIN_PASSWORD: randomUUID(),
+  QR_SECRET: randomUUID(),
+});
+const { app } = await import("../server/index");
+app.use(express.static("public"));
+const { db, client } = (await import("../server/db")).connection();
+const gateway=express();
+mkdirSync(".data", { recursive: true });
+const cwd = mkdtempSync(resolve(".data/native-"));
+gateway.use((req,_res,next)=>{
+  if (existsSync(resolve(cwd,"offline"))) req.socket.destroy();
+  else next();
+});
+// The Qt harness uses an isolated website fixture. Exercise the production
+// preflight before allowing any native login to reach that fixture.
+let probes=0, nativeLogins=0;
+gateway.get("/api/native/ready",(req,res)=>{
+  assert.equal(req.get("X-BM-Client"),"native");
+  assert.equal(req.get("cookie"),undefined);
+  assert.equal(req.get("authorization"),undefined);
+  assert.equal(req.get("cache-control"),"no-store");
+  probes++;
+  if(probes===1)return res.status(503).json({error:"Unavailable"});
+  if(probes===2)return res.json({storage:"sheets",schema:2});
+  if(probes===3)return res.json({storage:"site",schema:1});
+  if(probes===4)return res.status(409).json({code:"BM_SETUP_REQUIRED"});
+  res.json({storage:"sheets",schema:1});
+});
+gateway.post("/api/login",(req,_res,next)=>{
+  if(req.get("X-BM-Client")==="native"){
+    nativeLogins++;
+    assert.equal(probes,4+nativeLogins);
+  }
+  next();
+});
+// Commit the first pack, then lose its response. The device must retry the
+// original operation, even if a subsequent scan or navigation changes input.
+const packAttempts:string[]=[];
+gateway.post("/api/action/pack", (req,res,next)=>{
+  const json=res.json.bind(res);
+  res.json=body=>{
+    packAttempts.push(JSON.stringify(req.body));
+    // An explicit 502 keeps Qt from transparently retrying a closed socket.
+    return packAttempts.length===1 ? res.status(502).end() : json(body);
+  };
+  next();
+});
+gateway.use(app);
+const server = gateway.listen(37127, "127.0.0.1");
+await once(server, "listening");
+try {
+  const password = randomUUID();
+  const signup = await fetch("http://127.0.0.1:37127/api/signup", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      email: "shop@example.invalid",
+      password,
+      name: "Cedar Market",
+      owner: "Priya Kumar",
+      starter: true,
+    }),
+  });
+  assert.equal(signup.status, 200);
+  const store = { name: "Cedar Market" };
+  // Enroll through the real backend, then sign in with a TOTP on first
+  // launch and a one-use recovery code on the restarted device.
+  const enroll = async (path: string, body: object) => {
+    const response = await fetch("http://127.0.0.1:37127/api/security/" + path, {
+      method:"POST",headers:{"content-type":"application/json",cookie:signup.headers.get("set-cookie")!.split(";")[0]},
+      body:JSON.stringify({current:password,...body}),
+    });
+    assert.equal(response.status,200);
+    return response.json();
+  };
+  const {otp} = await import("../server/security");
+  const factor = otp((await enroll("enroll",{})).key);
+  const {codes} = await enroll("verify",{code:factor.generate()});
+  const shopLogin = (code="") => fetch("http://127.0.0.1:37127/api/login",{
+    method:"POST",headers:{"content-type":"application/json"},
+    body:JSON.stringify({email:"shop@example.invalid",password,code}),
+  });
+  assert.equal((await shopLogin()).status,401);
+  const authenticated=await shopLogin(codes[0]);
+  assert.equal(authenticated.status,200);
+  const shopCookie=authenticated.headers.get("set-cookie")!.split(";")[0];
+  assert.equal((await shopLogin(codes[0])).status,401);
+  await db.collection("tenants").updateOne(store, {
+    $set: {
+      features: { retail: true, events: false, commerce: false },
+      expires: new Date(Date.now() + 36 * 3600000),
+    },
+  });
+  const admin = await fetch("http://127.0.0.1:37127/api/login", {
+    method:"POST", headers:{"content-type":"application/json"},
+    body:JSON.stringify({email:process.env.ADMIN_EMAIL,password:process.env.ADMIN_PASSWORD}),
+  });
+  assert.equal(admin.status,200);
+  const cookie=admin.headers.get("set-cookie")!.split(";")[0];
+  console.log("Screens", cwd);
+  await QRCode.toFile(resolve(cwd,"scanner-test.png"),"Lenlu BM camera check", {width:360});
+  const launch = (resume = false) => spawn(resolve(process.argv[2]), ["-platform", "offscreen"], {
+    cwd,
+    windowsHide: true,
+    env: { ...process.env, BM_TEST_PASSWORD: password, BM_TEST_FACTOR:resume?codes[1]:factor.generate(), ...(resume ? { BM_TEST_RESUME: "1" } : {}) },
+  });
+  const run = async (resume = false) => {
+    const program = launch(resume);
+    program.stderr.on("data", line => {
+      if (!String(line).includes("propagateSizeHints")) console.log(String(line).slice(0, 220));
+    });
+    const [exit] = await once(program, "exit");
+    return exit;
+  };
+  assert.equal(await run(), 42);
+  assert.equal(nativeLogins,1);
+  assert.equal(probes,5);
+  const journal = resolve(cwd, "outbox");
+  const files = readdirSync(journal, {recursive:true}).map(String).filter(f => f.endsWith(".bm"));
+  assert.equal(files.length, 1);
+  const encrypted = readFileSync(resolve(journal, files[0]));
+  assert.equal(encrypted.subarray(0,4).toString(), "BM01");
+  assert.ok(!encrypted.includes("product_id") && !encrypted.includes("payments"));
+  assert.equal(await db.collection("sales").countDocuments(), 1);
+  // Also verify that setup restores from the server on a fresh device profile.
+  const config = resolve(cwd, "Lenlu Groups");
+  for (const f of readdirSync(config)) {
+    if (f.endsWith(".ini")) writeFileSync(resolve(config,f),"");
+  }
+  // The end-of-day export must include a new credit against an archived sale,
+  // while the recent performance report must keep its original sales window.
+  const {dayStart}=await import("../server/db");
+  const tenant=await db.collection("tenants").findOne(store);
+  assert.ok(tenant);
+  await db.collection("sales").insertMany(Array.from({length:51},(_,i)=>{
+    const id="archive-"+String(i).padStart(2,"0");
+    return {tenant_id:tenant.id,id,reference:id,created_at:dayStart(90),channel:"Retail POS",
+      customer:"Past customer",cashier_id:"former",cashier:"Former staff",total:500,subtotal:500,tax:0,
+      discount:0,status:i?"Paid":"Partially refunded",refundTotal:i?0:40,
+      credits:i?[]:[{created_at:dayStart().toISOString(),total:40,payments:[{method:"Cash",amount:40}]}]};
+  }));
+  let approved = false, reviewing = false, downgraded = false;
+  let business = "";
+  const timer = setInterval(async () => {
+    if(reviewing) return;
+    reviewing=true;
+    try {
+      if(approved){
+        if(!existsSync(resolve(cwd,"downgrade")))return;
+        clearInterval(timer);
+        const changed=await fetch("http://127.0.0.1:37127/api/owner/business",{
+          method:"POST",headers:{cookie,"content-type":"application/json"},
+          body:JSON.stringify({
+            ...store,id:business,plan:"Free",status:"active",monthly_fee:0,expires:null,
+            features:{retail:true,commerce:false,events:false},
+          }),
+        });
+        assert.equal(changed.status,200);
+        downgraded=true;
+        return;
+      }
+      const note=await db.collection("notifications").findOne({email:"shop@example.invalid"});
+      if(!note)return;
+      business=note.workspaceRequest.tenant;
+      const response=await fetch("http://127.0.0.1:37127/api/owner/business",{
+        method:"POST",headers:{cookie,"content-type":"application/json"},
+        body:JSON.stringify({
+          ...store, id:note.workspaceRequest.tenant, approveRequest:note.workspaceRequest.id,
+          plan:"Growth", status:"active", monthly_fee:0, expires:null,
+          features:{retail:true,commerce:true,events:true},
+        }),
+      });
+      approved=response.ok;
+      if(!approved)throw Error(await response.text());
+      async function issue(kind: string, input: object) {
+        const r = await fetch("http://127.0.0.1:37127/api/action/"+kind, {
+          method:"POST", headers:{cookie:shopCookie,"content-type":"application/json"},
+          body:JSON.stringify({tenant:note!.workspaceRequest.tenant,actor:note!.workspaceRequest.actor,id:randomUUID(),input}),
+        });
+        const result = await r.json();
+        assert.equal(r.status,200,result.error);
+        return result;
+      }
+      const event = await issue("event",{
+        name:"Live entry",venue:"North",starts_at:new Date(Date.now()-60000),
+        ends_at:new Date(Date.now()+3600000),tiers:[{name:"Group",group:2,capacity:6,price:0}],
+      });
+      const pass = await issue("issue",{event_id:event.id,tier:"Group",holder:"Gate test"});
+      writeFileSync(resolve(cwd,"entry-code"),pass.number);
+    } finally { reviewing=false; }
+  },100);
+  const exit = await run(true);
+  clearInterval(timer);
+  assert.equal(exit, 0);
+  assert.ok(approved && downgraded);
+  assert.equal((await shopLogin(codes[1])).status,401);
+  assert.equal(await db.collection("customers").countDocuments({email:"loyalty@example.invalid"}),1);
+  assert.equal(await db.collection("products").countDocuments({hsn:"1905"}),1);
+  assert.equal(await db.collection("bills").countDocuments({version:2,total:2550,"document.notes":"Collect at counter"}),1);
+  assert.equal(await db.collection("orders").countDocuments({customer:"Cedar",status:"Ready for dispatch"}),1);
+  assert.equal(await db.collection("events").countDocuments({name:"Native event","tiers.group":2,"questions.label":"Team"}),1);
+  assert.equal(await db.collection("tenants").countDocuments({"brand.invoice.fields.key":"custom"}),1);
+  assert.equal(await db.collection("tickets").countDocuments({ gate: "North", reported_at: { $type: "date" } }),1);
+  assert.equal(await db.collection("operations").countDocuments({kind:"checkin"}),1);
+  assert.equal(packAttempts.length,2);
+  assert.equal(packAttempts[0],packAttempts[1]);
+  assert.equal(await db.collection("operations").countDocuments({kind:"pack"}),1);
+  const exported = readdirSync(cwd);
+  const getFile = (part:string) => readFileSync(resolve(cwd,exported.find(x => x.includes(part))!));
+  assert.ok(getFile(".pdf").subarray(0,5).equals(Buffer.from("%PDF-")));
+  assert.deepEqual([...getFile(".bin").subarray(-3)],[29,86,0]);
+  assert.match(getFile("z-report").toString(), /"9.60","10.00","0.40"/);
+  assert.match(getFile("hsn-summary").toString(), /"10.00"/);
+  assert.match(getFile("Lenlu-overall-").toString(), /"Overall","2","20.00","10.00","10.00","5.00"/);
+  assert.match(getFile("Lenlu-staff-").toString(), /"Staff ID","Name","Role","Department"/);
+  assert.match(getFile("Lenlu-payments-").toString(), /"All","Cash","10.00"/);
+  assert.match(getFile("Lenlu-hourly-").toString(), /"Hour \(IST\)"/);
+  assert.match(getFile("Lenlu-sales-report-").toString(), /"Date \(IST\)","Staff ID"/);
+  assert.equal(await db.collection("sales").countDocuments(), 54);
+  const replacement = await db.collection("sales").findOne({replacementFor:{$type:"string"}});
+  assert.ok(replacement);
+  assert.equal(await db.collection("sales").countDocuments({
+    credits:{$elemMatch:{reference:replacement.replacementFor,replacement:replacement.reference}},
+  }),1);
+  assert.equal(await db.collection("sales").countDocuments({status:"Refunded"}), 1);
+  assert.equal(
+    await db.collection("operations").countDocuments({ kind: "putAway" }),
+    1,
+  );
+  console.log(
+    "Native UI passed MFA, recovery, product and loyalty QR, shipping, setup, inventory, checkout, refund, exchange, packing, bill PDF, editors, encrypted restart recovery, offline gate sync, report exports, plan request, approval sync, package removal, compact layout and logout.",
+  );
+} finally {
+  server.close();
+  await db.dropDatabase();
+  await client.close();
+}

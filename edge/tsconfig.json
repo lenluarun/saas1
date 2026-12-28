@@ -1,1 +1,1 @@
-{"extends":"../tsconfig.json","compilerOptions":{"types":["node","@cloudflare/workers-types"]},"include":["./worker.ts"]}
+{"extends":"../tsconfig.json","compilerOptions":{"types":["node","@cloudflare/workers-types"]},"include":["./worker.ts","./preview.ts"]}

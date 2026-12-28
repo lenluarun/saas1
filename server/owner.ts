@@ -1,9 +1,16 @@
-import { monthlyContract } from "../shared/workspacePlans";
-import { protect, reveal, checkPassword } from "./crypto";
-import { limited } from "./security";
+import { rateEditor } from "./featurePricing";
+import { mobile } from "../shared/model";
+import { notify } from "./live";
+import { agreements } from "./agreements";
+import { editor } from "./homepage";
+import { annualPrice, monthlyContract } from "../shared/workspacePlans";
+import { platformOwner } from "./installation";
+import { digest, protect, reveal, checkPassword } from "./crypto";
+import { limited, verifyFactor } from "./security";
+import { eventOffice } from "./studio";
 import { Router } from "express";
 import { z } from "zod";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { query, database, dayStart, audit, transaction } from "./db";
 import { sessions } from "./sessions";
 import { connections } from "./integrations";
@@ -26,6 +33,7 @@ const planSchema = z.object({
   name: z.enum(plans),
   monthly: fee,
   annual: fee,
+  discount: z.number().min(0).max(100).nullable().default(null),
   trialDays: fee.max(365),
   features,
   limits: z.object({
@@ -48,11 +56,31 @@ owner.use((_req, res, next) => {
     return res.status(403).json({ error: "Platform access required" });
   next();
 });
+owner.use(editor);
+owner.use(rateEditor);
+owner.use("/organizers/:tenant", async (req, res, next) => {
+  const [tenant] = await query.find("tenants", { id: req.params.tenant });
+  if (!tenant) throw Error("Business unavailable");
+  const actor = res.locals.user;
+  res.locals.platformActor = actor;
+  res.locals.user = {
+    ...actor,
+    tenant_id: tenant.id,
+    id: actor.tenant_id + "/" + actor.id,
+    agency: false,
+  };
+  res.locals.tenant = tenant;
+  next();
+});
+owner.use("/organizers/:tenant/agreements", agreements());
+owner.use("/organizers/:tenant", eventOffice());
 const resources: Record<string, string> = {
   notifications: "email message created_at",
-  staff: "tenant_id id name role platform_role email department last_login last_seen agency",
+  staff:
+    "tenant_id id name role platform_role email department last_login last_seen agency",
   portal_accounts: "id name email role company last_login last_seen",
-  customers: "tenant_id id name email points wallet",
+  customers:
+    "tenant_id id name email points wallet archived_at profile_version",
   sales: "tenant_id id reference channel customer total status created_at",
   payments: "tenant_id sale_id method amount",
   gateway_sessions: "tenant_id order_id provider state",
@@ -119,15 +147,22 @@ owner.get("/overview", async (req, res) => {
     section === "businesses" ||
     section === "settings"
   ) {
-    const [tenants, configured, integrations] = await Promise.all([
+    const [tenants, configured, integrations, pending] = await Promise.all([
       section === "businesses"
         ? query.businesses()
         : query.find("tenants", {}, { name: 1 }, "id name"),
-      query.find("plans"),
+      query.find("plans", { name: { $in: [...plans] } }),
       section === "settings" ? connections(res.locals.tenant.id) : {},
+      section === "businesses"
+        ? query.find("notifications", {
+            "workspaceRequest.id": { $exists: true },
+            "workspaceRequest.decision": { $exists: false },
+          }, { created_at: 1 }, "workspaceRequest created_at email")
+        : [],
     ]);
     return res.json({
       tenants,
+      pending,
       configured,
       plans,
       integrations,
@@ -138,7 +173,7 @@ owner.get("/overview", async (req, res) => {
   }
   const [tenants, configured, integrations] = await Promise.all([
     query.businesses(),
-    query.find("plans"),
+    query.find("plans", { name: { $in: [...plans] } }),
     connections(res.locals.tenant.id),
   ]);
   const active = tenants.filter(
@@ -251,6 +286,8 @@ owner.get("/overview", async (req, res) => {
 });
 owner.post("/plan", async (req, res) => {
   const plan = planSchema.parse(req.body);
+  if (plan.discount != null)
+    plan.annual = fee.parse(annualPrice(plan.monthly, plan.discount));
   const actor = res.locals.user;
   await transaction(null, async (q) => {
     await q.change("plans", { name: plan.name }, { $set: plan }, true);
@@ -259,7 +296,7 @@ owner.post("/plan", async (req, res) => {
   res.json({ ok: true });
 });
 owner.post("/business", async (req, res) => {
-  const { id, google_extras, paymentConfirmed, ...update } = z
+  const { id, google_extras, paymentConfirmed, approveRequest, ...update } = z
     .object({
       id: name,
       name,
@@ -267,6 +304,9 @@ owner.post("/business", async (req, res) => {
       features,
       status: z.enum(["active", "suspended", "archived"]),
       monthly_fee: fee,
+      contract: z.string().trim().max(100).optional(),
+      billing_cycle: z.enum(["monthly", "yearly"]).optional(),
+      annual_discount: z.number().min(0).max(100).optional(),
       google_extras: z
         .number()
         .int()
@@ -274,6 +314,7 @@ owner.post("/business", async (req, res) => {
         .max(Math.floor(Number.MAX_SAFE_INTEGER / 50000) - 20001)
         .optional(),
       paymentConfirmed: z.boolean().optional(),
+      approveRequest: z.string().uuid().optional(),
       expires: z.string().datetime().nullable(),
     })
     .parse(req.body);
@@ -306,6 +347,24 @@ owner.post("/business", async (req, res) => {
       },
     );
     if (!rows.length) throw Error("Business unavailable");
+    if (approveRequest) {
+      if (update.status !== "active" || (update.expires && new Date(update.expires) <= new Date()))
+        throw Error("Choose active access and a valid expiry before approving.");
+      const reviewer = actor.tenant_id + "/" + actor.id;
+      // A stale or cross-business approval must roll back the subscription too.
+      const [resolved] = await q.change("notifications", {
+        "workspaceRequest.id": approveRequest,
+        "workspaceRequest.tenant": id,
+        "workspaceRequest.decision": { $exists: false },
+      }, { $set: {
+        "workspaceRequest.decision": "approved",
+        "workspaceRequest.reviewedBy": reviewer,
+        "workspaceRequest.reviewedAt": new Date(),
+        "workspaceRequest.plan": update.plan,
+      } });
+      if (!resolved) throw Error("Request already reviewed or unavailable.");
+      await audit(q, id, reviewer, "workspace.approved", approveRequest);
+    }
     if (extra !== prior)
       await audit(
         q,
@@ -326,6 +385,180 @@ owner.post("/business", async (req, res) => {
     await sessions().deleteMany({ kind: "staff", tenant: id });
   res.json({ ok: true });
 });
+// This grant is bound to a single secondary business. Only a hash is stored.
+// Keep the original owner, password, factors and sessions intact.
+owner.post("/business-owner-invite", async (req, res) => {
+  const actor = res.locals.user;
+  const { id, email, password, code } = z
+    .object({
+      id: name,
+      email: z.string().trim().email().max(250).toLowerCase(),
+      password: z.string().min(1).max(128),
+      code: z.string().trim().max(32).default(""),
+    })
+    .strict()
+    .parse(req.body);
+  if (id === actor.tenant_id || (actor.department || "all") !== "all")
+    throw Error("Permission denied");
+  if (await limited("owner-grant/" + actor.tenant_id + "/" + actor.id, 8))
+    throw Error("Try again later");
+  const [issuer] = await query.find("staff", {
+    tenant_id: actor.tenant_id,
+    id: actor.id,
+    ...platformOwner,
+  });
+  if (
+    !issuer ||
+    !(await checkPassword(password, issuer.password)) ||
+    !(await verifyFactor(issuer, code))
+  )
+    throw Error("Check your password and authentication code");
+  const token = randomBytes(24).toString("hex"),
+    inviteId = randomUUID();
+  const expires = new Date(Date.now() + 3600000);
+  await transaction(null, async (q) => {
+    const [tenant] = await q.find("tenants", { id, status: "active" });
+    if (
+      !tenant ||
+      (tenant.expires && tenant.expires <= new Date()) ||
+      (await q.find("staff", { tenant_id: id, ...platformOwner }, {}, "id", 1))
+        .length
+    )
+      throw Error("Choose an active secondary business");
+    if ((await q.find("staff", { email }, {}, "id", 1)).length)
+      throw Error("This email already has a staff account");
+    const shop = q.scoped(id);
+    await shop.insert("invites", {
+      tenant_id: id,
+      id: inviteId,
+      issuer: actor.id,
+      issuer_tenant: actor.tenant_id,
+      email,
+      role: "owner",
+      department: "all",
+      hash: digest(token),
+      used: false,
+      expires,
+    });
+    await audit(
+      shop,
+      id,
+      actor.tenant_id + "/" + actor.id,
+      "business.owner.invited",
+      inviteId,
+    );
+  });
+  res.json({ token, expires });
+});
+const customerKey = { tenant_id: name, id: name };
+const customerRevision = {
+  ...customerKey,
+  profile_version: z.number().int().nonnegative(),
+};
+const contact = {
+  name,
+  email: z.union([z.string().trim().email().max(250), z.literal("")]),
+};
+// Keep phone numbers out of the platform-wide directory and CSV export.
+owner.get("/customer", async (req, res) => {
+  const key = z.object(customerKey).strict().parse(req.query);
+  const [row] = await query.find(
+    "customers",
+    key,
+    {},
+    "tenant_id id name email phone profile_version archived_at",
+  );
+  if (!row) return res.status(404).json({ error: "Customer unavailable" });
+  res.json(row);
+});
+owner.post("/customer", async (req, res) => {
+  const input = z
+    .discriminatedUnion("action", [
+      z
+        .object({
+          action: z.literal("create"),
+          tenant_id: name,
+          ...contact,
+          phone: z
+            .string()
+            .trim()
+            .regex(/^\+?[0-9 ()-]{7,22}$/),
+        })
+        .strict(),
+      z
+        .object({ action: z.literal("edit"), ...customerRevision, ...contact })
+        .strict(),
+      z.object({ action: z.literal("archive"), ...customerRevision }).strict(),
+      z.object({ action: z.literal("restore"), ...customerRevision }).strict(),
+    ])
+    .parse(req.body);
+  const actor = res.locals.user,
+    tenant = input.tenant_id;
+  const id = input.action === "create" ? randomUUID() : input.id;
+  await transaction(null, async (all) => {
+    const [business] = await all.find("tenants", {
+      id: tenant,
+      status: "active",
+    });
+    if (!business || (business.expires && business.expires <= new Date()))
+      throw Error("Choose an active business");
+    const q = all.scoped(tenant);
+    if (input.action === "create") {
+      const number = mobile(input.phone);
+      if (!/^[1-9]\d{6,14}$/.test(number))
+        throw Error("Check the phone number and country code");
+      if (
+        (
+          await q.find(
+            "customers",
+            { phone: { $in: ["+" + number, number, input.phone] } },
+            {},
+            "id",
+            1,
+          )
+        ).length
+      )
+        throw Error(
+          "This number is already registered. Check archived customers too.",
+        );
+      await q.insert("customers", {
+        id,
+        name: input.name,
+        email: input.email,
+        phone: "+" + number,
+        profile_version: 1,
+      });
+    } else {
+      // Phone identifies the loyalty account. Never move credit, points or sales
+      // between people. Restoring keeps the same ID and transaction history.
+      const profile =
+        input.action === "edit"
+          ? { name: input.name, email: input.email }
+          : { archived_at: input.action === "archive" ? new Date() : null };
+      const [row] = await q.change(
+        "customers",
+        {
+          id,
+          profile_version: input.profile_version || { $in: [0, null] },
+          archived_at: input.action === "restore" ? { $ne: null } : null,
+        },
+        { $set: profile, $inc: { profile_version: 1 } },
+      );
+      if (!row)
+        throw Error("Customer changed or unavailable. Refresh and try again.");
+    }
+    await audit(
+      q,
+      tenant,
+      actor.tenant_id + "/" + actor.id,
+      "customer." + input.action,
+      id,
+    );
+  });
+  await notify(tenant);
+  res.json({ id });
+});
+
 owner.post("/branch", async (req, res) => {
   const data = z
     .object({

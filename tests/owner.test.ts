@@ -46,6 +46,14 @@ test("owner console, enforced quotas, support, revocation, suspension and recove
     return res.headers.get("set-cookie")!.split(";")[0];
   };
   const admin = await login(email);
+  const request={type:"quote",email:"request@example.invalid",business:"Garden",notes:"",services:["events"],
+    counts:{staff:1,branches:0,events:1,tickets:3,products:0,invoices:0},period:"monthly",price:0};
+  assert.equal((await call("contact",{...request,services:[]})).status,400);
+  assert.equal((await call("contact",{...request,counts:{...request.counts,staff:-1}})).status,400);
+  assert.equal((await call("contact",request)).status,200);
+  const lead=await db.collection("notifications").findOne({email:request.email});
+  assert.match(lead!.message,/Individual quote needed/);
+  assert.equal(lead!.price,undefined);
   const agency = (path: string, body?: object) => call(path, body, admin);
   assert.equal((await call("data?view=owner")).status, 401);
   const consoleSession = await (await agency("data?view=owner")).json();
@@ -93,6 +101,36 @@ test("owner console, enforced quotas, support, revocation, suspension and recove
   const { tenants } = await (await agency("owner/overview")).json();
   const tenant = tenants.find((v: any) => v.slug === "counter");
   const staff = await login(shop);
+  const endpoint="owner/feature-pricing";
+  const publicRates=async()=> (await (await call("public/feature-pricing")).json()).published;
+  const zeroRate={price:0,included:0};
+  const rates={base:10000,discountBps:1250,fees:{events:25000,commerce:0,retail:0},
+    units:{staff:zeroRate,branches:zeroRate,events:zeroRate,tickets:{price:50,included:1},products:zeroRate,invoices:zeroRate},
+    extras:[]};
+  const draft={action:"draft",revision:0,rates};
+  assert.equal((await call(endpoint)).status,401);
+  assert.equal((await call(endpoint,undefined,staff)).status,403);
+  assert.equal((await call(endpoint,draft,staff)).status,403);
+  assert.equal((await agency(endpoint,{...draft,rates:{...rates,base:-1}})).status,400);
+  assert.equal((await agency(endpoint,{...draft,rates:{...rates,discountBps:10001}})).status,400);
+  assert.equal((await agency(endpoint,draft)).status,200);
+  assert.equal(await publicRates(),null);
+  assert.equal((await agency(endpoint,draft)).status,409);
+  const published=await agency(endpoint,{...draft,action:"publish",revision:1});
+  assert.equal(published.status,200);
+  assert.deepEqual(await publicRates(),{version:2,rates});
+  assert.equal((await agency(endpoint,{...draft,revision:2,rates:{...rates,base:77777}})).status,200);
+  assert.deepEqual(await publicRates(),{version:2,rates});
+  assert.equal((await call("contact",{...request,version:1})).status,409);
+  const estimate=await call("contact",{...request,version:2,price:1,total:10});
+  assert.equal(estimate.status,200);
+  assert.equal((await estimate.json()).estimate.monthly,35100);
+  const snapshot=await db.collection("notifications").findOne({"quote.version":2});
+  assert.equal(snapshot!.quote.breakdown.total,35100);
+  assert.equal((await agency(endpoint,{action:"pause",revision:3})).status,200);
+  assert.equal(await publicRates(),null);
+  assert.equal((await (await agency(endpoint)).json()).draft.base,77777);
+  assert.equal(await db.collection("audit").countDocuments({action:/^pricing\./}),4);
   const directory = await (
     await agency("owner/overview?section=directory")
   ).json();
@@ -118,6 +156,93 @@ test("owner console, enforced quotas, support, revocation, suspension and recove
     await agency("owner/records/staff?search=Counter")
   ).json();
   assert.ok(!roster.fields.includes("password"));
+  const customer = {
+    action: "create",
+    tenant_id: tenant.id,
+    name: "Gallery member",
+    phone: "9876543201",
+    email: "person@example.invalid",
+  };
+  const customerRoute = "owner/customer";
+  assert.equal((await call(customerRoute, customer, staff)).status, 403);
+  const created = await agency(customerRoute, customer);
+  assert.equal(created.status, 200);
+  const { id: customerId } = await created.json();
+  const key = { id: customerId, tenant_id: tenant.id };
+  const getCustomer = customerRoute + "?" + new URLSearchParams(key);
+  assert.equal((await call(getCustomer, undefined, staff)).status, 403);
+  assert.equal(
+    (await (await agency(getCustomer)).json()).phone,
+    "+919876543201",
+  );
+  assert.equal((await agency(customerRoute, customer)).status, 400);
+  const edit = {
+    ...key,
+    profile_version: 1,
+    action: "edit",
+    name: "Gallery visitor",
+    email: "",
+  };
+  assert.equal(
+    (await agency(customerRoute, { ...edit, wallet: 1 })).status,
+    400,
+  );
+  assert.equal(
+    (await agency(customerRoute, { ...edit, tenant_id: "maple" })).status,
+    400,
+  );
+  assert.equal((await agency(customerRoute, edit)).status, 200);
+  assert.equal((await agency(customerRoute, edit)).status, 400);
+  await db
+    .collection("customers")
+    .updateOne(key, { $set: { points: 12, wallet: 935 } });
+  const listing = async () =>
+    (await (await call("data", undefined, staff)).json()).customers.find(
+      (row: any) => row.id === customerId,
+    );
+  assert.equal((await listing()).name, edit.name);
+  assert.equal(
+    (
+      await agency(customerRoute, {
+        ...key,
+        action: "archive",
+        profile_version: 2,
+      })
+    ).status,
+    200,
+  );
+  assert.equal(await listing(), undefined);
+  const records = await (
+    await agency("owner/records/customers?search=Gallery")
+  ).json();
+  assert.ok(!records.fields.includes("phone"));
+  assert.ok(records.rows.find((row: any) => row.id === customerId).archived_at);
+  assert.equal(
+    (
+      await agency(customerRoute, {
+        ...key,
+        action: "restore",
+        profile_version: 3,
+      })
+    ).status,
+    200,
+  );
+  const restored = await listing();
+  assert.equal(restored.points, 12);
+  assert.equal(restored.wallet, 935);
+  assert.equal(
+    await db
+      .collection("audit")
+      .countDocuments({ tenant_id: tenant.id, subject: customerId }),
+    4,
+  );
+  await db
+    .collection("customers")
+    .updateOne(key, { $unset: { profile_version: 1 } });
+  assert.equal(
+    (await agency(customerRoute, { ...edit, profile_version: 0 })).status,
+    200,
+  );
   const plan = {
     name: "Custom",
     monthly: 100,
@@ -177,7 +302,14 @@ test("owner console, enforced quotas, support, revocation, suspension and recove
     (await (await agency("owner/overview")).json()).mrr,
     previous + 220000,
   );
-  const update = { ...tenant, plan: "Custom", expires: null };
+  const negotiated={ ...tenant, plan:"Custom", expires:null, contract:"Garden membership",
+    monthly_fee:200000, annual_discount:15, billing_cycle:"yearly" };
+  assert.equal((await agency("owner/business",negotiated)).status,200);
+  const customerPlan=(await (await call("data",undefined,staff)).json()).tenant;
+  assert.equal(customerPlan.contract,"Garden membership");
+  assert.equal(customerPlan.annual_discount,15);
+  assert.ok(!(await (await call("public/plans")).text()).includes("Garden membership"));
+  const update = { ...tenant, plan: "Custom", expires: null, contract:"", annual_discount:0, billing_cycle:"monthly" };
   assert.equal((await agency("owner/business", update)).status, 200);
   const branch = { tenant_id: tenant.id, name: "Branch", address: "India" };
   const attempts = await Promise.all(
@@ -190,6 +322,7 @@ test("owner console, enforced quotas, support, revocation, suspension and recove
   const support = await (await agency("data?view=owner")).json();
   assert.equal(support.tenant.id, tenant.id);
   assert.equal(support.ownerOnly, undefined);
+  assert.equal(support.tenant.monthly_fee,undefined);
   assert.equal((await (await agency("data")).json()).tenant.id, tenant.id);
   assert.equal((await agency("owner/overview")).status, 403);
   assert.equal(
