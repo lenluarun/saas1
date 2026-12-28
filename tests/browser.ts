@@ -837,8 +837,13 @@ try {
   console.log(
     "Merchant QR import, discounted bill, payment link and disconnected delivery controls passed",
   );
+  await shop.route("**/api/studio/register",route=>route.abort(),{times:1});
   await shop.goto("/workspace/bills");
   const ledger=shop.locator(".ledger");
+  await ledger.getByText(/Additional billing records are unavailable/).waitFor();
+  await ledger.getByText("Test buyer",{exact:true}).waitFor();
+  await shop.locator(".pagehead").getByRole("button",{name:"Refresh",exact:true}).click();
+  await ledger.getByText(/Additional billing records are unavailable/).waitFor({state:"hidden"});
   const billingButton=(name:string)=>shop.getByRole("button",{name,exact:true});
   await billingButton("Payments").first().click();
   await ledger.getByLabel("Amount (₹)").fill("25.58");

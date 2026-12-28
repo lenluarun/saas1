@@ -23,6 +23,7 @@ export function BillingDesk({tab,select,edit,printQuote}:Props){
   const [register,set]=useState<Register>(empty);
   const [busy,wait]=useState(false);
   const [loaded,ready]=useState(false);
+  const [registerError,unavailable]=useState(false);
   const [err,error]=useState("");
   const [filter,show]=useState("All");
   const [search,find]=useState("");
@@ -34,12 +35,15 @@ export function BillingDesk({tab,select,edit,printQuote}:Props){
   const today=businessDate();
   const refresh=async()=>{
     const n=++version.current;
-    const [invoices,records]=await Promise.all([
-      loadApi("/studio/bills",20000),
-      support?Promise.resolve(empty):loadApi("/studio/register",20000),
-    ]);
+    const registers=support?Promise.resolve(empty):loadApi("/studio/register",20000).catch(()=>null);
+    const invoices=await loadApi("/studio/bills",20000);
     if(n!==version.current)return;
-    list(invoices);set(records);ready(true);
+    list(invoices);
+    if(tab==="Invoices")ready(true);
+    const records=await registers;
+    if(n!==version.current)return;
+    unavailable(!records);
+    set(records||empty);ready(true);
   };
   const load=async()=>{
     if(writing.current)return;
@@ -98,7 +102,7 @@ export function BillingDesk({tab,select,edit,printQuote}:Props){
   return <>
     <Head title="Bill generator" sub="Prepare quotations, issue invoices and track collections.">
       <button className="btn" disabled={busy} onClick={()=>void load()}><RefreshCw size={15}/> Refresh</button>
-      {!support&&<><button className="btn" disabled={busy} onClick={()=>edit(undefined,true)}><FilePlus2 size={16}/>New quotation</button>
+      {!support&&<><button className="btn" disabled={busy||registerError} onClick={()=>edit(undefined,true)}><FilePlus2 size={16}/>New quotation</button>
       <button className="btn primary" disabled={busy} onClick={()=>{select("Invoices");edit()}}><Plus size={16}/>New bill</button></>}
     </Head>
     <div className="ledger">
@@ -107,7 +111,9 @@ export function BillingDesk({tab,select,edit,printQuote}:Props){
           <button key={k} disabled={busy} aria-current={k===tab?"page":undefined} onClick={()=>jump(k)}>{k}</button>)}
       </nav>}
       {err&&<p role="alert" className="error ledger-error">{err}</p>}
+      {registerError&&<p role="alert" className="error">Additional billing records are unavailable. Refresh to retry. Your saved invoices are still available.</p>}
       {!loaded ? <p role="status">{busy?"Loading billing records…":"Refresh to load billing records."}</p>:
+      registerError && tab!=="Invoices"?<button className="btn" onClick={()=>jump("Invoices")}>Back to invoices</button>:
       selected&&(b||q)?<>
         <button className="btn mini noprint" disabled={busy} onClick={()=>{pick("");error("");copy("");requestAnimationFrame(()=>window.scrollTo(0,page.current))}}><ArrowLeft size={14}/>Back to {tab.toLowerCase()}</button>
         {b&&<div className="ledger-columns">

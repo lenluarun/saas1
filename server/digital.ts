@@ -30,7 +30,32 @@ async function gateway(t: string, path: string, body?: unknown) {
 }
 const reference = (b: any) =>
   digest(b.tenant_id + "/" + b.id + "/" + b.version).slice(0, 36);
+async function lookupLink(b:any){
+  const ref=reference(b);
+  const found=await gateway(b.tenant_id,"?reference_id="+encodeURIComponent(ref));
+  if(!Array.isArray(found.payment_links))throw Error("Unable to confirm payment status. Try again later.");
+  return found.payment_links.find((x:any)=>x.reference_id===ref);
+}
+async function attachLink(b:any,result:any){
+    const ref=reference(b);
+    if(result.reference_id!==ref||typeof result.id!=="string"||result.amount!==b.total||
+      result.currency!=="INR"||!/^https:\/\//.test(result.short_url))
+      throw Error("Unexpected payment link");
+    const saved=await transaction(b.tenant_id,q=>q.change("bills",{id:b.id,version:b.version,paid_at:null,
+      gateway_pending:{$ne:null},gateway_id:null,receipts:null},{
+      $set:{gateway_id:result.id,gateway_url:result.short_url},$unset:{gateway_pending:""},
+    }));
+    return saved;
+}
 export async function reconcileBill(b: any) {
+  if(b.gateway_pending&&!b.gateway_id&&!b.paid_at){
+    // Recovery never creates a payment. Link creation requires a customer request.
+    const result=await lookupLink(b);
+    if(!result)return;
+    const [current]=await attachLink(b,result);
+    if(!current)return;
+    b=current;
+  }
   if (!b.gateway_id || b.paid_at) return;
   const remote = await gateway(
     b.tenant_id,
@@ -90,7 +115,7 @@ export function digitalRoutes() {
     });
     if (!b)
       return res.status(410).json({ error: "Bill expired or unavailable" });
-    if (b.gateway_id && !b.paid_at) {
+    if ((b.gateway_id || b.gateway_pending) && !b.paid_at) {
       await reconcileBill(b).catch(() => {});
       [b] = await query.find("bills", { tenant_id: t, id: id });
     }
@@ -134,16 +159,19 @@ export function digitalRoutes() {
     });
     if(b.gateway_url)return res.json({url:b.gateway_url});
     const ref=reference(b);
-    const lookup=async()=>{
-      const found=await gateway(t,"?reference_id="+encodeURIComponent(ref));
-      if(!Array.isArray(found.payment_links))throw Error("Unable to confirm payment status. Try again later.");
-      return found.payment_links.find((x:any)=>x.reference_id===ref);
-    };
     let result;
     if(b.gateway_pending){
-      result=await lookup();
-      if(!result && Date.now()-new Date(b.gateway_pending).getTime()<30000)
-        throw Error("Checkout is being prepared. Try again in a moment.");
+      result=await lookupLink(b);
+      if(!result){
+        // Keep the same provider reference across retries. Only one caller can
+        // take over a timed-out attempt that the provider has not yet found.
+        if(Date.now()-new Date(b.gateway_pending).getTime()<30000)
+          throw Error("Checkout is being prepared. Try again in a moment.");
+        const retry=await transaction(t,q=>q.change("bills",{id,version:b.version,
+          paid_at:null,gateway_pending:b.gateway_pending,gateway_id:null,receipts:null},
+          {$set:{gateway_pending:new Date()}}));
+        if(!retry.length)throw Error("Checkout changed. Reload this invoice.");
+      }
     }
     if(!result){
       try{
@@ -155,17 +183,11 @@ export function digitalRoutes() {
           callback_method:"get",
         });
       }catch(err){
-        result=await lookup();
+        result=await lookupLink(b);
         if(!result)throw err;
       }
     }
-    if(result.reference_id!==ref||typeof result.id!=="string"||result.amount!==b.total||
-      result.currency!=="INR"||!/^https:\/\//.test(result.short_url))
-      throw Error("Unexpected payment link");
-    const saved=await transaction(t,q=>q.change("bills",{id,version:b.version,paid_at:null,
-      gateway_pending:{$ne:null},gateway_id:null,receipts:null},{
-      $set:{gateway_id:result.id,gateway_url:result.short_url},$unset:{gateway_pending:""},
-    }));
+    const saved=await attachLink(b,result);
     if(!saved.length)throw Error("Checkout changed. Reload this invoice.");
     if(["paid","cancelled","expired"].includes(result.status)){
       await reconcileBill(saved[0]);
@@ -183,7 +205,8 @@ export async function billMaintenance() {
   await bookingMaintenance();
   const pending = await query.find(
     "bills",
-    { paid_at: null, gateway_id: { $ne: null } },
+    { paid_at: null, $or:[{gateway_id:{$ne:null}},
+      {gateway_pending:{$lte:new Date(Date.now()-30000)}}] },
     { checked_at: 1 },
     "",
     20,
