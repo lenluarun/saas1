@@ -8,7 +8,8 @@ The [latest desktop run](https://github.com/lenluarun/saas1/actions/runs/5225045
 - [x] **Lenlu BM (Private Sheets)** uses its own directory. Its empty login returned 409 with `BM_SETUP_REQUIRED`. OGD activation checks the installation license. Website sessions and private workspace sessions are separate.
 - [x] The [Windows job](https://github.com/lenluarun/saas1/actions/runs/52250458162/job/161580298693) passed installation, repair, downgrade protection and removal. Its disposable business passed staff login, reload, sign-out, revocation, two-factor login and cash checkout. Independently compared the 16 Windows and Edge image pairs. All matched pixel for pixel.
 - [x] Verified all five GitHub archive digests and checked each package against its manifest and checksum file. Both Mac app bundles contained version 1.0.5, ID `me.lenlu.bm`, the production hostname and the expected CPU architecture.
-- [ ] Confirm live staff sign-in and logout with an authorized user. Keep the private enrollment check separate.
+- [x] On 28 December an authorized business owner signed in through the live website staff form. The owner overview opened and survived a full reload. After sign-out, reopening the same protected route showed the staff sign-in form. The live browser check used the website. The packaged Windows login and checkout tests used an isolated business.
+- [x] Browser checks on the review branch covered 64 routes at 10 widths from 320 to 1920 pixels. No horizontal overflow or page errors were reported. The private directory still required enrollment after website sign-out.
 
 | Inspection package | Bytes | Package SHA-256 |
 | --- | ---: | --- |
