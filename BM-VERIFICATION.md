@@ -46,7 +46,7 @@ All seven downloaded archives matched the GitHub API and runner checksums. All f
 - [x] A manual bill survived a lost response and a retry with the same operation ID. Repeated edits produced a single new version. Verified PDF access for the owner and issuing manager, with denial for a cashier, an anonymous reader, the wrong department and a token for another tenant.
 - [x] Retried an order and interrupted packing after commit. After signing back in, the packer completed two scans with one dispatch and one remaining unit from three. The website and directory databases held no orders or manual bills.
 
-- [x] All 58 backend tests and the TypeScript check passed locally. The compiled Worker, website and Qt checks also passed on the application revision.
+- [x] All 59 backend tests and the TypeScript check passed locally. The compiled Worker, production configuration check and deployment dry run passed. The earlier native inspection covers the unchanged Qt application.
 - [x] Simulated an interrupted write, lost acknowledgement and corrupted read. Retrying produced a single receipt. A 7 MiB multilingual test field survived chunked storage. Adding 2 MiB exceeded the 8 MiB request limit and preserved the prior revision. JSON encoding and other business records count towards the limit.
 - [x] Owner reports page through older receipts in batches of 50. The Qt test loaded 51 receipts from the same instant. A credit on an old sale reduced the current register total to ₹9.60. Counting ₹10.00 produced a ₹0.40 variance.
 - [x] Reproduced a Sheets join that put two sales' items on both receipts. The regression tests cover separate payment splits and items, a retried partial refund, competing sales for the last available units, expired stock, and event ticket totals.
@@ -57,7 +57,10 @@ All seven downloaded archives matched the GitHub API and runner checksums. All f
 
 - [x] Ran `node --import tsx tests/receipt-output.mjs` with Python 3 and PyMuPDF 1.26.6. A 96-item receipt spanned seven A4 pages, two 58 mm pages and two 80 mm pages. Verified the item order, wrapped accented Latin text, custom text, discounts, coupon, split tax, cash and card payments, credit note and ₹897.75 retained after the return.
 - [x] All extracted words and QR images were within page bounds. Each receipt had one QR code clear of the text. Decoding a 203 dpi raster of the printed code returned the original synthetic URL in each format.
-- [ ] The embedded regular and bold fonts lack the glyphs for the Tamil and Hindi samples. The current renderer replaces those characters with question marks. Verify script coverage and shaping before relying on these PDFs for such orders. Physical printing remains untested.
+- [x] Verified Tamil and Hindi text in private native A4, 58 mm and 80 mm PDFs. Inspected the rendered mixed-script heading and items. Checked exact text extraction across a wrapped Tamil item and Hindi notes in manual bills. The local Worker test checks both font weights and keeps the additional fonts out of website PDFs.
+- [x] Checked that the private manual bill and receipt endpoints returned PDFs containing both scripts. A receipt token issued for another business could not retrieve a PDF or a printer job. Verified the amount, QR data, module size and cut instruction in both raw receipt widths using a simulated workspace.
+- [x] The server embeds subsets of Noto Sans Tamil and Devanagari only for native documents that use the script. Run `python3 deploy/indic-fonts.py` with Debian `fonts-noto-core` to regenerate the packaged sources. The font license is in `public/Noto-Sans-LICENSE.txt`.
+- [ ] Check physical printer output. Use PDF for multilingual receipts. The raw ESC/POS text path remains ASCII only.
 
 ## Native sign-in
 

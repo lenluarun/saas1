@@ -183,7 +183,7 @@ export function maintainBills() {
   ).unref();
 }
 
-export async function digitalPdf(b: any, tenant: any) {
+export async function digitalPdf(b: any, tenant: any, native = false) {
   const d = b.document;
   return renderPdf(
     {
@@ -199,5 +199,6 @@ export async function digitalPdf(b: any, tenant: any) {
     !b.paid_at && b.total ? d.payment : "",
     "Scan to pay",
     d.notes,
+    native,
   );
 }

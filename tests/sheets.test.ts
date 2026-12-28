@@ -5,6 +5,16 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { once } from "node:events";
 import { SheetStore } from "../server/sheetStore";
+import { PDFDict, PDFDocument, PDFName } from "pdf-lib";
+
+async function assertPrivatePdf(response:Response){
+  assert.equal(response.status,200);
+  assert.match(response.headers.get("content-type")||"",/application\/pdf/);
+  const doc=await PDFDocument.load(await response.arrayBuffer());
+  const fonts=doc.getPage(0).node.Resources()!.lookup(PDFName.of("Font"),PDFDict);
+  for (const script of ["Tamil","Devanagari"])
+    assert.ok(fonts.keys().some(key=>key.toString().includes("NotoSans"+script)),script);
+}
 
 // Run the actual connector in an isolated stand-in for the Apps Script globals.
 function connector(key:string,flush:()=>void=()=>{}) {
@@ -100,9 +110,9 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
     const eventsManager=await operator("events","manager","events");
     await t.test("private manual bills survive an acknowledgement loss and enforce business and department access",async()=>{
       const draft={operation:randomUUID(),version:0,document:{
-        title:"Invoice",customer:"Studio",address:"",date:"2026-12-01",due:"2026-12-31",
+        title:"Invoice",customer:"Studio தமிழ்",address:"",date:"2026-12-01",due:"2026-12-31",
         currency:"INR",template:"Grid",notes:"",payment:"",
-        items:[{label:"Frames",quantity:2,price:5000,tax:10}]
+        items:[{label:"Frames किताब",quantity:2,price:5000,tax:10}]
       }};
       await request("/studio/bills",draft,staff,403);
       faults.dropAck=true;
@@ -117,9 +127,7 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
       const read=(cookie:string,token=bill.token)=>fetchLocal(
         endpoint+"/native/document/bill/"+encodeURIComponent(token),{headers:{"X-BM-Client":"native",cookie}});
       for(const cookie of [owner,retailManager]){
-        const pdf=await read(cookie);
-        assert.equal(pdf.status,200);
-        assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0,5).toString(),"%PDF-");
+        await assertPrivatePdf(await read(cookie));
       }
       assert.equal((await read("")).status,401);
       assert.equal((await read(staff)).status,403);
@@ -138,7 +146,7 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
       for(const db of [site.db,control.db])assert.equal(await db.collection("bills").countDocuments(),0);
     });
     const earlier=await openSheet(pair,"shop");
-    const product={name:"Coffee",barcode:"A-1",sku:"A-1",stock:5,batch:"B1",unit:"ea",price:500,
+    const product={name:"Coffee காபி कॉफ़ी",barcode:"A-1",sku:"A-1",stock:5,batch:"B1",unit:"ea",price:500,
       tax:0,category:"General",symbology:"code128",reorder:1};
     await request("/action/product",{id:randomUUID(),tenant:"shop",actor:"owner",input:product},owner);
     earlier.collection("audit").insertOne({tenant_id:"shop",id:randomUUID()});
@@ -174,11 +182,18 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
     assert.equal(result.sales[0].cashier_department,"all");
     assert.equal(result.sales[0].items[0].qty,1);
     const receipt=(await request("/tokens/receipt/"+result.sales[0].id,undefined,staff)).value;
-    const document=async(width:string,format="pdf",cookie=staff)=>{
-      const url=endpoint+"/native/document/receipt/"+encodeURIComponent(receipt.token)+"?width="+width+"&format="+format;
+    const document=async(width:string,format="pdf",cookie=staff,token=receipt.token)=>{
+      const url=endpoint+"/native/document/receipt/"+encodeURIComponent(token)+"?width="+width+"&format="+format;
       return fetchLocal(url,{headers:{"X-BM-Client":"native",cookie}});
     };
     assert.equal((await document("A4","pdf","")).status,401);
+    const {seal}=await import("../server/crypto");
+    const foreign=seal({t:"other",id:result.sales[0].id,p:"receipt",exp:Date.now()+60000});
+    for(const format of ["pdf","escpos"]){
+      const res=await document("58mm",format,owner,foreign);
+      assert.equal(res.status,400);
+      assert.match(res.headers.get("content-type")||"",/json/);
+    }
     assert.equal((await document("A4","pdf",retailManager)).status,200);
     for(const denied of [secondStaff,eventsManager]){
       const res=await document("A4","pdf",denied);
@@ -186,15 +201,22 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
       assert.match(res.headers.get("content-type")||"",/json/);
     }
     for(const width of ["58mm","80mm","A4"]){
-      const pdf=await document(width,"pdf",width==="A4"?owner:staff);
-      assert.equal(pdf.status,200);
-      assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0,5).toString(),"%PDF-");
+      await assertPrivatePdf(await document(width,"pdf",width==="A4"?owner:staff));
       if(width==="A4")continue;
       const thermal=await document(width,"escpos");
       assert.equal(thermal.status,200);
       const bytes=Buffer.from(await thermal.arrayBuffer());
       assert.deepEqual([...bytes.subarray(0,2)],[27,64]);
       assert.deepEqual([...bytes.subarray(-3)],[29,86,0]);
+      // The raw printer job stores the private receipt token in the QR,
+      // without a public receipt URL. Check the actual size and data bytes.
+      const data=Buffer.from(receipt.token);
+      const qr=Buffer.from([29,40,107,3,0,49,67,width==="58mm"?3:4,
+        29,40,107,(data.length+3)%256,Math.floor((data.length+3)/256),49,80,48,
+        ...data,29,40,107,3,0,49,81,48]);
+      assert.ok(bytes.includes(qr));
+      assert.equal(bytes.indexOf(qr),bytes.lastIndexOf(qr));
+      assert.ok(bytes.includes("INR 5.00"));
     }
     // Route historical reports through the same sheet as checkout. No secondary sale store.
     const {dayStart}=await import("../server/db");

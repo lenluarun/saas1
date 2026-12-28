@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import jsQR from "jsqr";
-import { receiptPdf } from "../server/pdf.ts";
+import { receiptPdf, renderPdf } from "../server/pdf.ts";
 import { defaultFields } from "../shared/invoice.ts";
 
 // Inspect final PDF coordinates and rasterize each QR at its printed size.
@@ -32,7 +32,7 @@ print(json.dumps(dict(sizes=sizes, text=' '.join(text), codes=codes)))
 const url = "https://example.invalid/receipt/synthetic-001";
 const created_at = "2026-12-27T08:00:00.000Z";
 const seller = {
-  name: "Café Test",
+  name: "Café Test காபி हिन्दी",
   brand: {
     taxSystem: "GST (intra-state)",
     invoice: {
@@ -46,7 +46,8 @@ const items = Array.from({ length: 96 }, (_, i) => ({
     "SKU" +
     String(i).padStart(3, "0") +
     " Crème brûlée · café molido con azúcar " +
-    "espresso ".repeat(8),
+    "espresso ".repeat(8) +
+    (i === 0 ? "நன்றி किताब कॉफ़ी மொழி" : ""),
   hsn: "0901",
   qty: 1,
   price: 1000,
@@ -61,7 +62,7 @@ const sale = {
   items,
   id: "sample",
   reference: "SAMPLE-001",
-  customer: "Desk",
+  customer: "Desk தமிழ் नमस्ते",
   cashier: "Till",
   created_at,
   status: "Completed",
@@ -90,7 +91,7 @@ const sale = {
 };
 
 for (const width of ["A4", "58mm", "80mm"]) {
-  const input = await receiptPdf(sale, seller, url, width);
+  const input = await receiptPdf(sale, seller, url, width, true);
   const { sizes, text, codes } = JSON.parse(
     execFileSync("python3", ["-c", inspect], { input }),
   );
@@ -108,6 +109,14 @@ for (const width of ["A4", "58mm", "80mm"]) {
   );
   for (const expected of [
     "Crème brûlée",
+    "தமிழ்",
+    "காபி",
+    "हिन्दी",
+    "नमस्ते",
+    "நன்றி",
+    "किताब",
+    "कॉफ़ी",
+    "மொழி",
     "Desk seven",
     "SAVE",
     "₹-96.00",
@@ -134,3 +143,33 @@ for (const width of ["A4", "58mm", "80mm"]) {
   assert.equal(jsQR(rgba, w, h)?.data, url);
   console.log(width, sizes.length, "pages passed including a 203 dpi QR scan");
 }
+
+// The native manual bill uses a separate A4 renderer. Exercise a single
+// script in a single weight and wrap a long name at a grapheme boundary.
+for (const [name, note] of [
+  ["மொழி".repeat(34), "Paid"],
+  ["Tea", "धन्यवाद"],
+  ["किताब", "நன்றி"],
+]) {
+  const input = await renderPdf(
+    { ...sale, customer: "Test", items: [{ ...items[0], name }] },
+    { ...seller, name: "Test" },
+    created_at,
+    "Paid",
+    "",
+    "",
+    note,
+    true,
+  );
+  const { text, sizes } = JSON.parse(
+    execFileSync("python3", ["-c", inspect], { input }),
+  );
+  assert.deepEqual(sizes, [[595, 842]]);
+  // Prices share a line with the first chunk of the product name.
+  assert.equal(
+    text.match(/[\u0b80-\u0bff\u0900-\u097f]/gu)?.join(""),
+    (name + note).replace(/[a-z]/gi, ""),
+  );
+  assert.ok(text.includes(note), "missing manual note");
+}
+console.log("Manual bill script and wrapping checks passed");
