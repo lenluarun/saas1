@@ -62,8 +62,31 @@ export class SheetStore {
   collection(name: string) {
     const rows = this.rows(name);
     const options = { scriptEnabled: false, collectionResolver: this.rows };
+    // Mingo 7.2.8 runs a combined $lookup pipeline on the entire foreign
+    // collection when any key matches. Join by key first, then project or
+    // group only the matched rows with the parent document's let bindings.
+    const run = (pipeline: Document[]) => {
+      let input = rows, start = 0;
+      for (const [index, stage] of pipeline.entries()) {
+        const lookup = stage.$lookup;
+        if (!lookup?.localField || !lookup.foreignField || !lookup.pipeline?.length) continue;
+        const { pipeline: inner, let: bindings = {}, ...join } = lookup;
+        const { as } = join;
+        const joined = aggregate(input, [
+          ...pipeline.slice(start, index),
+          { $lookup: join },
+          { $set: { [as]: { matches: "$" + as, variables: bindings } } },
+        ], options);
+        input = joined.map((row: Document) => {
+          const { matches, variables } = row[as];
+          return { ...row, [as]: aggregate(matches, inner, { ...options, variables }) };
+        });
+        start = index + 1;
+      }
+      return aggregate(input, pipeline.slice(start), options);
+    };
     const cursor = (pipeline: Document[]) => ({
-      toArray: async () => structuredClone(aggregate(rows, pipeline, options)),
+      toArray: async () => structuredClone(run(pipeline)),
     });
     const search = (filter: Document, opts: Document = {}) => cursor([
       {$match: filter},

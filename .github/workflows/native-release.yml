@@ -1,7 +1,7 @@
 name: Lenlu BM native release
 on:
   push:
-    branches: [feature/native-workspace]
+    branches: [feature/native-workspace, review/bm-desktop-licensing]
   workflow_dispatch:
     inputs:
       publish:
@@ -23,7 +23,10 @@ concurrency:
 
 jobs:
   version:
-    if: github.ref == 'refs/heads/feature/native-workspace'
+    if: >-
+      github.ref == 'refs/heads/feature/native-workspace' ||
+      (github.ref == 'refs/heads/review/bm-desktop-licensing' && github.event_name == 'push' &&
+       contains(github.event.head_commit.message, '[production check]'))
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.number.outputs.version }}
@@ -107,6 +110,8 @@ jobs:
         run: |
           $env:PATH="C:\Qt\Tools\mingw1310_64\bin;C:\Qt\6.8.3\mingw_64\bin;$env:PATH"
           ./native/installer/package.ps1 -Build "$PWD/build" -Ogd bundled -Output "$PWD/out" -InspectOnly
+          if ((Get-AuthenticodeSignature out/runtime/LenluBM.exe).Status -ne 'NotSigned') {throw 'Unexpected signed binary'}
+          python native/inspect-app.py out/Lenlu-BM-Windows-x64-unsigned.zip $env:VERSION
       - name: Prepare Inno Setup for standalone Windows previews
         if: env.BM_LOCAL_STAGE == '1' || env.BM_PUBLISH == '1'
         run: |
@@ -193,6 +198,13 @@ jobs:
           grep -F "uses-feature-not-required: name='android.hardware.camera'" "$RUNNER_TEMP/badging"
           grep -F "native-code: 'arm64-v8a'" "$RUNNER_TEMP/badging"
           python3 ../../native/check-android.py ../../out/Lenlu-BM-arm64-unsigned.apk
+          if [[ "$BM_LOCAL_STAGE" == 0 && "$BM_PUBLISH" == 0 ]]; then
+            apk=../../out/Lenlu-BM-arm64-unsigned.apk
+            verifier="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+            test -x "$verifier"
+            if "$verifier" verify "$apk"; then echo 'Unexpected signed APK'; exit 1; fi
+            python3 ../../native/inspect-app.py "$apk" "$VERSION"
+          fi
           # Neither type of verification build may enter the preview signing job.
           if [[ "$BM_PUBLISH" != 1 ]]; then exit 0; fi
           # Use a different app ID and provider authority for the preview key.
@@ -273,6 +285,10 @@ jobs:
           app=$(find build-ios -type d -name LenluBM.app -print -quit)
           test -x "$app/LenluBM"
           ditto -c -k --keepParent "$app" out/Lenlu-BM-iOS-unsigned.zip
+          if [[ "$BM_LOCAL_STAGE" == 0 && "$BM_PUBLISH" == 0 ]]; then
+            if codesign -dv "$app"; then echo 'Unexpected signed app'; exit 1; fi
+            python3 native/inspect-app.py out/Lenlu-BM-iOS-unsigned.zip "$VERSION"
+          fi
           zip -qr out/Lenlu-BM-Xcode.zip build-ios/LenluBM.xcodeproj native public/icon-192.png public/brand/lenlu-groups-lockup.svg
       - name: Sign with matching App Store credentials when configured
         if: env.BM_PUBLISH == '1'

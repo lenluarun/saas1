@@ -64,7 +64,7 @@ bool rememberDevice=false, restoring=false;
         auto now=QDateTime::currentDateTimeUtc();
         auto savedAt=QDateTime::fromString(text(snapshot,"saved"),Qt::ISODate);
         offlineEnd=QDateTime::fromString(text(snapshot,"until"),Qt::ISODate);
-        if(snapshot.isEmpty() || savedLogin["proof"]!=hashOf(QJsonDocument(snapshot).toJson(QJsonDocument::Compact)) ||
+        if(snapshot.isEmpty() || !validManifest(cached) || savedLogin["proof"]!=hashOf(QJsonDocument(snapshot).toJson(QJsonDocument::Compact)) ||
            cached["tenant"]!=account["tenant"] || cached["actor"]!=account["actor"] ||
            !offlineEnd.isValid() || !savedAt.isValid() || savedAt>now || offlineEnd<=now || sessionEnd<=now){
             signedOut("Connect to validate your workspace.");return true;

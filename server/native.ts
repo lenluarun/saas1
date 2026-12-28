@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { resources } from "./nativeResources";
 import { createHash, randomUUID } from "node:crypto";
-import { audit, connection, query, transaction } from "./db";
+import { audit, connection, dayStart, query, transaction } from "./db";
 import { digest, journalKey } from "./crypto";
 import { limited } from "./security";
 import {
@@ -356,6 +356,34 @@ native.post("/setup", async (req, res) => {
     return progress;
   });
   res.json({ ok: true, setup });
+});
+
+// Keep historical receipt lines out of the regularly synced offline workspace.
+native.post("/report-history", async (req, res) => {
+  const { tenant: t, user: u } = res.locals;
+  if (!billingOwner(u) || !packagesFor(t, u).reports) throw Error("Permission denied");
+  const { from, through, cursor } = z.object({
+    from: z.string().date(), through: z.string().date(),
+    cursor: z.object({
+      at: z.string().datetime(), id: z.string().min(1).max(250),
+    }).strict().optional(),
+  }).strict().parse(req.body);
+  const start = new Date(from + "T00:00:00+05:30");
+  const end = new Date(Date.parse(through + "T00:00:00+05:30") + 86400000);
+  if (+end <= +start || +end > +dayStart(-1) || +end - +start > 31 * 86400000)
+    throw Error("Choose up to 31 days ending today or earlier");
+  const at = cursor && new Date(cursor.at);
+  if (at && (at < start || at >= end)) throw Error("Invalid report cursor");
+  const rows = await transaction(t.id, q => q.sales({
+    channel: { $in: salesChannels(t) },
+    created_at: { $gte: start, $lt: end },
+    ...(cursor && at ? { $or: [
+      { created_at: { $lt: at } }, { created_at: at, id: { $gt: cursor.id } },
+    ] } : {}),
+  }, 51));
+  const sales = rows.slice(0, 50), last = sales.at(-1);
+  res.json({ tenant: t.id, actor: u.id, sales,
+    next: rows.length > 50 ? { at: last.created_at, id: last.id } : null });
 });
 
 // Use the same credit-note allocation and classification as the web reports.

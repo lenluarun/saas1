@@ -409,9 +409,24 @@ export class Query {
       },
     };
   }
-  async sales(filter: Document) {
+  async olderCreditPayments(channels: (string | false)[], cutoff: Date, day: Date) {
+    // Sale dates are BSON dates. Nested credit notes use UTC ISO strings on both stores.
+    const dates = { $gte: day.toISOString(), $lt: new Date(+day + 86400000).toISOString() };
+    return this.aggregate("sales", {
+      channel: { $in: channels }, created_at: { $lt: cutoff },
+      "credits.created_at": { $gte: dates.$gte },
+    }, [
+      { $unwind: "$credits" },
+      { $match: { "credits.created_at": dates } },
+      { $unwind: "$credits.payments" },
+      { $group: { _id: "$credits.payments.method", amount: { $sum: "$credits.payments.amount" } } },
+      { $project: { _id: 0, method: "$_id", amount: 1 } },
+    ]);
+  }
+  async sales(filter: Document, limit?: number) {
     return this.aggregate("sales", filter, [
-      { $sort: { created_at: -1 } },
+      { $sort: limit ? { created_at: -1, id: 1 } : { created_at: -1 } },
+      ...(limit ? [{ $limit: limit }] : []),
       this.join("sale_lines", "id", "sale_id", "items"),
       this.join("payments", "id", "sale_id", "payments", "method amount ref"),
       { $project: { _id: 0, "items.tenant_id": 0, "items.sale_id": 0 } },

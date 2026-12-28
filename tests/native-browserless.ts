@@ -22,6 +22,28 @@ gateway.use((req,_res,next)=>{
   if (existsSync(resolve(cwd,"offline"))) req.socket.destroy();
   else next();
 });
+// The Qt harness uses an isolated website fixture. Exercise the production
+// preflight before allowing any native login to reach that fixture.
+let probes=0, nativeLogins=0;
+gateway.get("/api/native/ready",(req,res)=>{
+  assert.equal(req.get("X-BM-Client"),"native");
+  assert.equal(req.get("cookie"),undefined);
+  assert.equal(req.get("authorization"),undefined);
+  assert.equal(req.get("cache-control"),"no-store");
+  probes++;
+  if(probes===1)return res.status(503).json({error:"Unavailable"});
+  if(probes===2)return res.json({storage:"sheets",schema:2});
+  if(probes===3)return res.json({storage:"site",schema:1});
+  if(probes===4)return res.status(409).json({code:"BM_SETUP_REQUIRED"});
+  res.json({storage:"sheets",schema:1});
+});
+gateway.post("/api/login",(req,_res,next)=>{
+  if(req.get("X-BM-Client")==="native"){
+    nativeLogins++;
+    assert.equal(probes,4+nativeLogins);
+  }
+  next();
+});
 // Commit the first pack, then lose its response. The device must retry the
 // original operation, even if a subsequent scan or navigation changes input.
 const packAttempts:string[]=[];
@@ -102,6 +124,8 @@ try {
     return exit;
   };
   assert.equal(await run(), 42);
+  assert.equal(nativeLogins,1);
+  assert.equal(probes,5);
   const journal = resolve(cwd, "outbox");
   const files = readdirSync(journal, {recursive:true}).map(String).filter(f => f.endsWith(".bm"));
   assert.equal(files.length, 1);
@@ -114,6 +138,18 @@ try {
   for (const f of readdirSync(config)) {
     if (f.endsWith(".ini")) writeFileSync(resolve(config,f),"");
   }
+  // The end-of-day export must include a new credit against an archived sale,
+  // while the recent performance report must keep its original sales window.
+  const {dayStart}=await import("../server/db");
+  const tenant=await db.collection("tenants").findOne(store);
+  assert.ok(tenant);
+  await db.collection("sales").insertMany(Array.from({length:51},(_,i)=>{
+    const id="archive-"+String(i).padStart(2,"0");
+    return {tenant_id:tenant.id,id,reference:id,created_at:dayStart(90),channel:"Retail POS",
+      customer:"Past customer",cashier_id:"former",cashier:"Former staff",total:500,subtotal:500,tax:0,
+      discount:0,status:i?"Paid":"Partially refunded",refundTotal:i?0:40,
+      credits:i?[]:[{created_at:dayStart().toISOString(),total:40,payments:[{method:"Cash",amount:40}]}]};
+  }));
   let approved = false, reviewing = false, downgraded = false;
   let business = "";
   const timer = setInterval(async () => {
@@ -184,14 +220,14 @@ try {
   const getFile = (part:string) => readFileSync(resolve(cwd,exported.find(x => x.includes(part))!));
   assert.ok(getFile(".pdf").subarray(0,5).equals(Buffer.from("%PDF-")));
   assert.deepEqual([...getFile(".bin").subarray(-3)],[29,86,0]);
-  assert.match(getFile("z-report").toString(), /"10.00","10.00","0.00"/);
+  assert.match(getFile("z-report").toString(), /"9.60","10.00","0.40"/);
   assert.match(getFile("hsn-summary").toString(), /"10.00"/);
   assert.match(getFile("Lenlu-overall-").toString(), /"Overall","2","20.00","10.00","10.00","5.00"/);
   assert.match(getFile("Lenlu-staff-").toString(), /"Staff ID","Name","Role","Department"/);
   assert.match(getFile("Lenlu-payments-").toString(), /"All","Cash","10.00"/);
   assert.match(getFile("Lenlu-hourly-").toString(), /"Hour \(IST\)"/);
   assert.match(getFile("Lenlu-sales-report-").toString(), /"Date \(IST\)","Staff ID"/);
-  assert.equal(await db.collection("sales").countDocuments(), 3);
+  assert.equal(await db.collection("sales").countDocuments(), 54);
   const replacement = await db.collection("sales").findOne({replacementFor:{$type:"string"}});
   assert.ok(replacement);
   assert.equal(await db.collection("sales").countDocuments({
