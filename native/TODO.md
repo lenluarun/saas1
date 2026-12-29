@@ -2,9 +2,60 @@
 
 **Checkpoint · 29 December 2026 · Candidate 1.0.5 · Verification only**
 
-## Current checks
+## Evidence for this candidate
 
-- [x] On 29 December all 21 deployed website assets matched the build of `145747b`. That update changed website and server source during verification. Use the new combined review run to assess parity.
+**Publication is blocked.** The live service still requires the first BM workspace. A fresh live website session, the licensed Windows sign-in test, Google authorization and a Windows publisher certificate are outstanding.
+
+- [x] [Review source](https://github.com/lenluarun/saas1/commit/3d3fe842dfe01be4b3d7d60ac01b8b3a395e6a53) `3d3fe842dfe01be4b3d7d60ac01b8b3a395e6a53` contains the website from `145747b`. [Native verification](https://github.com/lenluarun/saas1/actions/runs/52476518122) and [desktop verification](https://github.com/lenluarun/saas1/actions/runs/52476518125) passed at the same revision. Android preview, live login and release jobs were skipped.
+- [x] Verified six archive hashes and their contents, including the Windows app source and tree, the unsigned ARM64 APK and the iPhone and iPad bundle. The job table and archive hashes appear below.
+- [x] Matched the website and Windows app in 20 full-frame captures and an additional Quotations comparison. The controlled test disabled partial rasterization and partial swaps on both test processes. Two earlier runs using normal rendering differed on three pixels in a rounded border.
+- [x] Passed 64 BM tests, a browser suite, 64 responsive routes at 10 widths, local Qt tests, compiled Worker checks and a deployment dry run. The first local MongoDB container exited with code 139. Reran against an isolated replica with the project file limit. The desktop and native CI jobs used independent databases.
+- [ ] Check the three default-rendering pixels across user hardware and driver versions. The full-frame result covers the tested environment and the listed pages.
+
+## Workflow jobs
+
+| Workflow | Job | Result |
+| --- | --- | --- |
+| Native | [version](https://github.com/lenluarun/saas1/actions/runs/52476518122/job/162342304495) | success |
+| Native | [verify](https://github.com/lenluarun/saas1/actions/runs/52476518122/job/162342401252) | success |
+| Native | [windows](https://github.com/lenluarun/saas1/actions/runs/52476518122/job/162342401302) | success |
+| Native | [ios](https://github.com/lenluarun/saas1/actions/runs/52476518122/job/162342401324) | success |
+| Native | [android](https://github.com/lenluarun/saas1/actions/runs/52476518122/job/162342401475) | success |
+| Native | [android-preview](https://github.com/lenluarun/saas1/actions/runs/52476518122/job/162343924549) | skipped |
+| Native | [release](https://github.com/lenluarun/saas1/actions/runs/52476518122/job/162345936055) | skipped |
+| Desktop | [desktop (macos-15-intel, macintel, x86_64)](https://github.com/lenluarun/saas1/actions/runs/52476518125/job/162340476600) | success |
+| Desktop | [desktop (ubuntu-24.04, linux, x86_64)](https://github.com/lenluarun/saas1/actions/runs/52476518125/job/162340477001) | success |
+| Desktop | [desktop (windows-2022, win, x86_64)](https://github.com/lenluarun/saas1/actions/runs/52476518125/job/162340477127) | success |
+| Desktop | [desktop (macos-15, macarm, arm64)](https://github.com/lenluarun/saas1/actions/runs/52476518125/job/162340477166) | success |
+| Desktop | [live-login](https://github.com/lenluarun/saas1/actions/runs/52476518125/job/162340479021) | skipped |
+
+## Archive provenance
+
+The six rechecked ZIPs matched their GitHub sizes and SHA-256 values and passed member CRC checks. The unsigned runtime checks confirmed version 1.0.5, the production BM hostname and the absence of test ports and launcher flags. Android had 21 ARM64 libraries aligned for 16 KB pages. The iOS archive declared iPhone and iPad, camera use and bundle ID `me.lenlu.bm`. The Windows signing input identified the commit and source tree above.
+
+| GitHub archive | Bytes | SHA-256 | Verification |
+| --- | ---: | --- | --- |
+| [bm-desktop-linux](https://github.com/lenluarun/saas1/actions/runs/52476518125/artifacts/18125392743) | 44,482,193 | `a6f7f18addacea432da3ff69e2fa5ac056afe4cb23a1395118e6927f4aed9b2e` | CI only |
+| [bm-desktop-macarm](https://github.com/lenluarun/saas1/actions/runs/52476518125/artifacts/18126057674) | 41,807,217 | `c0d607704222d68f62a2b1bdcc002d3cde0fbcb39b16ccb7c978edc13c21ef03` | CI only |
+| [bm-desktop-macintel](https://github.com/lenluarun/saas1/actions/runs/52476518125/artifacts/18125328452) | 41,926,733 | `9af15de258891f3e06de8db8d521598ac22df57d3d3655a0645836a86171f931` | CI only |
+| [bm-desktop-win](https://github.com/lenluarun/saas1/actions/runs/52476518125/artifacts/18126456637) | 26,405,187 | `940ab6c060fc88c5b8b26a80cab64c8f33cd9ae16d7d90dac8af1dce0cbc68f7` | Rechecked |
+| [bm-windows-comparison](https://github.com/lenluarun/saas1/actions/runs/52476518125/artifacts/18126291223) | 3,818,339 | `cc04af8ed5852488f506de8f6ad2001b9926b7c2e8dbcfed9916b9aff4cbe20a` | Rechecked |
+| [bm-windows-signing-input](https://github.com/lenluarun/saas1/actions/runs/52476518125/artifacts/18125987596) | 29,578,259 | `7e198e4b3f631ad3df4c3b14652aa141caa5b5206f091fe1d4fd7c68f8121854` | Rechecked |
+| [native-android](https://github.com/lenluarun/saas1/actions/runs/52476518122/artifacts/18126720741) | 16,513,809 | `4df832a3ea578465bc2a5a67e052410ba5adfcc38e82682b3a662679abfd68ee` | Rechecked |
+| [native-ios](https://github.com/lenluarun/saas1/actions/runs/52476518122/artifacts/18126113010) | 8,931,622 | `82181353086eda40298dd8ae25dd25738819d43556bc5bfe1106aaa26cbc101c` | Rechecked |
+| [native-windows](https://github.com/lenluarun/saas1/actions/runs/52476518122/artifacts/18127230180) | 26,720,531 | `8cefc08d51566840579c204038d925f936cd1e97b66826f90547171496a19631` | Rechecked |
+
+| Inner file | SHA-256 |
+| --- | --- |
+| Lenlu-BM-Windows-x64-unsigned.zip | `0f4e4468c9a7d993d49cde583d5aee088ebc9152c50bc11bae207e74c8b55076` |
+| Lenlu-BM-arm64-unsigned.apk | `e4eafe4cb25c951cd774422f5c089b13bf93b6c6bf9d38e3398e52e4123ab35d` |
+| Lenlu-BM-iOS-unsigned.zip | `705b4e71b6ecf08717620180d1b14fcfa59ef93445d462b89d22aea8b767d525` |
+| Windows setup | `09b7e873ac513d9dd59023f6a115d9e3e3c661194b1f9245c1aab46556860f67` |
+| Windows app before signing | `b7e5ffd6fda66726060d8e556ffb8f986bd58b3ef4b350897315801b159cef99` |
+
+## Previous checks
+
+- [x] On 29 December all 21 deployed website assets matched the build of `145747b`. That update changed website and server source during verification. The combined review run is linked above.
 - [x] The [Windows test on 986aeea](https://github.com/lenluarun/saas1/actions/runs/52474932266/job/162335270606) reproduced the three antialiased pixels in both captures on Quotations. The lighter side reversed from the earlier run. Both test processes now request full frames with partial rasterization and partial swaps disabled. The default rendering discrepancy remains recorded. No changes were made to the production website styles or renderer settings.
 - [x] Ran all four account and installer checks against a locally compiled 1.0.5 Linux runtime from `986aeea` and a disposable profile. Verified interrupted delivery, repair, invalid replacements, retained update state, rollback after a failed swap and recovery from verified cache. The local archive digest was `44e3b282dbc343f669a2de8e29518167c07e58da6280ce430230b58b2e5f79d6`.
 - [x] Verified ownership boundaries, role and department changes, blocked owner edits, multiple session revocations, module removals, disabling through removal and the original seller on historical receipts. Presence tests cover login and activity. Attendance is outside the tested feature set.
@@ -63,8 +114,8 @@ The following archive digests apply to `336ad53` only. The archived app binaries
 
 - [x] Passed local TypeScript checks, all 63 BM tests, browser checks, resource validation, the production Worker build, secret declaration validation, the compiled Worker tests with a separate control database and the deployment dry run.
 
-- [ ] Match the latest Actions run to the exact BM feature-branch SHA. Inspect version, verification, Windows, unsigned Android and iOS jobs. Confirm preview signing and publication were skipped. Record job links, failing steps and artifact digests. The old failed run is historical evidence only.
-- [ ] Reproduce any new failure locally. Rerun the affected suite and a full regression on the candidate revision, including website behavior, native UI, setup resources and the compiled Worker with a separate control database.
+- [x] Matched all verification jobs to the exact source revision. Recorded previous failures and the final artifacts above.
+- [x] Reproduced the report heading problem locally and checked the Windows pixel differences on the Windows runner. Reran browser, Qt, resource, backend and compiled Worker checks using separate control storage.
 - [x] Compared the compiled artifacts from `336ad53` to the workflow revision and production flags, including the fresh iOS archive, bundle ID, privacy declaration and service endpoint.
 - [x] Review the current readiness and manifest checks. Reject incompatible servers before credentials are submitted. Preserve role, tenant, operator, package and Sheets storage checks.
 
