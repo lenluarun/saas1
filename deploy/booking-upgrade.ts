@@ -3,6 +3,7 @@ import { databaseReport } from "./database-report";
 import { upgradeBookingSchema } from "../server/schema";
 
 export const bookingUpgrade = "booking-indexes-v1";
+export const bookingInspection = "booking-indexes-check-v1";
 const checks = new Set([
   "invites.tenant_id+id",
   "invites.hash",
@@ -11,6 +12,17 @@ const checks = new Set([
   "bookings.checkout_id",
   "bookings.verified_upi",
 ]);
+
+// Return only counts. No records, identifiers or diagnostic strings travel
+// through the private queue, even if repair is blocked by a missing owner.
+export async function inspectBookingIndexes(db: Db) {
+  const report = await databaseReport(db);
+  return {
+    checked: checks.size,
+    missing: report.missingIndexes.filter(index => checks.has(index)).length,
+    ownerless: report.withoutOwner,
+  };
+}
 
 // This job accepts no collection names, keys, credentials or arbitrary commands.
 // It can be retried after a partially completed build. Never drop, replace or

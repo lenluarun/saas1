@@ -28,6 +28,14 @@ test("owner rates, allowances, add-on quantities and yearly discount are indepen
   assert.equal(calculate(rates,{...need,extras:[{id:"support",count:1}]}).monthly,96000);
   assert.equal(calculate({...rates,discountBps:10000},need).yearly,0);
 });
+test("owner-defined features charge only units above the included amount",()=>{
+  const tiers={...rates,extras:[{...rates.extras[0],included:2}]};
+  const quote=calculate(tiers,need);
+  assert.equal(quote.monthly,99000);
+  assert.equal(quote.yearly,1069200);
+  assert.equal(calculate(tiers,{...need,extras:[{id:"scanner",count:1}]}).monthly,95000);
+  assert.throws(()=>calculate({...rates,extras:[{...rates.extras[0],included:-1}]},need));
+});
 test("a half-paisa is rounded only on the final annual total",()=>{
   const r={...rates,base:1,fees:{...rates.fees,events:0},discountBps:1250};
   const q=calculate(r,{...need,counts:{...need.counts,staff:1,tickets:0},extras:[]});

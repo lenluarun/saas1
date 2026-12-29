@@ -67,7 +67,11 @@
 .rate-grid{margin:14px 0}
 .rate-unit,.rate-extra{border-top:1px solid var(--line);padding:12px 0;grid-template-columns:1fr 1fr 1fr}
 .rate-unit>b{align-self:center}
-.rate-extra{grid-template-columns:1.3fr 1fr 1fr auto}
+.rate-extra{grid-template-columns:minmax(0,1.3fr) repeat(2,minmax(0,1fr)) auto}
+.rate-extra:has(label:nth-of-type(4)){grid-template-columns:minmax(0,1.3fr) repeat(3,minmax(0,1fr)) auto}
+.rate-extra label,.rate-extra input{min-width:0}
+@media(max-width:1100px){.rate-extra:has(label:nth-of-type(4)){grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:750px){.rate-extra:has(label:nth-of-type(4)){grid-template-columns:minmax(0,1fr)}}
 .rate-editor .bm-box label{font-size:13px;font-weight:650;display:grid;gap:7px;min-width:0}
 .rate-editor .bm-box label input:not([type=checkbox]){display:block;min-width:0;width:100%;padding:10px;font-size:16px}
 .rate-editor .rate-toolbar{position:sticky;bottom:6px;z-index:1;box-shadow:0 3px 16px #14141411}

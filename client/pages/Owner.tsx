@@ -117,6 +117,21 @@ const money = (p: number) =>
     currency: "INR",
     maximumFractionDigits: 2,
   }).format(p / 100);
+function ContractEstimate({edit}:{edit:any}) {
+  const monthly = edit.previewFee ?? edit.monthly_fee ?? 0;
+  const discount = edit.previewDiscount ?? edit.annual_discount ?? 0;
+  const annual = annualPrice(monthly,discount);
+  const extras = (edit.chosenPlan ?? edit.plan)==="Growth" ?
+    googleExtraPrice * Number(edit.chosenExtras ?? edit.google_extras ?? 0) : 0;
+  if (!Number.isSafeInteger(monthly) || monthly<0 || discount<0 || discount>100 || extras<0) return null;
+  return <div className="control-item" aria-live="polite">
+    <strong>Contract preview</strong>
+    <div className="bm-row"><span>Monthly base</span><b>{money(monthly)}</b></div>
+    <div className="bm-row"><span>Yearly base after discount</span><b>{money(annual)}</b></div>
+    <div className="bm-row"><span>Yearly savings</span><b>{money(monthly*12-annual)}</b></div>
+    {!!extras && <small>Workspace add-ons are billed separately at {money(extras)} per month.</small>}
+  </div>;
+}
 const modules = ["retail", "commerce", "events"];
 const limits = [
   "staff",
@@ -217,14 +232,14 @@ function Trend({ data }: any) {
 function BusinessOwnerInvite({
   tenant,
 }: {
-  tenant: { id: string; name: string };
+  tenant: { id: string; name: string; ownerCount?: number };
 }) {
   const [link, setLink] = useState(""),
     [err, setError] = useState(""),
     [busy, setBusy] = useState(false);
   return (
     <details className="bm-box control-panel">
-      <summary>Invite another owner for {tenant.name}</summary>
+      <summary>{tenant.ownerCount === 0 ? "Invite the first owner for " : "Invite another owner for "}{tenant.name}</summary>
       <p>
         Business owners can manage this workspace and its payments. Existing
         owners keep access. This invitation grants no platform privileges.
@@ -722,14 +737,14 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                           name="plan"
                           defaultValue={edit.plan}
                           onChange={(e) => {
-                            B({
-                              ...edit,
-                              chosenPlan: e.target.value,
-                              chosenExtras: edit.google_extras || 0,
-                            });
                             const fee = data.configured.find(
                               (p: any) => p.name === e.target.value,
                             )?.monthly;
+                            B({
+                              ...edit, chosenPlan: e.target.value,
+                              chosenExtras: edit.google_extras || 0,
+                              previewFee: fee ?? edit.previewFee,
+                            });
                             if (fee != null)
                               (
                                 e.target.form!.elements.namedItem(
@@ -751,6 +766,7 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                           step=".01"
                           name="monthly_fee"
                           defaultValue={edit.monthly_fee / 100}
+                          onChange={e=>B({...edit,previewFee:Math.round(Number(e.target.value)*100)})}
                           required
                         />
                       </label>
@@ -782,8 +798,10 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                           max="100"
                           step=".01"
                           defaultValue={edit.annual_discount ?? 0}
+                          onChange={e=>B({...edit,previewDiscount:Number(e.target.value)})}
                         />
                       </label>
+                      <ContractEstimate edit={edit}/>
                       {(edit.chosenPlan ?? edit.plan) === "Growth" && (
                         <fieldset className="form">
                           <legend>Google Workspace add-ons</legend>
@@ -919,6 +937,9 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                   <div className="bm-entry" key={t.id}>
                     <div>
                       <h3>{t.name}</h3>
+                      {t.ownerCount === 0 && t.status === "active" ?
+                        <p><strong>No owner linked</strong> · Edit this business to invite its approved owner.</p>
+                        : <small>Owners · {t.ownerCount}</small>}
                       <small>
                         {t.contract || t.plan} · {money(monthlyContract(t))} /
                         month ·{" "}

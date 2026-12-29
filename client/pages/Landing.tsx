@@ -15,13 +15,19 @@ const workflows = [
     items:["Order records and payment links","Barcode checks while packing","Customer tracking links"],href:"/signup",action:"Register a business",service:"commerce"},
 ];
 type Props={
-  content:{title?:string,intro?:string,hero?:string,label?:string,accent?:string};
+  content:{title?:string,intro?:string,hero?:string,label?:string,accent?:string,notice?:string,noticeHref?:string,cta?:string,defaultService?:string};
   feature?:{name:string,href:string,image:string};
 };
 export function Landing({content,feature}:Props){
-  const [selected,pick]=useState(0);
+  const [choice,pick]=useState<number|null>(null);
+  const selected=choice ?? Math.max(0,workflows.findIndex(w=>w.service===content.defaultService));
   const w=workflows[selected];
   return <div className="bm-landing" style={{"--brand-tone":content.accent||"#ffdc34"} as React.CSSProperties}>
+    {content.notice && <aside className="launch-notice" aria-label="Announcement">
+      {content.noticeHref ? <a href={content.noticeHref} rel="noopener noreferrer">
+        {content.notice} <ArrowUpRight size={17} aria-hidden="true"/>
+      </a> : content.notice}
+    </aside>}
     <section className="posterhero launch">
       <div className="launch-copy">
         <div className="launch-kicker"><i/>{content.label||"Business tools by Lenlu Groups"}</div>
@@ -30,7 +36,7 @@ export function Landing({content,feature}:Props){
         </h1>
         <p>{content.intro||"Publish events, take UPI payments, manage stock and send GST invoices from one workspace."}</p>
         <div className="launch-actions">
-          <a href="/signup" className="launch-button">Get started <ArrowUpRight size={19}/></a>
+          <a href="/signup" className="launch-button">{content.cta || "Get started"} <ArrowUpRight size={19}/></a>
           <a href="#custom-pricing" className="launch-button quote-link">Get custom pricing <ArrowRight size={18}/></a>
         </div>
         <a className="landing-events" href="/events">Looking for tickets? <b>Browse events ↗</b></a>

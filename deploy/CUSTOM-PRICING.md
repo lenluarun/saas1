@@ -7,7 +7,7 @@ The public [calculator](https://bm.lenlu.me/pricing/custom) opens from **Get cus
 1. Sign in as the platform owner. Open [Feature pricing](https://bm.lenlu.me/owner/feature-pricing) in the owner dashboard.
 2. Enter your monthly base fee, yearly discount and monthly fees for the features a customer selects. All amounts are in Indian rupees. A zero rate includes that item free of charge.
 3. For staff, branches, events, tickets, products and invoices, set the included quantity and price per additional unit.
-4. Choose **Add feature** to offer optional services. Leave the unit blank for a fixed monthly fee. Enter a unit name to let customers select a quantity.
+4. Choose **Add feature** to offer optional services. Leave the unit blank for a fixed monthly fee. Enter a unit name to let customers select a quantity. Set **Feature units included** to give the customer an allowance. Four scanners with one included count as three billable scanners. Both the calculator and the saved quote use the same allowance. The event and billing menus add editable feature names to the draft. Enter the rates and review them before publishing.
 5. Choose **Save draft**. Try different combinations in the private preview. Confirm all rates, including zeros, then choose **Publish prices** and confirm. Only the published rates are visible to visitors.
 6. To revise prices, save a new draft while the previous rates remain public. **Pause prices** returns the calculator to quote requests and keeps your draft. **Load published prices** copies the public rates into the editor. If another owner saves changes, reload the latest version before editing again.
 

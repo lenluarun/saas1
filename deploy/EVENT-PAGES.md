@@ -21,3 +21,21 @@ Run the build, application tests and browser suite against a local replica only,
 ## Managing customers
 
 Open **Owner → Customers** and choose the business when adding a customer. Edit the name and email from that row. The phone identifies the loyalty account and stays fixed. Archive removes the customer from active checkout and loyalty claims while keeping the account, receipts, points and wallet balance. Restore returns the same customer to the directory. Each change records an audit entry. Customer profile revisions protect against conflicting edits in older tabs. Existing customer records need no migration.
+
+## Event details and sales
+
+In **Edit listing**, open **Visitor information** for the schedule, accessibility details, refund policy and public contact. The booking window and quantity limit apply to new online reservations. Existing holds keep their original terms. The public short link supplies a share preview and calendar download. Unpublished listings have no public metadata.
+
+## Payment review and devices
+
+Open **Booking office** or select a business in **Organizer controls**. Use the payment filters to search by buyer name, company, booking ID, UPI reference or Stripe session. Each results page has its own paid totals per currency and CSV export. Confirm UPI only after matching the payee, reference and exact credit on the bank statement. Changing UPI requires the owner password and a current authenticator code when configured.
+
+If a Stripe session is missing, copy its Checkout Session ID from Stripe into the recovery field. The server reads the session using the business connection and checks the booking reference, amount and currency. Do not start another payment when the first debit is uncertain.
+
+In **My tickets** or **Business desk**, **End other sessions** signs out the other devices using that same ticket account. It leaves the current browser and staff logins active.
+
+## Revision requests and promotions
+
+The recipient can request changes while an agreement is shared. The author can prepare a private revision. The original is archived with its feedback and existing attachment. Share the new version for acceptance.
+
+In **Homepage & ads**, set a linked announcement, sign-up label and default service. Banner and video schedules use the time zone shown in the editor. Leaving both dates blank keeps the original behavior. A promotion must be active and inside its display window for its media to be available.

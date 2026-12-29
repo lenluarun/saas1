@@ -1310,7 +1310,10 @@ export function HomepageEditor() {
     [ad, A] = useState<any>(),
     [msg, M] = useState(""),
     [busy, B] = useState(false);
-  const load = async () => D(await api("/owner/homepage"));
+  const load = async (preserveForm = false) => {
+    const fresh = await api("/owner/homepage");
+    D((prev:any) => preserveForm && prev ? {...fresh,content:prev.content} : fresh);
+  };
   useEffect(() => {
     load().catch((e) => M(e.message));
   }, []);
@@ -1319,7 +1322,7 @@ export function HomepageEditor() {
     M("");
     try {
       await api("/owner/" + path, fields);
-      await load();
+      await load(path === "promotions");
       A(undefined);
       M("Changes saved.");
     } catch (err: any) {
@@ -1344,6 +1347,7 @@ export function HomepageEditor() {
               </p>
             )}
             <form
+              key={c.revision || 0}
               className="form"
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -1351,6 +1355,9 @@ export function HomepageEditor() {
                   file = f.get("hero") as File;
                 try {
                   await save("homepage", {
+                    revision: c.revision || 0,
+                    notice: f.get("notice"), noticeHref:f.get("noticeHref"),
+                    cta: f.get("cta"), defaultService:f.get("defaultService"),
                     title: f.get("title"),
                     featured: f.get("featured"),
                     intro: f.get("intro"),
@@ -1378,6 +1385,22 @@ export function HomepageEditor() {
               <label>
                 Introduction
                 <textarea name="intro" maxLength={240} defaultValue={c.intro} />
+              </label>
+              <label>Announcement
+                <input name="notice" maxLength={150} defaultValue={c.notice} placeholder="Leave empty to hide the announcement"/>
+              </label>
+              <label>Announcement link (HTTPS, optional)
+                <input name="noticeHref" type="url" maxLength={1500} defaultValue={c.noticeHref}/>
+              </label>
+              <label>Sign-up button label
+                <input name="cta" maxLength={32} placeholder="Get started" defaultValue={c.cta}/>
+              </label>
+              <label>Featured service and calculator starting point
+                <select name="defaultService" defaultValue={c.defaultService || "events"}>
+                  <option value="events">Events &amp; ticketing</option>
+                  <option value="retail">Retail &amp; billing</option>
+                  <option value="commerce">Online orders</option>
+                </select>
               </label>
               <label>
                 Accent color
@@ -1451,6 +1474,8 @@ export function HomepageEditor() {
                       href: f.get("href"),
                       position: Number(f.get("position")),
                       placement: f.get("placement"),
+                      startsAt: f.get("startsAt") ? new Date(String(f.get("startsAt"))).toISOString() : null,
+                      endsAt: f.get("endsAt") ? new Date(String(f.get("endsAt"))).toISOString() : null,
                       active: f.has("active"),
                       upload: file.size
                         ? await upload(file, adFileLimit(file))
@@ -1494,6 +1519,16 @@ export function HomepageEditor() {
                     <option value="bottom">After events</option>
                   </select>
                 </label>
+                <fieldset className="form">
+                  <legend>Promotion schedule</legend>
+                  <small>Times in {Intl.DateTimeFormat().resolvedOptions().timeZone}. Leave blank to start immediately or run indefinitely.</small>
+                  <label>Display from
+                    <input type="datetime-local" name="startsAt" step="1" defaultValue={ad.startsAt ? local(ad.startsAt) : ""}/>
+                  </label>
+                  <label>Display until
+                    <input type="datetime-local" name="endsAt" step="1" defaultValue={ad.endsAt ? local(ad.endsAt) : ""}/>
+                  </label>
+                </fieldset>
                 <label>
                   Display order
                   <input
@@ -1529,7 +1564,10 @@ export function HomepageEditor() {
                   <b>{r.title}</b>
                   <small>
                     {r.mime} · {r.placement} · {r.position} ·{" "}
-                    {r.active ? "Live" : "Inactive"}
+                    {!r.active ? "Inactive" : r.endsAt && Date.parse(r.endsAt)<=Date.now() ? "Ended" :
+                      r.startsAt && Date.parse(r.startsAt)>Date.now() ? "Scheduled" : "Live"}
+                    {r.startsAt && " · From " + new Date(r.startsAt).toLocaleString()}
+                    {r.endsAt && " · Until " + new Date(r.endsAt).toLocaleString()}
                   </small>
                 </span>
                 <button onClick={() => A(r)}>Edit</button>

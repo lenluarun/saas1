@@ -18,8 +18,8 @@ const card = z.object({
   fees: z.object({events:price, retail:price, commerce:price}).strict(),
   units: z.object({staff:unit,branches:unit,events:unit,tickets:unit,products:unit,invoices:unit}).strict(),
   extras: z.array(z.object({
-    id:z.string().uuid(), name:clean.min(1).max(60), unit:clean.max(30), price,
-  }).strict()).max(maxExtras),
+    id:z.string().uuid(), name:clean.min(1).max(60), unit:clean.max(30), price, included:count.optional(),
+  }).strict().refine(x=>!!x.unit || !x.included, "Only quantity-based features can include units.")).max(maxExtras),
 }).strict().refine(r=>{
   const names = ["Base fee",...Object.values(work),...Object.values(quantities),...r.extras.map(x=>x.name)];
   return new Set(names.map(n=>n.toLowerCase())).size===names.length &&
