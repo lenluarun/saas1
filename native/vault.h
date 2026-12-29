@@ -34,8 +34,12 @@ static bool linuxSession(const QString &operation,QByteArray &bytes) {
 }
 #endif
 
+#ifdef BM_INTEGRATION_TEST
+static QByteArray testSession;
+#endif
 static bool saveSession(const QByteArray &data){
 #if defined(BM_INTEGRATION_TEST)
+    testSession=data;
     return true;
 #elif defined(Q_OS_WIN)
     QSettings prefs;
@@ -60,7 +64,7 @@ static bool saveSession(const QByteArray &data){
 }
 static QByteArray loadSession(){
 #if defined(BM_INTEGRATION_TEST)
-    return {};
+    return testSession;
 #elif defined(Q_OS_WIN)
     return protectSession(QSettings().value("session/v1").toByteArray(),false);
 #elif defined(Q_OS_ANDROID)

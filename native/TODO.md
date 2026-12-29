@@ -2,7 +2,17 @@
 
 **Checkpoint · 29 December 2026 · Candidate 1.0.5 · Verification only**
 
-## Evidence for this candidate
+## Recovery and workspace checks · 29 December
+
+**OGD confirmation is live.** Cloudflare deployed [99756ab](https://github.com/lenluarun/ogd/commit/99756ab1d4483c85dc549a64e9e7ed899b9d2d60) to 100% of OGD traffic. After propagation, the live AdminPortal bundle matched the local build in both requests. The new screen verifies the returned business and owner before showing success. It does not create an account during deployment. The public BM probe still returned HTTP 409 with `BM_SETUP_REQUIRED`.
+
+The current BM changes are approved for verification on the review branch only. The 3d3fe84 archives below predate them. Never use those archives as evidence of these fixes.
+
+- [x] Killed the Qt process after a lost packing acknowledgement, restored a synthetic encrypted workspace offline and signed back in online. The new guard retained one encrypted scan through a failure before commit, a lost reply and an incomplete HTTP 200. Four attempts used one operation ID. Only one operation was committed.
+- [x] Verified that session restoration honors the earliest of session expiry, license expiry and 12 hours. Tested the limit calculation and a synthetic encrypted keyring. Platform key stores, clock changes on hardware and a physical reboot remain open.
+- [x] Passed 11 simulated Sheets tests. Tested pre-commit failure and lost acknowledgement for invoice edits, partial returns, packing, orders and admissions. Expired packer and gate sessions required fresh authentication before the original IDs could be retried.
+
+## Previous verification · 3d3fe84
 
 **Publication is blocked.** The live service still requires the first BM workspace. A fresh live website session, the licensed Windows sign-in test, Google authorization and a Windows publisher certificate are outstanding.
 
@@ -122,9 +132,9 @@ The following archive digests apply to `336ad53` only. The archived app binaries
 ## 2. Offline work, staff and documents
 
 - [x] Exercised cached cash checkout, weights, discounts, tax, receipt references, electronic tender rejection, stock reservation and forced restart replay.
-- [ ] Test invoice edits, manual bills, customers, authorized passes and packages together after a forced offline restart.
+- [x] The Qt harness reopened offline after forced termination, restored the edited version 2 invoice and customer, preserved the used pass and installed packages, and queued an offline manual invoice. On reauthentication it stored exactly one ₹7.00 bill.
 - [ ] Interrupt each write before and after server commit. Retry with the same operation ID after reconnect, expiry and reauthentication. Check for one sale, receipt, stock movement or admission, visible conflicts and retained encrypted pending records.
-- [ ] Test two staff devices competing for the last units, moving partial quantities, using unassigned stock and crossing midnight in India. Compare lot and bin history, expiry warnings and sellable stock with the server. Check that repeated moves never create negative or duplicate allocations.
+- [x] Tested two simulated staff clients competing for the last units and for 1.125 kg of a 1.5 kg batch. Replayed the remaining 0.375 kg allocation and a partial transfer three times each. The history had exactly three movements, both bins held 0.75 kg and the app now preserves placement order. Advanced the business clock across India midnight. Sellable stock fell from six to four while physical stock remained nine. Checked Qt expiry labels at zero, seven and eight days and after expiry.
 - [ ] Repeat the staff and activity checks with enrolled devices, including access removal while offline.
 - [ ] Verify private bill and receipt permissions for owner, manager, cashier, wrong department and another tenant. Check 58 mm, 80 mm and A4 layouts, local receipt recovery and real ESC/POS output. Review any remaining public QR or invoice links in private workspace mode.
 
@@ -147,7 +157,7 @@ On 28 December, the first [verification run](https://github.com/lenluarun/saas1/
 
 - [ ] Run the packaged Windows app through real local simulator sign-in, module installation, checkout, sync and restart. Check clean-machine dependencies, optional Qt translation and DirectX warnings, original logos, CLI progress, shortcuts and coexistence with the earlier preview.
 - [ ] Test a genuine isolated prior-version upgrade with encrypted data and pending operations. Verify recovery from a damaged download, interrupted update, repair and uninstall without erasing history. Keep application updates separate from add-ons.
-- [ ] Validate version comparison, installed and available versions, update notifications, explicit download, offline and up-to-date messages, integrity and channel checks. Never auto-run untrusted code or replace a local test build with a public preview.
+- [x] The compiled OGD client test exercised numeric comparison through 10.0.0, installed and offered versions, manual and quiet checks, offline and up-to-date notices, decline and explicit download consent. The stable feed rejects drafts, previews, invalid metadata, wrong platforms, oversized and damaged data. A completed cache entry survived bad downloads. No program was executed from the test feed.
 - [ ] Review phone, tablet and desktop layouts in light and dark themes. Check sign-in, scrolling, sidebar, forms, inventory details, staff, add-ons, reports, offline status, camera size, touch targets and keyboard overlap.
 - [ ] On authorized disposable profiles, test protected session persistence across restart, process termination, account switching, logout, revocation, missing keys, corrupted cache, expired license, invalid TLS and network loss. Cover Windows DPAPI, Android Keystore and iOS Keychain. Enforce the shortest of the 12-hour offline limit, session expiry and license expiry.
 - [ ] After device testing is approved, verify continuous barcode and QR scanning at POS, lookup, product creation, receiving, shelves, batches, packing, receipts, loyalty and gate entry. Check rapid code changes, stationary repeats, removal and re-entry, rear camera preference, permission denial, background and resume, manual keyboard only, vibration and visual feedback. Record emulator and physical-device results separately.

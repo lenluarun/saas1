@@ -14,6 +14,22 @@
         return outbox().entryList({"*.json","sale-*.bm"},QDir::Files|QDir::NoSymLinks,QDir::Name);
     }
 #include "journal.h"
+    QStringList pendingPacks() const {
+        return outbox().entryList({"pack-*.bm"},QDir::Files|QDir::NoSymLinks,QDir::Name);
+    }
+    QString packFile() const {return "pack-"+text(packingRequest,"id")+".bm";}
+    bool restorePacking(){
+        const auto files=pendingPacks();
+        if(files.isEmpty())return packingRequest.isEmpty();
+        if(files.size()!=1)return false;
+        const auto saved=readRequest(files.first());
+        auto input=saved.value("input").toObject();
+        if(text(input,"tracking").isEmpty() || text(input,"code").isEmpty() ||
+            files.first()!="pack-"+text(saved,"id")+".bm" ||
+            (!packingRequest.isEmpty() && packingRequest!=saved))return false;
+        packingRequest=saved;
+        return true;
+    }
     QStringList pendingEdits() const {
         return outbox().entryList({"edit-*.bm"},QDir::Files|QDir::NoSymLinks,QDir::Name);
     }
@@ -28,15 +44,19 @@
             auto lot=lots[i].toObject();
             if(lot["id"]!=input["lot"]||lot["product_id"]!=input["product_id"])continue;
             QMap<QString,qint64> bins;
+            QStringList order; // The server picks stock in placement order.
             auto left=qRound64(lot["quantity"].toDouble()*1000),units=qRound64(n*1000);
             for(QJsonValue b:lot["bins"].toArray()){
                 auto v=qRound64(b["quantity"].toDouble()*1000);
-                bins[b["location"].toString()]+=v;left-=v;
+                const auto name=b["location"].toString();
+                if(!bins.contains(name))order<<name;
+                bins[name]+=v;left-=v;
             }
             if((from.isEmpty()?left:bins[from])<units)return false;
             if(!from.isEmpty())bins[from]-=units;
+            if(!bins.contains(to))order<<to;
             bins[to]+=units;Arr next;
-            for(auto loc:bins.keys())if(bins[loc]>0)next.append(Obj{{"location",loc},{"quantity",bins[loc]/1000.}});
+            for(auto loc:order)if(bins[loc]>0)next.append(Obj{{"location",loc},{"quantity",bins[loc]/1000.}});
             if(next.size()>200)return false;
             lot["bins"]=next;lots[i]=lot;return true;
         }

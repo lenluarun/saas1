@@ -181,7 +181,7 @@
         auto limits=account["limits"].toObject();
         for(auto key:limits.keys())if(limits[key].isDouble())label(box,key+"   ·   "+number(limits[key].toDouble())+" included");
         button(box,"Account security",[this]{accountSecurity();});
-        label(box,number(pendingSales().size()+pendingEdits().size()+pendingGates().size())+" pending changes","muted");
+        label(box,number(pendingSales().size()+pendingEdits().size()+pendingGates().size()+pendingPacks().size())+" pending changes","muted");
 #ifdef BM_OGD_DESKTOP
         button(box,"Desktop license",[this]{Ogd::desktop().activate(this);});
 #endif
@@ -443,6 +443,10 @@
     void scan(){
         const bool pack=page=="pack";
         auto *box=card(body);
+        if(pack && !restorePacking()){
+            label(box,"Cannot read the pending item. Sign in again with the original account and check storage before packing.");
+            return;
+        }
         auto *first=field(box,pack?"Order tracking number":"Gate");
         auto *second=field(box,pack?"Product barcode or SKU":"Ticket code");
         second->setMaxLength(3000);cameraButton(box,second,[=](QString){
@@ -471,24 +475,36 @@
                 second->setText(packingRequest.value("input")["code"].toString());
             }else second->clear();
         };
+        auto *reminder=label(box,"Unconfirmed item. Retry this item before scanning the next one.","muted");
+        reminder->setVisible(!packingRequest.isEmpty());
         if(!packingRequest.isEmpty()){
             lockItem(true);
-            label(box,"Unconfirmed item. Retry this item before scanning the next one.","muted");
         }
+        auto finish=[=](QString result){
+            if(!outbox().remove(packFile())){
+                notice("Cannot clear the saved item. Check storage before continuing.");return;
+            }
+            packingRequest={};lockItem(false);reminder->hide();notice(result);
+        };
         auto *submit=button(box,"Verify and pack one item",[=]{
+            if(waiting)return;
             if(packingRequest.isEmpty()){
                 Obj input{{"tracking",first->text().trimmed()},{"code",itemCode(second->text())}};
                 if(text(input,"tracking").isEmpty()||text(input,"code").isEmpty()){
                     notice("Enter the tracking number and product code.");return;
                 }
                 packingRequest={{"actor",str("actor")},{"tenant",str("tenant")},{"id",uuid()},{"input",input}};
+                if(!pendingPacks().isEmpty() || !saveRequest(packFile(),packingRequest)){
+                    packingRequest={};notice("Item not sent. Check pending items and local storage.");return;
+                }
             }
-            lockItem(true);
+            lockItem(true);reminder->show();
             api("/action/pack",packingRequest,[=](QJsonValue v){
-                packingRequest={};lockItem(false);notice(v["done"].toBool()?"Item packed. Ready for dispatch.":"Item packed. Scan the next item.");
+                if(!v["done"].isBool()){notice("Packing unconfirmed. Retry the same item.");return;}
+                finish(v["done"].toBool()?"Item packed. Ready for dispatch.":"Item packed. Scan the next item.");
             },false,[=](int status,QString why){
                 if(status==400||status==409||status==422){
-                    packingRequest={};lockItem(false);notice(why);
+                    finish(why);
                 }else notice("Packing unconfirmed. Retry the same item. "+why);
             });
         },"primary");

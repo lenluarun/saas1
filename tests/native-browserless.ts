@@ -1,8 +1,8 @@
-import { randomUUID } from "node:crypto";
+import { randomUUID, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
-import { mkdirSync, mkdtempSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, existsSync, readdirSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import assert from "node:assert/strict";
 import express from "express";
 import QRCode from "qrcode";
@@ -45,15 +45,17 @@ gateway.post("/api/login",(req,_res,next)=>{
   }
   next();
 });
-// Commit the first pack, then lose its response. The device must retry the
-// original operation, even if a subsequent scan or navigation changes input.
+// Interrupt before commit, lose the first acknowledgement, then send an
+// incomplete success after restart. All attempts must use the original ID.
 const packAttempts:string[]=[];
-gateway.post("/api/action/pack", (req,res,next)=>{
+gateway.post("/api/action/pack", express.json(), (req,res,next)=>{
+  packAttempts.push(JSON.stringify(req.body));
+  const attempt=packAttempts.length;
+  if(attempt===1)return res.status(503).end();
   const json=res.json.bind(res);
   res.json=body=>{
-    packAttempts.push(JSON.stringify(req.body));
-    // An explicit 502 keeps Qt from transparently retrying a closed socket.
-    return packAttempts.length===1 ? res.status(502).end() : json(body);
+    if(attempt===2)return res.status(502).end();
+    return json(attempt===3 ? {} : body);
   };
   next();
 });
@@ -120,18 +122,24 @@ try {
   console.log("Screens", cwd);
   writeFileSync(resolve(cwd,"report-fixture.json"),JSON.stringify(reportFixture));
   await QRCode.toFile(resolve(cwd,"scanner-test.png"),"Lenlu BM camera check", {width:360});
-  const launch = (resume = false) => spawn(resolve(process.argv[2]), ["-platform", "offscreen"], {
+  const wrappingKey=randomBytes(32).toString("hex");
+  const launch = (resume = 0) => spawn(resolve(process.argv[2]), ["-platform", "offscreen"], {
     cwd,
     windowsHide: true,
-    env: { ...process.env, BM_TEST_PASSWORD: password, BM_TEST_FACTOR:resume?codes[1]:factor.generate(), ...(resume ? { BM_TEST_RESUME: "1" } : {}) },
+    env: { ...process.env, BM_TEST_WRAPPING_KEY:wrappingKey,
+      ...(resume===3 ? {BM_TEST_COLD_OFFLINE:"1"} : {BM_TEST_PASSWORD:password,BM_TEST_FACTOR:resume?codes[resume]:factor.generate()}),
+      ...(resume===1 ? {BM_TEST_SAVE_SESSION:"1"} : {}),
+      ...(resume ? { BM_TEST_RESUME: "1" } : {}), ...(resume===2 ? { BM_TEST_PACK_RESUME:"1" } : {}) },
   });
-  const run = async (resume = false) => {
+  const run = async (resume = 0) => {
     const program = launch(resume);
+    let stopped=false;
     program.stderr.on("data", line => {
+      if(resume===1 && String(line).includes("PACK_RESTART_READY"))stopped=program.kill("SIGKILL");
       if (!String(line).includes("propagateSizeHints")) console.log(String(line).slice(0, 220));
     });
     const [exit] = await once(program, "exit");
-    return exit;
+    return stopped ? "killed" : exit;
   };
   assert.equal(await run(), 42);
   assert.equal(nativeLogins,1);
@@ -210,9 +218,23 @@ try {
       writeFileSync(resolve(cwd,"entry-code"),pass.number);
     } finally { reviewing=false; }
   },100);
-  const exit = await run(true);
+  assert.equal(await run(1),"killed");
+  const packs=()=>readdirSync(journal,{recursive:true}).map(String).filter(f=>/pack-.*\.bm$/.test(f));
+  assert.equal(packs().length,1);
+  const savedPack=readFileSync(resolve(journal,packs()[0]));
+  assert.equal(savedPack.subarray(0,4).toString(),"BM01");
+  assert.ok(!savedPack.includes("tracking") && !savedPack.includes(JSON.parse(packAttempts[0]).input.tracking));
+  assert.equal(await db.collection("operations").countDocuments({kind:"pack"}),1);
+  writeFileSync(resolve(cwd,"offline"),"");
+  const loginsBefore=nativeLogins;
+  try {assert.equal(await run(3),43);} finally {unlinkSync(resolve(cwd,"offline"));}
+  assert.equal(nativeLogins,loginsBefore);
+  assert.equal(await db.collection("bills").countDocuments({"document.customer":"Offline customer"}),0);
+  const exit = await run(2);
   clearInterval(timer);
   assert.equal(exit, 0);
+  assert.equal(packs().length,0);
+  assert.equal(await db.collection("bills").countDocuments({"document.customer":"Offline customer",total:700}),1);
   assert.ok(approved && downgraded);
   assert.equal((await shopLogin(codes[1])).status,401);
   assert.equal(await db.collection("customers").countDocuments({email:"loyalty@example.invalid"}),1);
@@ -223,8 +245,8 @@ try {
   assert.equal(await db.collection("tenants").countDocuments({"brand.invoice.fields.key":"custom"}),1);
   assert.equal(await db.collection("tickets").countDocuments({ gate: "North", reported_at: { $type: "date" } }),1);
   assert.equal(await db.collection("operations").countDocuments({kind:"checkin"}),1);
-  assert.equal(packAttempts.length,2);
-  assert.equal(packAttempts[0],packAttempts[1]);
+  assert.equal(packAttempts.length,4);
+  assert.equal(new Set(packAttempts).size,1);
   assert.equal(await db.collection("operations").countDocuments({kind:"pack"}),1);
   verifyReports(cwd);
   const exported = readdirSync(cwd);
