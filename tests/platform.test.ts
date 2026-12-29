@@ -74,6 +74,11 @@ test("owner and organizer controls, private agreements, seat contention, bank re
       .status,
     400,
   );
+  async function ownerCount() {
+    const {tenants}=await ok(admin,"owner/overview?section=businesses");
+    return tenants.find((t:any)=>t.id===tenant).ownerCount;
+  }
+  assert.equal(await ownerCount(),1);
   const invitation = await ok(admin, grant, ownerInvite);
   const accept = {
     invite: invitation.token,
@@ -87,6 +92,7 @@ test("owner and organizer controls, private agreements, seat contention, bank re
   );
   await ok("", "signup", accept);
   assert.equal((await call("", "signup", accept)).status, 400);
+  assert.equal(await ownerCount(),2);
   const added = await login(accept.email);
   const account = await ok(added, "data");
   assert.equal(account.tenant.id, tenant);

@@ -232,14 +232,14 @@ function Trend({ data }: any) {
 function BusinessOwnerInvite({
   tenant,
 }: {
-  tenant: { id: string; name: string };
+  tenant: { id: string; name: string; ownerCount?: number };
 }) {
   const [link, setLink] = useState(""),
     [err, setError] = useState(""),
     [busy, setBusy] = useState(false);
   return (
     <details className="bm-box control-panel">
-      <summary>Invite another owner for {tenant.name}</summary>
+      <summary>{tenant.ownerCount === 0 ? "Invite the first owner for " : "Invite another owner for "}{tenant.name}</summary>
       <p>
         Business owners can manage this workspace and its payments. Existing
         owners keep access. This invitation grants no platform privileges.
@@ -937,6 +937,9 @@ export default function Owner({ user, logout, toggle, legacy }: any) {
                   <div className="bm-entry" key={t.id}>
                     <div>
                       <h3>{t.name}</h3>
+                      {t.ownerCount === 0 && t.status === "active" ?
+                        <p><strong>No owner linked</strong> · Edit this business to invite its approved owner.</p>
+                        : <small>Owners · {t.ownerCount}</small>}
                       <small>
                         {t.contract || t.plan} · {money(monthlyContract(t))} /
                         month ·{" "}

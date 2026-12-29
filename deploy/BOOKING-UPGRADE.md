@@ -21,3 +21,7 @@ The job builds unique invitation hashes and tenant/ID pairs, an expiration index
 - [ ] Verify agreement privacy, promotion ordering, negotiated pricing and annual discounts across role boundaries.
 - [ ] Exercise concurrent reservations and replay signed test payment notifications. Check that a lost response uses the original checkout. Reconcile unknown payments without a checkout ID manually once the 24-hour retry window has passed.
 - [ ] Run the local replica, browser and compiled Worker suites, then verify the deployed revision with the release checks above.
+
+## Read-only production verification
+
+Submit a JSON message with type `booking-indexes-check-v1` and the exact deployed `release` to the private `lenlu-bm-jobs` queue. Look for **Booking index inspection** in the Worker logs. The check reports the number of required booking indexes, missing indexes and active businesses without an owner. It never builds indexes or changes records. Locate the affected businesses under **Owner → All businesses**. Verify the intended recipient before using the invitation form. A missing owner still blocks the repair job.

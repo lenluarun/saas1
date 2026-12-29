@@ -1,5 +1,5 @@
 import { nativeFeed } from "./native-feed";
-import { bookingUpgrade, upgradeBookings } from "../deploy/booking-upgrade";
+import { bookingInspection, inspectBookingIndexes, bookingUpgrade, upgradeBookings } from "../deploy/booking-upgrade";
 import { DurableObject } from "cloudflare:workers";
 import { handleAsNodeRequest } from "cloudflare:node";
 import { createDatabaseScope, database } from "../server/db";
@@ -60,6 +60,13 @@ export class Application extends DurableObject<Env> {
     }
     app.locals.media = this.env.MEDIA;
     return handleAsNodeRequest(3001, request);
+  }
+  async inspectBookingIndexes(release: string) {
+    if (!release || release !== process.env.RELEASE) return null;
+    return this.withDatabase(async () => {
+      await this.ensureReady();
+      return inspectBookingIndexes(database());
+    });
   }
   async upgradeBookings(release: string) {
     // An existing Durable Object can briefly lag behind its queue consumer.
@@ -226,6 +233,26 @@ export default {
     let maintenance = false;
     for (const message of batch.messages) {
       const job = message.body as { type?: string; release?: string } | null;
+      if (job?.type === bookingInspection) {
+        if (!job.release || job.release !== process.env.RELEASE) {
+          message.ack();
+          continue;
+        }
+        try {
+          const report = await api(env).inspectBookingIndexes(job.release);
+          if (!report) {
+            message.retry({delaySeconds:30});
+            continue;
+          }
+          console.log("Booking index inspection", "checked", report.checked,
+            "missing", report.missing, "businesses without owners", report.ownerless);
+          message.ack();
+        } catch {
+          console.error("Booking index inspection unavailable");
+          message.retry({delaySeconds:30});
+        }
+        continue;
+      }
       if (job?.type !== bookingUpgrade) {
         maintenance = true;
         continue;
