@@ -32,7 +32,8 @@ class Window final : public QWidget {
     QLabel *install;
     HWND handle;
     enum Command : UINT { Back = 0x100, Home = 0x110, Refresh = 0x120,
-                          License = 0x130, Updates = 0x140, Owner = 0x150 };
+                          License = 0x130, Updates = 0x140, Owner = 0x150,
+                          Signup = 0x160, Join = 0x170 };
 
     bool trusted(const QUrl &url) const {
         return url.isValid() && url.scheme() == origin.scheme() &&
@@ -69,6 +70,8 @@ class Window final : public QWidget {
             switch (event->wParam & 0xfff0) {
             case Back: if (view) view->GoBack(); break;
             case Home: home(); break;
+            case Signup: home("/signup"); break;
+            case Join: home("/join"); break;
             case Owner: home("/owner"); break;
             case Refresh: if (view) view->Reload(); break;
             case License: if (license) license(); break;
@@ -217,6 +220,8 @@ public:
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, Back, L"Back");
         AppendMenuW(menu, MF_STRING, Home, L"Staff workspace");
+        AppendMenuW(menu, MF_STRING, Signup, L"Create a business account");
+        AppendMenuW(menu, MF_STRING, Join, L"Join a team");
         AppendMenuW(menu, MF_STRING, Owner, L"Platform owner");
         AppendMenuW(menu, MF_STRING, Refresh, L"Reload");
         if (license) AppendMenuW(menu, MF_STRING, License, L"Desktop license");

@@ -282,6 +282,9 @@ try {
   }
   // Exercise the same invitation as the regular website browser suite.
   stage = "invite staff";
+  await page.click("button","Invite a teammate");
+  await page.wait('[role="dialog"] input[name=email]');
+  await page.click('[aria-label="Close dialog"]');
   const clerk = "test-cashier@example.invalid";
   const invited = await browser.newPage({ baseURL });
   await web.getByText("Team", { exact: true }).click();
@@ -313,6 +316,7 @@ try {
   const snapshot = () => page.evaluate(async () => (await fetch("/api/data")).json());
   const before = await snapshot();
   assert.equal(before.user.role, "cashier");
+  assert.equal(await page.evaluate(() => document.body.innerText.includes("Invite a teammate")), false);
   await page.click(".producttile");
   await page.click("button", "Checkout");
   await page.click("button", "Preview bill");

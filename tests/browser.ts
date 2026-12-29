@@ -886,6 +886,10 @@ try {
   }
   await shop.setViewportSize({width:390,height:844});
   console.log("Bill generator collection, UPI balance, quotes, statements, expenses and cashbook CSV passed");
+  await shop.setViewportSize({width:1280,height:840});
+  await shop.getByRole("button",{name:"Invite a teammate"}).click();
+  await shop.getByLabel("Employee email").waitFor();
+  await shop.setViewportSize({width:390,height:844});
   await shop.goto("/settings");
   await shop.getByText("Team", { exact: true }).click();
   await shop.getByText("Invite staff").click();
@@ -901,6 +905,7 @@ try {
   await phone.locator(".producttile").first().waitFor();
   assert.equal(await phone.locator(".producttile").count(), 50);
   assert.equal(await phone.getByText("Edit inventory").count(), 0);
+  assert.equal(await phone.getByText("Invite a teammate").count(), 0);
   console.log("Staff invitation, acceptance and restricted POS passed");
   await shop.goto("/events/manage");
   const dialog = shop.getByRole("dialog");
