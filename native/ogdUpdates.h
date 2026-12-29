@@ -7,11 +7,30 @@ struct Package {
 inline Package package(const QByteArray &bytes) {
     const auto json=QJsonDocument::fromJson(bytes).object();
     Package p{json["version"].toString(),json["sha256"].toString(),json["size"].toInteger()};
-    if (json["product"]!="Lenlu BM" || json["platform"]!=platform || !hexId(p.hash) ||
+    if (bytes.size()>8192 || json["product"]!="Lenlu BM" || json["platform"]!=platform || !hexId(p.hash) ||
+        (json.contains("channel") && json["channel"]!="stable") ||
+        (json.contains("draft") && json["draft"]!=false) ||
+        (json.contains("prerelease") && json["prerelease"]!=false) ||
         p.size<=0 || p.size>2147483648LL ||
         !QRegularExpression("^[1-9][0-9]{0,7}[.][0-9][.][0-9]$").match(p.version).hasMatch() ||
         QVersionNumber::fromString(p.version)<QVersionNumber(1,0,5)) return {};
     return p;
+}
+// Only a confirmed offer can initiate a download. Background checks stay
+// quiet when there is no newer verified release.
+template<class Inform,class Confirm>
+inline bool offerUpdate(const Package &p,const QString &installed,bool manual,Inform inform,Confirm confirm){
+    const QString current="Installed version: "+installed+". ";
+    if(!p.size){
+        if(manual)inform(current+"No verified update information. Check your update link and connection.");
+        return false;
+    }
+    if(QVersionNumber::fromString(p.version)<=QVersionNumber::fromString(installed)){
+        if(manual)inform("Lenlu BM "+installed+" is up to date.");
+        return false;
+    }
+    return confirm(current+"Download Lenlu BM "+p.version+" ("+
+        QLocale().formattedDataSize(p.size)+") for installation through OGD?");
 }
 // Cache only complete, verified downloads. The shared installer repeats these
 // checks and performs the platform's publisher and installation checks.
@@ -47,17 +66,13 @@ inline void Desktop::checkUpdates(QWidget *parent,bool manual) {
         latest->deleteLater();
         updating=false;
         if (locked) return;
-        auto p=package(latest->read(8193));
-        if (latest->error() || latest->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()!=200 || !p.size) {
-            if (manual) QMessageBox::information(parent,"App updates","No verified update information. Check your update link and connection.");
-            return;
-        }
-        if (QVersionNumber::fromString(p.version)<=QVersionNumber::fromString(BM_VERSION)) {
-            if (manual) QMessageBox::information(parent,"App updates","Lenlu BM " BM_VERSION " is up to date.");
-            return;
-        }
-        if (QMessageBox::question(parent,"App updates","Download Lenlu BM "+p.version+" ("+
-              QLocale().formattedDataSize(p.size)+") for installation through OGD?")!=QMessageBox::Yes || locked) return;
+        Package p;
+        if(!latest->error() && latest->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()==200)
+            p=package(latest->read(8193));
+        if(!offerUpdate(p,BM_VERSION,manual,
+            [=](QString msg){QMessageBox::information(parent,"App updates",msg);},
+            [=](QString msg){return QMessageBox::question(parent,"App updates",msg,
+                QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes;}) || locked)return;
         const QString cache=folder()+"/packages";
         QString name="bm-"+platform+"-"+p.version;
 #ifdef Q_OS_WIN

@@ -12,6 +12,13 @@
         }
         return match;
     }
+    static QString expiryLabel(QString expiry,QDate day){
+        if(expiry.isEmpty())return {};
+        auto until=QDate::fromString(expiry,Qt::ISODate);
+        if(!until.isValid())return " · Check expiry date";
+        const auto left=day.daysTo(until);
+        return (left<0?" · EXPIRED ":left<=7?" · Expiring soon ":" · Expires ")+expiry;
+    }
     void shelfScanner(QBoxLayout *box){
         label(box,"Stock and shelf lookup","brand");
         auto *entry=field(box,"Product code",{},"Scan a QR code or barcode");
@@ -41,10 +48,8 @@
                 if(v["product_id"]!=p["id"])continue;
                 const auto lot=v.toObject();
                 auto expiry=text(lot,"expiry").left(10);
-                auto until=QDate::fromString(expiry,Qt::ISODate);
-                auto daysLeft=stockDate().daysTo(until);
                 summary<<"Batch "+text(lot,"batch")+" · "+number(lot["quantity"].toDouble())+
-                    (expiry.isEmpty()?"":daysLeft<0?" · EXPIRED "+expiry:daysLeft<=7?" · Expiring soon "+expiry:" · Expires "+expiry);
+                    expiryLabel(expiry,stockDate());
                 double pending=lot["quantity"].toDouble();
                 for(QJsonValue b:lot["bins"].toArray()){
                     pending-=b["quantity"].toDouble();

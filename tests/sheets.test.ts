@@ -79,6 +79,13 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
     assert.equal(res.status,status,path+" "+JSON.stringify(value).slice(0,150));
     return {value,cookie:res.headers.get("set-cookie")?.split(";")[0]||""};
   };
+  const interruptWrite=async(path:string,body:object,cookie:string)=>{
+    for(const fault of ["flush","dropAck"] as const){
+      faults[fault]=true;
+      try {await request(path,body,cookie,503);}
+      finally {faults[fault]=false;}
+    }
+  };
   try {
     assert.equal(control.db.databaseName,dbName);
     await initialize(control.db);
@@ -115,9 +122,7 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
         items:[{label:"Frames किताब",quantity:2,price:5000,tax:10}]
       }};
       await request("/studio/bills",draft,staff,403);
-      faults.dropAck=true;
-      try {await request("/studio/bills",draft,retailManager,503);}
-      finally {faults.dropAck=false;}
+      await interruptWrite("/studio/bills",draft,retailManager);
       const bill=(await request("/studio/bills",draft,retailManager)).value;
       assert.equal(bill.total,11000);
       assert.equal(bill.version,1);
@@ -137,6 +142,14 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
       const edit={...draft,operation:randomUUID(),id:bill.id,version:1,
         document:{...draft.document,items:[{...draft.document.items[0],quantity:3}]}};
       await request("/studio/bills",edit,eventsManager,400);
+      for(const fault of ["flush","dropAck"] as const){
+        faults[fault]=true;
+        try {await request("/studio/bills",edit,retailManager,503);}
+        finally {faults[fault]=false;}
+        const rows=(await request("/studio/bills",undefined,owner)).value;
+        assert.equal(rows.length,1);
+        assert.equal(rows[0].version,fault==="flush"?1:2);
+      }
       for(let i=0;i<2;i++){
         const updated=(await request("/studio/bills",edit,retailManager)).value;
         assert.equal(updated.version,2);
@@ -261,6 +274,26 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
     assert.equal(register.products[0].stock,9);
     assert.equal(register.products[0].availableToday,6);
     assert.equal(register.products[0].availableTomorrow,4);
+    await t.test("India midnight switches sellable stock without losing lots or exposing bins",async phase=>{
+      // Advance the business clock while leaving real session and transport timers alone.
+      let clock=Date.parse(today+"T18:29:59.999Z");
+      phase.mock.method(Date,"now",()=>clock);
+      const before=(await request("/data",undefined,staff)).value.products[0];
+      assert.equal(before.stockDay,today);
+      assert.equal(before.availableToday,6);
+      clock++;
+      const after=(await request("/data",undefined,staff)).value;
+      const nextDay=new Date(clock+19800000).toISOString().slice(0,10);
+      assert.notEqual(nextDay,today);
+      assert.equal(after.products[0].stockDay,nextDay);
+      assert.equal(after.products[0].availableToday,before.availableTomorrow);
+      assert.equal(after.lots,undefined);
+      const detail=(await request("/data",undefined,owner)).value;
+      assert.equal(detail.lots.reduce((sum:number,l:any)=>sum+l.quantity,0),9);
+      assert.equal(detail.lots.find((l:any)=>l.batch==="Use today").expiry,today);
+      await request("/action/sale",{...sale,id:randomUUID(),input:{
+        items:[{product_id:before.id,qty:5}],payments:[{method:"Cash",amount:2500}]}},staff,400);
+    });
     const transfer={...move,id:randomUUID(),input:{...move.input,from:"A2",location:"B3",quantity:1}};
     await request("/action/putAway",transfer,owner);
     await request("/action/putAway",{...transfer,id:randomUUID(),input:{...transfer.input,quantity:3}},owner,400);
@@ -285,6 +318,7 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
     assert.equal(quote.total,1000);
     const refund={tenant:"shop",actor:"owner",id:randomUUID(),
       input:{...partial,confirmed:true,amount:quote.total,revision:quote.revision}};
+    await interruptWrite("/action/returnItems",refund,owner);
     await request("/action/returnItems",refund,owner);
     await request("/action/returnItems",refund,owner);
     const after=(await request("/data",undefined,owner)).value;
@@ -323,6 +357,7 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
       const itemId=(await request("/data",undefined,owner)).value.products.find((p:any)=>p.sku==="PACK-1").id;
       const order={id:randomUUID(),tenant:"shop",actor:"owner",input:{
         customer:"Sample buyer",address:"Collection desk",items:[{product_id:itemId,qty:2}]}};
+      await interruptWrite("/action/newOrder",order,owner);
       for(let i=0;i<2;i++)await request("/action/newOrder",order,owner);
       const assigned=(await request("/data",undefined,packer)).value.orders;
       assert.equal(assigned.length,1);
@@ -330,10 +365,9 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
       const scan={id:randomUUID(),tenant:"shop",actor:"packer",input:{tracking,code:"PACK-1"}};
       await request("/action/pack",{...scan,input:{tracking,code:"A-1"}},packer,400);
       await request("/action/pack",{...scan,actor:"cashier"},staff,403);
-      faults.dropAck=true;
-      try {await request("/action/pack",scan,packer,503);}
-      finally {faults.dropAck=false;}
-      await request("/logout",{},packer);
+      await interruptWrite("/action/pack",scan,packer);
+      const expired=await control.db.collection("sessions").updateMany({user:"packer"},{$set:{expires:new Date(0)}});
+      assert.equal(expired.modifiedCount,1);
       await request("/action/pack",scan,packer,401);
       const restored=(await login("packer")).cookie;
       assert.equal((await request("/action/pack",scan,restored)).value.done,false);
@@ -414,6 +448,15 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
       const list=(await request("/passlist/"+event,undefined,gateA)).value;
       assert.equal(list.length,2);
       assert.equal(list.filter((t:any)=>t.used_at).length,1);
+      const entry=action("north",{...input,token:newToken,gate:"North"});
+      await interruptWrite("/action/checkin",entry,gateA);
+      await control.db.collection("sessions").updateMany({user:"north"},{$set:{expires:new Date(0)}});
+      await request("/action/checkin",entry,gateA,401);
+      const fresh=(await login("north")).cookie;
+      assert.equal((await request("/action/checkin",entry,fresh)).value.status,"valid");
+      assert.equal((await review(newToken,gateB)).status,"duplicate");
+      const finalList=(await request("/passlist/"+event,undefined,fresh)).value;
+      assert.equal(finalList.filter((t:any)=>t.used_at).length,2);
     });
     for (const db of [site.db,control.db])
       for (const name of ["sales","products","lots","payments","sale_lines","tickets","events"])
@@ -422,10 +465,7 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
       const op=(input:any,actor="owner")=>({id:randomUUID(),tenant:"shop",actor,input});
       const snapshot=async()=>(await request("/data",undefined,owner)).value;
       const retry=async(path:string,body:any,cookie=owner)=>{
-        faults.flush=true;
-        try { await request(path,body,cookie,503); } finally { faults.flush=false; }
-        faults.dropAck=true;
-        try { await request(path,body,cookie,503); } finally { faults.dropAck=false; }
+        await interruptWrite(path,body,cookie);
         const committed=await request(path,body,cookie);
         assert.deepEqual((await request(path,body,cookie)).value,committed.value);
         return committed.value;
@@ -497,6 +537,42 @@ test("owner pairing isolates staff, handles concurrent changes, and never mirror
       assert.equal((await passList()).length,1);
       for(const db of [site.db,control.db])for(const name of ["customers","stock_movements","holds"])
         assert.equal(await db.collection(name).countDocuments(),0);
+    });
+    await t.test("two staff race for fractional unassigned stock and reconcile placement history",async()=>{
+      const floor=await operator("floor-2","floor","grocery");
+      const input={...product,sku:"BIN-RACE",barcode:"BIN-RACE",stock:1.5,unit:"kg"};
+      await request("/action/product",{tenant:"shop",actor:"owner",id:randomUUID(),input},owner);
+      const snapshot=async()=>(await request("/data",undefined,owner)).value;
+      const data=await snapshot();
+      const product_id=data.products.find((p:any)=>p.sku===input.sku).id;
+      const lot=data.lots.find((l:any)=>l.product_id===product_id).id;
+      const contenders=[["manager",retailManager],["floor-2",floor]].map(([actor,cookie])=>({
+        cookie,body:{actor,tenant:"shop",id:randomUUID(),input:{product_id,lot,location:"Z",quantity:1.125}}}));
+      const path="/action/putAway";
+      const race=await Promise.all(contenders.map(({cookie,body})=>fetchLocal(endpoint+path,{
+        method:"POST",headers:{cookie,"X-BM-Client":"native","content-type":"application/json"},body:JSON.stringify(body)})));
+      const win=race.findIndex(r=>r.status===200);
+      assert.ok(win>=0);
+      assert.ok([400,503].includes(race[1-win].status));
+      const winner=contenders[win],loser=contenders[1-win];
+      await request(path,winner.body,winner.cookie);
+      await request(path,loser.body,loser.cookie,400);
+      const rest={...loser.body,id:randomUUID(),input:{product_id,lot,location:"A",quantity:0.375}};
+      const move={...winner.body,id:randomUUID(),input:{...rest.input,from:"Z"}};
+      for(const [body,cookie] of [[rest,loser.cookie],[move,winner.cookie]] as const)
+        for(let n=0;n<3;n++)await request(path,body,cookie);
+      const bins=(await snapshot()).lots.find((l:any)=>l.id===lot).bins;
+      assert.deepEqual(bins,[{location:"Z",quantity:0.75},{location:"A",quantity:0.75}]);
+      const sheet=await openSheet(pair,"shop");
+      const rows=await sheet.collection("stock_movements").find({lot_id:lot}).toArray();
+      assert.equal(rows.length,3);
+      for(const body of [winner.body,rest,move]){
+        const row=rows.find((r:any)=>r.source==="putAway/"+body.id);
+        assert.equal(row?.actor,body.actor);
+        assert.equal(row?.quantity,body.input.quantity);
+        assert.equal(row?.to,body.input.location);
+        assert.equal(row?.from,"from" in body.input ? body.input.from : "");
+      }
     });
     await t.test("owner changes revoke both staff sessions and preserve the seller on earlier receipts",async()=>{
       const otherSession=(await login("cashier")).cookie;

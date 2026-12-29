@@ -3,11 +3,20 @@ bool rememberDevice=false, restoring=false;
     QDateTime sessionEnd, offlineEnd;
     const QString cacheId="00000000-0000-4000-8000-000000000001";
     QString cacheFile() const {return "workspace-"+cacheId+".bm";}
+    static QDateTime offlineLimit(QDateTime saved,QDateTime session,QString expires){
+        if(!saved.isValid()||!session.isValid())return {};
+        auto limit=qMin(session,saved.addSecs(12*3600));
+        if(expires.isEmpty())return limit;
+        auto license=QDateTime::fromString(expires,Qt::ISODate);
+        return license.isValid()?qMin(limit,license):QDateTime{};
+    }
     void rememberWorkspace(){
         if(!rememberDevice || disconnected || profile.isEmpty())return;
         for(const auto &cookie:net.cookieJar()->cookiesForUrl(QUrl(origin+"/api/"))){
             if(cookie.name()!="tm_session"||!cookie.isHttpOnly())continue;
-#ifndef BM_LOCAL_STAGE
+#if defined(BM_INTEGRATION_TEST)
+            if(!qEnvironmentVariableIsSet("BM_TEST_SAVE_SESSION") || QUrl(origin).host()!="127.0.0.1")return;
+#elif !defined(BM_LOCAL_STAGE)
             if(!cookie.isSecure())continue;
 #endif
             sessionEnd=cookie.expirationDate().toUTC();
@@ -15,9 +24,7 @@ bool rememberDevice=false, restoring=false;
             Obj login{{"origin",origin},{"token",QString::fromLatin1(cookie.value())},
                       {"until",sessionEnd.toString(Qt::ISODate)},{"tenant",str("tenant")},{"actor",str("actor")}};
             auto now=QDateTime::currentDateTimeUtc();
-            offlineEnd=qMin(sessionEnd,now.addSecs(12*3600));
-            auto expires=QDateTime::fromString(str("expires"),Qt::ISODate);
-            if(expires.isValid())offlineEnd=qMin(offlineEnd,expires);
+            offlineEnd=offlineLimit(now,sessionEnd,str("expires"));
             if(journalKey.size()==32){
                 Obj passes;
                 for(auto it=passLists.cbegin();it!=passLists.cend();++it)passes.insert(it.key(),it.value());
@@ -64,9 +71,11 @@ bool rememberDevice=false, restoring=false;
         auto now=QDateTime::currentDateTimeUtc();
         auto savedAt=QDateTime::fromString(text(snapshot,"saved"),Qt::ISODate);
         offlineEnd=QDateTime::fromString(text(snapshot,"until"),Qt::ISODate);
+        const auto limit=offlineLimit(savedAt,sessionEnd,text(cached,"expires"));
+        if(limit.isValid()&&offlineEnd.isValid())offlineEnd=qMin(offlineEnd,limit);
         if(snapshot.isEmpty() || !validManifest(cached) || savedLogin["proof"]!=hashOf(QJsonDocument(snapshot).toJson(QJsonDocument::Compact)) ||
            cached["tenant"]!=account["tenant"] || cached["actor"]!=account["actor"] ||
-           !offlineEnd.isValid() || !savedAt.isValid() || savedAt>now || offlineEnd<=now || sessionEnd<=now){
+           !limit.isValid() || !offlineEnd.isValid() || savedAt>now || offlineEnd<=now){
             signedOut("Connect to validate your workspace.");return true;
         }
         savedLogin={};disconnected=true;restoring=true;

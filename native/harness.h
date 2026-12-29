@@ -36,6 +36,13 @@
             disconnected=cached;
             reportTestFolder=cached?"cached":"online";
             reportTab=1;showPage("receipts");
+            if(!pendingSales().isEmpty()){
+                reportTestFolder="pending-"+reportTestFolder;
+                bool excluded=false;
+                for(auto *label:scroll->widget()->findChildren<QLabel*>())
+                    excluded|=label->text().contains("1 local sales pending · Excluded from confirmed totals.");
+                if(!excluded){qWarning()<<"missing pending notice";return false;}
+            }
             bool sync=false,peak=false;
             for(auto *label:scroll->widget()->findChildren<QLabel*>()){
                 sync|=label->text().contains(cached?"Offline · Last sync ":"Last sync ");
@@ -55,6 +62,21 @@
         reportTestFolder.clear();data=original;disconnected=false;
         reportDays=7;reportTab=1;
         return true;
+    }
+    // Test-only keyring for the disposable loopback profile. The wrapping
+    // key lives in the parent test process and is never saved next to data.
+    bool testKeyring(bool write){
+        QScopedValueRollback<QString> p(profile,QString("test/keyring"));
+        QScopedValueRollback<Obj> a(account,Obj{{"tenant","test"},{"actor","keyring"}});
+        QScopedValueRollback<QByteArray> k(journalKey,QByteArray::fromHex(qgetenv("BM_TEST_WRAPPING_KEY")));
+        const auto file="vault-"+cacheId+".bm";
+        if(write){
+            auto login=QJsonDocument::fromJson(loadSession()).object();
+            return !login.isEmpty() && login.contains("proof") &&
+                saveRequest(file,{{"tenant","test"},{"actor","keyring"},{"id",cacheId},{"input",login}});
+        }
+        auto login=readRequest(file)["input"].toObject();
+        return !login.isEmpty() && saveSession(QJsonDocument(login).toJson(QJsonDocument::Compact));
     }
     void startHarness(){
         auto *timer=new QTimer(this);
@@ -98,12 +120,38 @@
             switch(stage++){
             case 0:
                 {
+                    if(qEnvironmentVariableIsSet("BM_TEST_COLD_OFFLINE")){
+                        ok=testKeyring(false);
+                        if(ok)resumeLogin();
+                        stage=563;break;
+                    }
+                    auto now=QDateTime::currentDateTimeUtc();
+                    auto later=now.addDays(1),early=now.addSecs(60);
+                    if(offlineLimit(now,later,{})!=now.addSecs(43200) ||
+                       offlineLimit(now,early,{})!=early ||
+                       offlineLimit(now,later,early.toString(Qt::ISODateWithMs))!=early ||
+                       offlineLimit(now,later,"broken").isValid()){ok=false;break;}
+                    Arr bins{Obj{{"id","lot"},{"product_id","weight"},{"quantity",1.5},
+                        {"bins",Arr{Obj{{"location","Z"},{"quantity",1.0}}}}}};
+                    Obj move{{"product_id","weight"},{"lot","lot"},{"location","A"},{"quantity",0.5}};
+                    ok=adjustBins(bins,move)&&!adjustBins(bins,move)&&bins.at(0)["bins"][0]["location"]=="Z";
+                    move["from"]="Z";move["quantity"]=0.375;
+                    ok=ok&&adjustBins(bins,move)&&bins.at(0)["bins"][0]["quantity"]==0.625&&
+                        bins.at(0)["bins"][1]["quantity"]==0.875;
+                    if(!ok)break;
                     for(QString input:{"=1+1","\t+1","\r\n@item"," -1+1","\u200B=1","\uFEFF+1","　＝1"}){
                         if(csvCell(input)!="\"'"+input+"\""){ok=false;break;}
                     }
                     if(!ok || csvCell("-12.30")!="\"-12.30\"" || csvCell("A,\"B\"")!="\"A,\"\"B\"\"\""){
                         ok=false;break;
                     }
+                    const QDate lastDay(2026,12,31);
+                    if(!expiryLabel("2026-12-31",lastDay).contains("Expiring soon") ||
+                       !expiryLabel("2026-12-31",lastDay.addDays(1)).contains("EXPIRED") ||
+                       !expiryLabel("2027-01-07",lastDay).contains("Expiring soon") ||
+                       !expiryLabel("2027-01-08",lastDay).contains("Expires") ||
+                       !expiryLabel("invalid",lastDay).contains("Check expiry") ||
+                       !expiryLabel({},lastDay).isEmpty()){ok=false;break;}
                     const auto original=data;
                     data={{"syncedAt","2026-12-31T18:29:59.999Z"}};
                     ok=reportEnd()==QDate(2026,12,31);
@@ -149,7 +197,8 @@
                 entry("Authenticator or recovery code (if enabled)",qEnvironmentVariable("BM_TEST_FACTOR"));
                 scroll->widget()->findChild<QCheckBox*>()->setChecked(true);
                 ok=click("Accept and continue")||click("Sign in");
-                stage=qEnvironmentVariableIsSet("BM_TEST_RESUME")?41:100;
+                stage=qEnvironmentVariableIsSet("BM_TEST_PACK_RESUME")?561:
+                    qEnvironmentVariableIsSet("BM_TEST_RESUME")?41:100;
                 break;
             case 100:
             case 101:
@@ -209,6 +258,28 @@
                     auto *confirm=scroll->widget()->findChild<QCheckBox*>();
                     ok=disconnected&&confirm;
                     if(ok){
+                        // Quote 1.25 kg with a 10% discount and 5% tax. No electronic
+                        // payment may create a journal entry while disconnected.
+                        auto before=data;
+                        auto sku=data.value("products")[0].toObject();
+                        sku["price"]=10000;sku["tax"]=500;sku["unit"]="kg";sku["stock"]=3.5;sku["availableToday"]=3.5;
+                        sku["stockDay"]=stockDate().toString(Qt::ISODate);sku["promo"]=Obj{};
+                        data["products"]=Arr{sku};
+                        auto tenant=data.value("tenant").toObject();
+                        tenant["brand"]=Obj{{"couponCode","SAVE"},{"couponPercent",10}};
+                        data["tenant"]=tenant;
+                        Arr lines{Obj{{"product_id",sku["id"]},{"qty",1.25}}};
+                        auto quote=localQuote(lines,"save");
+                        if(quote["subtotal"]!=12500||quote["discount"]!=1250||quote["tax"]!=563||quote["total"]!=11813){
+                            qWarning()<<"weighed quote failed";ok=false;break;
+                        }
+                        for(QString method:{"Card","UPI"}){
+                            submitSale(Obj{{"items",lines},{"coupon","SAVE"},{"payments",Arr{Obj{{"method",method},{"amount",11813}}}}},uuid(),quote);
+                            if(!message->text().contains("cash only")||!pendingSales().isEmpty()){ok=false;break;}
+                        }
+                        if(!ok)break;
+                        data=before;
+                        qInfo()<<"Offline quote and electronic tender blocks passed";
                         confirm->setChecked(true);
                         ok=click("Complete sale")&&cart.isEmpty()&&pendingSales().size()==1&&click("Pending receipts")&&
                             preview("Preview pending receipt","pending-receipt","PENDING CONFIRMATION");
@@ -226,6 +297,24 @@
                         bytes.close();
                         if(!ok)break;
                         auto sale=readRequest(file);
+                        const auto id=text(sale,"id");
+                        if(text(sale.value("localReceipt").toObject(),"reference")!="LOCAL-"+id.left(8).toUpper()){ok=false;break;}
+                        auto beforeKey=journalKey;
+                        journalKey.clear();
+                        ok=readRequest(file).isEmpty();journalKey=beforeKey;
+                        auto priorProfile=profile;
+                        profile+="/different-actor";
+                        ok=ok&&pendingSales().isEmpty();profile=priorProfile;
+                        if(!ok||readRequest(file)!=sale){ok=false;break;}
+                        // Exercise migration using a synthetic copy, keeping the real queued sale intact.
+                        auto legacy="legacy-"+id+".json";
+                        QFile old(outbox().filePath(legacy));
+                        if(!old.open(QFile::WriteOnly)||old.write(QJsonDocument(sale).toJson())<1){ok=false;break;}
+                        old.close();
+                        if(readRequest(legacy)!=sale||!old.open(QFile::ReadOnly)||old.read(4)!="BM01"){ok=false;break;}
+                        old.close();
+                        if(!old.remove()||!inspectReports(click,entry)){ok=false;break;}
+                        qInfo()<<"Local receipt reference, missing key, profile isolation, legacy encryption and pending report notices passed";
                         auto product=data.value("products")[0];
                         // The journal reserves stock, even without a response.
                         ok=!sale.isEmpty() && localQuote(Arr{Obj{{"product_id",product["id"]},
@@ -317,9 +406,34 @@
             case 52:ok=click("View bill")&&preview("Preview invoice","saved-invoice","25.50")&&click("Save PDF");break;
             case 53:
                 ok=QDir().entryList({"Lenlu-*.pdf"}).size()==2&&click("Back");break;
-            case 54:
+            case 54:{
+                QFile probe("cache-rows");
+                if(!probe.open(QFile::WriteOnly)){ok=false;break;}probe.close();
+                showPage("bills");stage=541;break;
+            }
+            case 541:{
+                if(cachedBills.size()!=50||cachedBills.first()["reference"]!="Probe-0"||cachedBills.last()["reference"]!="Probe-49"){
+                    qWarning()<<"50 entry limit failed"<<cachedBills.size();ok=false;break;}
+                for(QJsonValue row:cachedBills)if(row.toObject().contains("token")||row["document"].toObject().contains("payment"))ok=false;
+                if(!ok)break;
+                QFile probe("cache-bytes");
+                if(!probe.open(QFile::WriteOnly)){ok=false;break;}probe.close();
+                showPage("bills");stage=542;break;
+            }
+            case 542:{
+                if(cachedBills.size()!=5){qWarning()<<"512KiB cap failed"<<cachedBills.size();ok=false;break;}
+                QFile::remove("cache-rows");QFile::remove("cache-bytes");qInfo()<<"Bill cache limits and sensitive field removal passed";
+                showPage("bills");stage=543;break;
+            }
+            case 543:
+                ok=cachedBills.size()==1&&click("Customers")&&click("Add customer")&&entry("Name","Cedar rewards")
+                    &&entry("Mobile number","+919876123456")&&entry("Email","loyalty@example.invalid")&&click("Add customer");
+                break;
+            case 544:{
+                stage=55;
                 ok=click("Orders")&&click("New order")&&entry("Customer","Cedar")&&
                     entry("Delivery address","North")&&click("New order");break;
+            }
             case 55:{
                 auto order=data.value("orders")[0];
                 QString sku;
@@ -328,17 +442,61 @@
                     entry("Order tracking number",order["tracking"].toString())&&entry("Product barcode or SKU",sku)&&
                     click("Verify and pack one item");break;
             }
-            case 56:
-                ok=message->text().contains("Packing unconfirmed")&&!packingRequest.isEmpty();
+            case 56:{
+                ok=message->text().contains("Packing unconfirmed")&&!packingRequest.isEmpty()&&
+                    pendingPacks().size()==1&&readRequest(packFile())==packingRequest;
                 if(ok){
                     showPage("pack");
                     ok=entry("Order tracking number","wrong-order")&&entry("Product barcode or SKU","wrong-item")
                         &&click("Verify and pack one item");
                 }
+                stage=560;break;
+            }
+            case 560:
+                ok=message->text().contains("Packing unconfirmed")&&readRequest(packFile())==packingRequest;
+                if(ok){rememberWorkspace();ok=testKeyring(true);settings.sync();}
+                if(ok){timer->stop();qInfo()<<"PACK_RESTART_READY";return;}
+                break;
+            case 563:{
+                bool hasCustomer=false,used=false;
+                for(QJsonValue row:data["customers"].toArray())hasCustomer|=row["name"]=="Cedar rewards";
+                for(const auto &rows:passLists)for(QJsonValue pass:rows)used|=pass["used_at"].isString();
+                ok=disconnected&&page=="home"&&hasCustomer&&used&&resources.contains("google")&&
+                    screens().contains("checkin")&&screens().contains("bills")&&screens().contains("pack")&&
+                    cachedBills.size()==1&&cachedBills.first()["version"]==2&&
+                    cachedBills.first()["document"]["notes"]=="Collect at counter"&&pendingPacks().size()==1;
+                if(!ok){qWarning()<<"Offline recovery"<<disconnected<<hasCustomer<<used<<cachedBills.size()<<resources.keys();break;}
+                showPage("bills");
+                ok=click("New bill")&&entry("Customer","Offline customer")&&entry("Description","Offline line")&&
+                    entry("Unit price (₹)","7.00")&&entry("Quantity","1")&&entry("Tax (%)","0")&&
+                    entry("Discount (%)","0")&&click("Save bill")&&pendingEdits().size()==1;
+                if(ok){
+                    const auto edit=readRequest(pendingEdits().first());
+                    ok=edit["path"]=="/studio/bills"&&edit["input"]["document"]["customer"]=="Offline customer";
+                }
+                if(ok){qInfo()<<"Offline restart restored edited invoice, customers, used passes and modules, and queued a manual bill";
+                    QCoreApplication::exit(43);return;}
+                break;
+            }
+            case 561:{
+                ok=page=="home"&&pendingPacks().size()==1&&pendingEdits().isEmpty();
+                if(!ok)break;
+                auto key=journalKey;
+                journalKey.clear();
+                ok=!restorePacking()&&pendingPacks().size()==1;
+                journalKey=key;
+                if(!ok)break;
+                showPage("pack");
+                ok=!packingRequest.isEmpty()&&readRequest(packFile())==packingRequest&&click("Verify and pack one item");
+                break;
+            }
+            case 562:
+                ok=message->text().contains("Packing unconfirmed")&&pendingPacks().size()==1&&
+                    click("Verify and pack one item");
                 stage=70;break;
             case 70:
                 stage=57;
-                ok=message->text().contains("Item packed")&&click("Events")&&click("Create private event")&&
+                ok=pendingPacks().isEmpty()&&message->text().contains("Item packed")&&click("Events")&&click("Create private event")&&
                     entry("Event name","Native event")&&entry("Venue","New hall")&&entry("Capacity","8")&&
                     entry("People per pass","2")&&click("Add question")&&entry("Question","Team")&&
                     click("Create private event");break;
@@ -364,8 +522,7 @@
             case 62:
                 ok=QDir().entryList({"Lenlu-*-shipping-*.pdf"}).size()==1&&click("Back")&&click("Inventory")
                     &&click("Label")&&click("Save QR code")&&QDir().entryList({"Lenlu-*-qr-*.png"}).size()==1
-                    &&click("Back")&&click("Customers")&&click("Add customer")&&entry("Name","Cedar rewards")
-                    &&entry("Mobile number","+919876123456")&&entry("Email","loyalty@example.invalid")&&click("Add customer");break;
+                    &&click("Back")&&click("Customers");break;
             case 63:{
                 auto *people=section->findChild<QListWidget*>();
                 if(!people){ok=false;break;}

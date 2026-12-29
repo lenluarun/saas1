@@ -46,6 +46,40 @@ int main(int argc,char **argv) {
     meta["platform"]=platform;
     meta["version"]="1.0.4";
     CHECK(!parse().size);
+    for(const auto &bad:{"1.0.6-rc1","01.0.6","1.0.6+dev","1.0.10","1.0","v1.0.6"}){
+        meta["version"]=bad;
+        CHECK(!parse().size);
+    }
+    meta["version"]="10.0.0";
+    meta["channel"]="preview";
+    CHECK(!parse().size);
+    meta["channel"]="stable";
+    for(const auto &field:{"draft","prerelease"}){
+        meta[field]=true;
+        CHECK(!parse().size);
+        meta[field]=false;
+    }
+    const auto newer=parse();
+    CHECK(newer.size==bytes.size());
+    CHECK(!package(QJsonDocument(meta).toJson()+QByteArray(8192,' ')).size);
+    QString info,question;
+    bool consent=false;
+    auto offer=[&](Package offered,QString installed,bool manual=true){
+        info.clear();question.clear();
+        return offerUpdate(offered,installed,manual,[&](QString s){info=s;},
+            [&](QString s){question=s;return consent;});
+    };
+    CHECK(!offer({},"1.0.5") && info.contains("connection") && question.isEmpty());
+    CHECK(!offer({},"1.0.5",false) && info.isEmpty() && question.isEmpty());
+    CHECK(!offer(p,"1.0.5") && info.contains("1.0.5 is up to date") && question.isEmpty());
+    CHECK(!offer(p,"1.1.0",false) && info.isEmpty() && question.isEmpty());
+    CHECK(!offer(newer,"9.9.9",false) && question.contains("9.9.9") && question.contains("10.0.0"));
+    consent=true;
+    CHECK(offer(newer,"9.9.9") && info.isEmpty() && !question.isEmpty());
+    CHECK(!offer(p,"1.0.6") && question.isEmpty());
+    const auto req=request("update/"+newer.version);
+    CHECK(req.url().toString()=="https://ogd.lenlu.me/api/install/bm/"+platform+"/update/10.0.0");
+    CHECK(req.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt()==QNetworkRequest::ManualRedirectPolicy);
     {
         Download good(p,dest,nullptr);
         CHECK(good.open() && good.append(bytes.left(3)) && good.append(bytes.mid(3)) && good.commit());

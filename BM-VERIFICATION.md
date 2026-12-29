@@ -1,8 +1,14 @@
+# Lenlu BM 1.0.5 verification, 29 December 2026
+
+See [the current checklist](native/TODO.md) for exact jobs and archive hashes from the [native](https://github.com/lenluarun/saas1/actions/runs/52476518122) and [desktop](https://github.com/lenluarun/saas1/actions/runs/52476518125) inspections of `3d3fe842dfe01be4b3d7d60ac01b8b3a395e6a53`. The controlled full-frame comparison matched 20 views with a separate Quotations recheck. Default browser painting differed on three badge pixels in two previous runs. The candidate is unsigned and distribution remains blocked.
+
+The public staff page is reachable. A fresh live login on a licensed Windows machine is still required. Private Sheets returned HTTP 409 with `BM_SETUP_REQUIRED`. Preserve device keys, pending records and existing installations. No preview or release was published by these checks.
+
 # Lenlu BM 1.0.5 verification, 28 December 2026
 
 ## Windows website workspace and Private Sheets
 
-The [latest desktop run](https://github.com/lenluarun/saas1/actions/runs/52250458162) used `bcfd4ae`. Its source tree matches [7e46b0b on main](https://github.com/lenluarun/saas1/commit/7e46b0bde18fadef609bc5d10733bced54047041). These inspection packages predate the private receipt changes on this review branch.
+The [earlier desktop run](https://github.com/lenluarun/saas1/actions/runs/52250458162) used `bcfd4ae`. Its source tree matches [7e46b0b on main](https://github.com/lenluarun/saas1/commit/7e46b0bde18fadef609bc5d10733bced54047041). These inspection packages predate the private receipt changes on this review branch.
 
 - [x] **Lenlu BM** opens [Staff sign-in](https://bm.lenlu.me/staff) on this Windows build. Checked the live staff page, health and mode endpoints. All returned 200. An anonymous data request returned 401. An empty login returned 400 without a session cookie.
 - [x] **Lenlu BM (Private Sheets)** uses its own directory. Its empty login returned 409 with `BM_SETUP_REQUIRED`. OGD activation checks the installation license. Website sessions and private workspace sessions are separate.

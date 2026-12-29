@@ -35,6 +35,11 @@ Object.assign(process.env, {
 });
 const dir = await mkdtemp(join(tmpdir(), "bm-windows-"));
 const results = [];
+// Match the paint policy of both test processes. Independently reused tiles
+// can round antialiased borders differently, even on the same Edge version.
+// These switches do not change installed browser settings or application CSS.
+const paintArgs = ["--disable-partial-raster", "--disable-partial-swap"];
+let quotationsRepeated = false;
 let client, server, browser, executable;
 
 async function settle(page) {
@@ -56,7 +61,19 @@ async function settle(page) {
     ]);
   });
 }
-async function compare(name, page, reference) {
+// Use the same compositor capture on both sides. Playwright's screenshot
+// helper otherwise changes animation and caret styles in the reference only.
+async function capturePair(name, page, edge) {
+  const method = "Page.captureScreenshot";
+  const options = { format: "png", fromSurface: true };
+  const shots = await Promise.all([page.command(method, options), edge.send(method, options)]);
+  return Promise.all(shots.map(async ({data}, i) => {
+    const image = Buffer.from(data, "base64");
+    await writeFile("comparisons/" + name + (i ? "-website.png" : "-windows.png"), image);
+    return PNG.sync.read(image);
+  }));
+}
+async function compare(name, page, reference, edge) {
   stage = "measure " + name;
   await Promise.all([page, reference].map(settle));
   const layout = p => p.evaluate(() => {
@@ -74,10 +91,16 @@ async function compare(name, page, reference) {
   // Both renderers should be active at capture time. Background windows
   // use different system colors for native scrollbar arrows on Windows.
   const focus = await Promise.all([page, reference].map(p => p.evaluate(() => document.hasFocus())));
-  const left = await page.screenshot({ path: "comparisons/" + name + "-windows.png" });
-  const right = await reference.screenshot({ path: "comparisons/" + name + "-website.png",
-    animations: "disabled", caret: "hide", scale: "css" });
-  const win = PNG.sync.read(left), site = PNG.sync.read(right);
+  const [win, site] = await capturePair(name, page, edge);
+  // Exercise the publisher badge corner again after the next paint. Both
+  // full-viewport comparisons must be exact. Never mask or retry a mismatch.
+  if (name === "billing-quotations") {
+    await Promise.all([page, reference].map(settle));
+    const [appAgain, siteAgain] = await capturePair(name + "-repeat", page, edge);
+    quotationsRepeated = appAgain.width === siteAgain.width && appAgain.height === siteAgain.height &&
+      appAgain.data.equals(siteAgain.data);
+    console.log("Repeated Quotations identical", quotationsRepeated);
+  }
   assert.equal(win.width, site.width);
   assert.equal(win.height, site.height);
   let changed = 0, maxDelta = 0, deltaSum = 0;
@@ -131,12 +154,13 @@ try {
   });
   executable = spawn(resolve("build/web-test.exe"), [String(port), dir], {
     stdio: ["pipe", "pipe", "inherit"],
+    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: paintArgs.join(" ") },
   });
   stage = "connect to WebView2";
   const page = windowsView(executable, baseURL);
   await page.ready("/staff");
   stage = "start Edge";
-  browser = await chromium.launch({ channel: "msedge", headless: false });
+  browser = await chromium.launch({ channel: "msedge", headless: false, args: paintArgs });
   const web = await browser.newPage({ baseURL });
   console.log("Edge / WebView2 versions", browser.version(), await page.evaluate(() => navigator.userAgent));
   const edge = await web.context().newCDPSession(web);
@@ -150,7 +174,7 @@ try {
   await page.until(() => page.evaluate(() => document.querySelector("h1")?.textContent === "Staff sign-in"), "staff heading");
   for (const width of [390, 768, 1250]) {
     for (const p of [page, web]) await p.setViewportSize({ width, height: 800 });
-    await compare("staff-" + width, page, web);
+    await compare("staff-" + width, page, web, edge);
   }
   await page.click(submit);
   assert.ok(await page.evaluate(() => document.querySelector("input[name=email]").validity.valueMissing));
@@ -159,12 +183,12 @@ try {
   await page.wait(".bm-security input[name=email]");
   await web.goto("/forgot");
   await web.locator(".bm-security input[name=email]").waitFor();
-  await compare("forgot-password", page, web);
+  await compare("forgot-password", page, web, edge);
   for (const p of [page, web]) await p.goto(baseURL + "/owner");
   await page.wait("main.login input[name=password]:enabled");
   await web.locator("main.login input[name=password]:enabled").waitFor();
   assert.equal(await page.evaluate(() => document.querySelector("h1").textContent), "Owner sign-in");
-  await compare("platform-sign-in", page, web);
+  await compare("platform-sign-in", page, web, edge);
   await page.goto(baseURL + "/staff");
   await page.wait(submit);
   console.log("Staff validation and password recovery navigation passed");
@@ -212,7 +236,7 @@ try {
       assert.equal(await p.evaluate(() => location.pathname + location.hash), path);
     }
     await web.mouse.move(2, 2);
-    await compare(path.slice(1).replace(/[/#]/g, "-"), page, web);
+    await compare(path.slice(1).replace(/[/#]/g, "-"), page, web, edge);
     if (path === "/workspace/bills") {
       for (const name of ["Quotations", "Statements", "Expenses", "Cashbook"]) {
         for (const p of [page, web]) {
@@ -228,7 +252,7 @@ try {
             document.querySelector('.ledger-tabs [aria-current="page"]')?.textContent), name);
           assert.equal(await p.evaluate(() => !!document.querySelector(".ledger [role=alert]")), false);
         }
-        await compare("billing-" + name.toLowerCase(), page, web);
+        await compare("billing-" + name.toLowerCase(), page, web, edge);
       }
     }
     if (path === "/pos") {
@@ -248,7 +272,7 @@ try {
         await p.setViewportSize({ width: 1250, height: 900 });
         await p.evaluate(() => document.querySelector("button.theme").click());
       }
-      await compare("pos-dark", page, web);
+      await compare("pos-dark", page, web, edge);
       for (const p of [page, web]) {
         assert.equal(await p.evaluate(() => document.documentElement.dataset.theme), "dark");
         await p.evaluate(() => document.querySelector("button.theme").click());
@@ -337,6 +361,7 @@ try {
   assert.equal(await page.evaluate(async () => (await fetch("/api/data")).status), 401);
   console.log("Website two-factor enrollment, Windows challenge, authenticator sign-in and sign-out passed");
   assert.deepEqual(errors, []);
+  assert.ok(quotationsRepeated, "The repeated Quotations capture differs");
   assert.ok(results.every(r => r.changedPixels === 0), "Pixels differ. Review the comparison artifact.");
   assert.ok(results.every(r => r.sameLayout), "Control bounds or styles differ. Review the comparison artifact.");
 } finally {
