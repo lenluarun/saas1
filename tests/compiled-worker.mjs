@@ -311,7 +311,7 @@ try {
     2,
   );
   assert.deepEqual(await inspect(),{checked:6,missing:0,ownerless:0});
-  await db.collection("tenants").insertOne({...tenant,id:"awaiting-owner",status:"active"});
+  await db.collection("tenants").insertOne({id:"awaiting-owner",name:"Pending assignment",status:"active"});
   assert.deepEqual(await inspect(),{checked:6,missing:0,ownerless:1});
   const inspection = await worker.queue("lenlu-bm-jobs", [
     {id:randomUUID(),timestamp:new Date(),attempts:1,
