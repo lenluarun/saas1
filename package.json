@@ -18,6 +18,7 @@
     "edge:build": "cf build",
     "edge:check": "cf deploy --prebuilt --dry-run",
     "test:worker": "node tests/compiled-worker.mjs",
+    "test:pricing": "node tests/production-pricing.mjs",
     "test:browser": "tsx tests/browser.ts && tsx tests/platform-browser.ts"
   },
   "dependencies": {

@@ -1,6 +1,6 @@
 # Custom feature pricing
 
-The public [calculator](https://bm.lenlu.me/pricing/custom) opens from **Get custom pricing** on the home page. Visitors can request a quote even before you publish any prices.
+The public [calculator](https://bm.lenlu.me/#custom-pricing) opens from **Get custom pricing** on the home page. Visitors can request a quote even before you publish any prices.
 
 ## Publish your rates
 
@@ -18,3 +18,7 @@ The monthly amount includes the base fee, selected features, any extra units abo
 The server calculates the estimate from the published rates. [Owner enquiries](https://bm.lenlu.me/owner/notifications) show the selected features, quantities, breakdown, billing period and customer notes. With public rates paused, enquiries contain the requested configuration for individual review.
 
 Submitting a quote sends no payment and makes no subscription change. After confirming terms privately, use [All businesses](https://bm.lenlu.me/owner/businesses) to manage the agreed business contract and permissions. Standard plans remain under [Subscription plans](https://bm.lenlu.me/owner/subscriptions).
+
+## Verify public pricing
+
+Run `CHROME_PATH="$(which google-chrome)" npm run test:pricing` for the read-only live check. It checks the public rates, signed-out owner access, the calculator and five viewport widths. It never submits a quote. To exercise an isolated BM server, set `BM_PRICING_ORIGIN` to its loopback origin, such as `http://127.0.0.1:3000`. The standard browser tests use local fixtures.
