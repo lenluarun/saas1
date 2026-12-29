@@ -31,7 +31,7 @@ export type Rates = {
   discountBps: number;
   fees: Record<Service, number>;
   units: Record<Field, { price: number; included: number }>;
-  extras: {id:string; name:string; unit:string; price:number}[];
+  extras: {id:string; name:string; unit:string; price:number; included?:number}[];
 };
 export type Publication = { version: number; rates: Rates };
 export type RateState = {
@@ -85,7 +85,7 @@ export function calculate(rates: Rates, need: Need) {
     if (!extra || seen.has(item.id) || item.count<1 || (!extra.unit && item.count!==1))
       throw Error("Check the selected add-ons.");
     seen.add(item.id);
-    add(extra.unit ? extra.name+" ("+extra.unit+")" : extra.name, extra.price, item.count);
+    add(extra.unit ? extra.name+" ("+extra.unit+")" : extra.name, extra.price, item.count, extra.unit ? extra.included ?? 0 : 0);
   }
   const monthly = lines.reduce((sum,row)=>sum+row.total,0);
   if (!Number.isSafeInteger(monthly*12)) throw Error("Quantity exceeds the calculator limit.");

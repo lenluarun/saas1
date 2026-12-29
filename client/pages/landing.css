@@ -67,3 +67,9 @@
  .launch-calculator{padding:24px 14px}
  .launch-calculator .compact-total{margin:16px 0}
 }
+
+.launch-notice { padding:12px clamp(16px,4vw,64px); background:#181917; color:#fff; text-align:center; font-size:clamp(.875rem,1.2vw,1rem); line-height:1.45; overflow-wrap:anywhere; }
+.launch-notice a { color:inherit; text-decoration:underline; text-underline-offset:4px; }
+.launch-notice svg { vertical-align:middle; color:var(--brand-tone); }
+.launch-actions .launch-button { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+.launch-actions .launch-button svg { flex-shrink:0; }

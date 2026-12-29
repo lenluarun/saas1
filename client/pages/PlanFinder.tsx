@@ -153,7 +153,7 @@ export function PlanFinder({yearly,preview,suggested}:{yearly:boolean;preview?:R
                   if(e.target.checked)next[x.id]="1";else delete next[x.id];
                   add(next);
                 }}/>
-                {x.name} · {amount(x.price)}{x.unit?" / "+x.unit:""}
+                {x.name} · {x.unit && !!x.included ? x.included+" included · " : ""}{amount(x.price)}{x.unit?" / "+x.unit:""}
               </label>
               {x.unit && added[x.id]!=null && <input type="number" aria-label={x.name+" quantity"} required min={1} max={maxUnits}
                 step="1" value={added[x.id]} onChange={e=>add({...added,[x.id]:e.target.value})}/>}

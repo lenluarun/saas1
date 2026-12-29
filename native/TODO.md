@@ -4,10 +4,15 @@
 
 ## Current checks
 
+- [x] On 29 December all 21 deployed website assets matched the build of `145747b`. That update changed website and server source during verification. Use the new combined review run to assess parity.
+- [x] The [Windows test on 986aeea](https://github.com/lenluarun/saas1/actions/runs/52474932266/job/162335270606) reproduced the three antialiased pixels in both captures on Quotations. The lighter side reversed from the earlier run. Both test processes now request full frames with partial rasterization and partial swaps disabled. The default rendering discrepancy remains recorded. No changes were made to the production website styles or renderer settings.
+- [x] Ran all four account and installer checks against a locally compiled 1.0.5 Linux runtime from `986aeea` and a disposable profile. Verified interrupted delivery, repair, invalid replacements, retained update state, rollback after a failed swap and recovery from verified cache. The local archive digest was `44e3b282dbc343f669a2de8e29518167c07e58da6280ce430230b58b2e5f79d6`.
+- [x] Verified ownership boundaries, role and department changes, blocked owner edits, multiple session revocations, module removals, disabling through removal and the original seller on historical receipts. Presence tests cover login and activity. Attendance is outside the tested feature set.
+- [x] Reconciled one admission between competing gates and rejected transferred and cancelled credentials after review. A second scan could not admit the same guest. Packing after navigation replayed the saved operation and the original item. Retried dispatch and stock changes appeared once.
+
 - [x] On `336ad53` the [native run](https://github.com/lenluarun/saas1/actions/runs/52319906370) passed version, verification, Windows, Android and iOS. Preview and release were skipped. The [desktop push](https://github.com/lenluarun/saas1/actions/runs/52319906350) passed all four platforms. The website comparison matched all 20 views. Live login was skipped. The tree matches main `94ce2bc`.
 - [x] Examined the [second Windows run](https://github.com/lenluarun/saas1/actions/runs/52328032470/job/161839552363) on the same revision. On Quotations, three pixels at the upper right of the publisher badge differed by one color level. All control bounds and styles matched. Keep the zero-pixel requirement and recheck with the same capture method on both sides.
 - [x] Tested disconnected weighted pricing, discounts, tax rounding, blocked card and UPI payments, a local receipt reference, an unreadable journal without the key, profile isolation and migration of a synthetic legacy record. Opening a list of 55 bills kept the first 50. With 100,000-character notes it kept five. Tokens and payment details were absent from the cache.
-
 
 - [x] The staff page and website health returned HTTP 200. Protected data returned 401 without a session. The separate private directory still reports HTTP 409 with `BM_SETUP_REQUIRED`. The live release check stopped before authentication.
 - [x] Ran the website and platform browser suites and checked 64 routes at ten widths. All 21 production assets matched the local website build byte for byte.
@@ -45,7 +50,7 @@ Use the [continuation prompt](#continuation-prompt) with this checklist. Record 
 
 ## 1. Verify the current source
 
-Verified unsigned 1.0.5 packages from `336ad53`. The archived app binaries contained the production origin and excluded both simulator ports and the test launcher. The iOS app declared `me.lenlu.bm`, iPhone and iPad support and the camera purpose. The Android APK included 21 aligned ARM64 libraries.
+The following archive digests apply to `336ad53` only. The archived app binaries contained the production origin and excluded both simulator ports and the test launcher. The iOS app declared `me.lenlu.bm`, iPhone and iPad support and the camera purpose. The Android APK included 21 aligned ARM64 libraries.
 
 | Workflow artifact | GitHub archive SHA-256 |
 | --- | --- |
@@ -56,7 +61,6 @@ Verified unsigned 1.0.5 packages from `336ad53`. The archived app binaries conta
 | [native-ios](https://github.com/lenluarun/saas1/actions/runs/52319906370/artifacts/18059749906) | `b8d3a60d49fd75fa6fa5c81d6ff289b8de7f9370df5052ae2d4fbeb6a25048f5` |
 | [native-windows](https://github.com/lenluarun/saas1/actions/runs/52319906370/artifacts/18059349377) | `5c28f0512f578ebf00763069c67e8559ecb3b851321358185df1e56cd46b1bb2` |
 
-
 - [x] Passed local TypeScript checks, all 63 BM tests, browser checks, resource validation, the production Worker build, secret declaration validation, the compiled Worker tests with a separate control database and the deployment dry run.
 
 - [ ] Match the latest Actions run to the exact BM feature-branch SHA. Inspect version, verification, Windows, unsigned Android and iOS jobs. Confirm preview signing and publication were skipped. Record job links, failing steps and artifact digests. The old failed run is historical evidence only.
@@ -66,10 +70,11 @@ Verified unsigned 1.0.5 packages from `336ad53`. The archived app binaries conta
 
 ## 2. Offline work, staff and documents
 
-- [ ] Exercise cash checkout from a synchronized cache with quantities, weights, discounts, tax, local references and receipts. Prevent offline electronic-payment confirmation. Check saved and pending bills, invoice editing, stock reservations, manual bills, customers, authorized passes and package state after a forced restart.
+- [x] Exercised cached cash checkout, weights, discounts, tax, receipt references, electronic tender rejection, stock reservation and forced restart replay.
+- [ ] Test invoice edits, manual bills, customers, authorized passes and packages together after a forced offline restart.
 - [ ] Interrupt each write before and after server commit. Retry with the same operation ID after reconnect, expiry and reauthentication. Check for one sale, receipt, stock movement or admission, visible conflicts and retained encrypted pending records.
 - [ ] Test two staff devices competing for the last units, moving partial quantities, using unassigned stock and crossing midnight in India. Compare lot and bin history, expiry warnings and sellable stock with the server. Check that repeated moves never create negative or duplicate allocations.
-- [ ] Test owner-managed staff creation, edits, module, role and department changes, disabling, removal and session revocation. Confirm owner protections, denied self-elevation and cross-business access, historical invoices, stable seller identity and activity visibility. Review attendance only where supported.
+- [ ] Repeat the staff and activity checks with enrolled devices, including access removal while offline.
 - [ ] Verify private bill and receipt permissions for owner, manager, cashier, wrong department and another tenant. Check 58 mm, 80 mm and A4 layouts, local receipt recovery and real ESC/POS output. Review any remaining public QR or invoice links in private workspace mode.
 
 ## 3. Reports and storage limits
@@ -95,7 +100,7 @@ On 28 December, the first [verification run](https://github.com/lenluarun/saas1/
 - [ ] Review phone, tablet and desktop layouts in light and dark themes. Check sign-in, scrolling, sidebar, forms, inventory details, staff, add-ons, reports, offline status, camera size, touch targets and keyboard overlap.
 - [ ] On authorized disposable profiles, test protected session persistence across restart, process termination, account switching, logout, revocation, missing keys, corrupted cache, expired license, invalid TLS and network loss. Cover Windows DPAPI, Android Keystore and iOS Keychain. Enforce the shortest of the 12-hour offline limit, session expiry and license expiry.
 - [ ] After device testing is approved, verify continuous barcode and QR scanning at POS, lookup, product creation, receiving, shelves, batches, packing, receipts, loyalty and gate entry. Check rapid code changes, stationary repeats, removal and re-entry, rear camera preference, permission denial, background and resume, manual keyboard only, vibration and visual feedback. Record emulator and physical-device results separately.
-- [ ] Test gate review against a second scan, stale or transferred tickets, cancellation and competing offline admissions. Verify packing retries preserve the original item and operation after navigation or an app restart.
+- [ ] Verify packing retry after an actual device restart with a retained pending scan.
 
 ## 5. Owner approvals, packages and installer
 
@@ -104,7 +109,8 @@ The isolated owner tests covered the Express and Worker APIs, a signed-in Chromi
 - [x] Test the complete authenticated owner dashboard through Express and Worker routes with isolated synthetic accounts. Verify disabled and misconfigured directory handling, schema initialization, platform-owner checks, denied staff access and absence of credentials or pairing keys in responses.
 - [x] Exercise search, pending-only filtering, empty results and independent pagination beyond 40 businesses, requests and audit entries. Test concurrent approval and rejection, stale revisions, unavailable plans and the decision history.
 - [ ] Follow a real native request through owner review, approval, refresh, explicit package install, resource integrity checks, updated navigation and staff entitlements. Verify denial, removal, plan downgrade, suspension and renewal across two clients.
-- [ ] Check the full product menu, original branding and existing product flows using fixtures. Test missing, wrong-digest and interrupted downloads and recovery. Verify the correct CLI asset from the approved distribution channel only when available.
+- [x] Checked the product menu, branding, product flows, missing, wrong-digest and interrupted downloads with fixtures.
+- [ ] Verify the CLI asset from an approved stable distribution channel when available.
 
 ## 6. External dependencies and release gates
 

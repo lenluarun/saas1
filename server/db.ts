@@ -984,8 +984,13 @@ export class Query {
       },
     ]);
     const map = new Map(totals.map(({ _id, ...rest }) => [_id, rest]));
+    const counts = await this.aggregate("staff", {role:"owner"}, [
+      {$group:{_id:"$tenant_id",count:{$sum:1}}},
+    ]);
+    const owners = new Map(counts.map(row=>[row._id,row.count]));
     return (await this.find("tenants", {}, { name: 1 })).map((t) => ({
       ...t,
+      ownerCount: owners.get(t.id) || 0,
       transactions: 0,
       volume: 0,
       ...map.get(t.id),

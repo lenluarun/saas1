@@ -296,6 +296,10 @@ try {
     "release_mismatch",
   );
   assert.equal(await db.collection("maintenance_history").countDocuments(), 0);
+  assert.equal(await other.inspectBookingIndexes("different-release"),null);
+  const inspect=async()=>JSON.parse(JSON.stringify(await other.inspectBookingIndexes("local-release")));
+  assert.deepEqual(await inspect(),{checked:6,missing:6,ownerless:0});
+  assert.equal(await db.collection("maintenance_history").countDocuments(),0);
   const result = await upgrade("local-release");
   assert.equal(result.outcome, "ok");
   const upgraded = await db.collection("maintenance_history").findOne({});
@@ -306,7 +310,17 @@ try {
     ).length,
     2,
   );
-  console.log("Private, release-bound index upgrade passed");
+  assert.deepEqual(await inspect(),{checked:6,missing:0,ownerless:0});
+  await db.collection("tenants").insertOne({id:"awaiting-owner",name:"Pending assignment",status:"active"});
+  assert.deepEqual(await inspect(),{checked:6,missing:0,ownerless:1});
+  const inspection = await worker.queue("lenlu-bm-jobs", [
+    {id:randomUUID(),timestamp:new Date(),attempts:1,
+      body:{ type:"booking-indexes-check-v1", release:"local-release" }},
+  ]);
+  assert.equal(inspection.outcome,"ok");
+  assert.equal(await db.collection("maintenance_history").countDocuments(),1);
+  await db.collection("tenants").deleteOne({id:"awaiting-owner"});
+  console.log("Private, release-bound index upgrade and read-only inspection passed");
   await db.collection("products").insertMany([
     { tenant_id: id, id: "qa", name: "product", stock: 10 },
     { tenant_id: "other", name: "other" },
