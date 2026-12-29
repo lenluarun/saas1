@@ -36,6 +36,13 @@
             disconnected=cached;
             reportTestFolder=cached?"cached":"online";
             reportTab=1;showPage("receipts");
+            if(!pendingSales().isEmpty()){
+                reportTestFolder="pending-"+reportTestFolder;
+                bool excluded=false;
+                for(auto *label:scroll->widget()->findChildren<QLabel*>())
+                    excluded|=label->text().contains("1 local sales pending · Excluded from confirmed totals.");
+                if(!excluded){qWarning()<<"missing pending notice";return false;}
+            }
             bool sync=false,peak=false;
             for(auto *label:scroll->widget()->findChildren<QLabel*>()){
                 sync|=label->text().contains(cached?"Offline · Last sync ":"Last sync ");
@@ -209,6 +216,28 @@
                     auto *confirm=scroll->widget()->findChild<QCheckBox*>();
                     ok=disconnected&&confirm;
                     if(ok){
+                        // Quote 1.25 kg with a 10% discount and 5% tax. No electronic
+                        // payment may create a journal entry while disconnected.
+                        auto before=data;
+                        auto sku=data.value("products")[0].toObject();
+                        sku["price"]=10000;sku["tax"]=500;sku["unit"]="kg";sku["stock"]=3.5;sku["availableToday"]=3.5;
+                        sku["stockDay"]=stockDate().toString(Qt::ISODate);sku["promo"]=Obj{};
+                        data["products"]=Arr{sku};
+                        auto tenant=data.value("tenant").toObject();
+                        tenant["brand"]=Obj{{"couponCode","SAVE"},{"couponPercent",10}};
+                        data["tenant"]=tenant;
+                        Arr lines{Obj{{"product_id",sku["id"]},{"qty",1.25}}};
+                        auto quote=localQuote(lines,"save");
+                        if(quote["subtotal"]!=12500||quote["discount"]!=1250||quote["tax"]!=563||quote["total"]!=11813){
+                            qWarning()<<"weighed quote failed";ok=false;break;
+                        }
+                        for(QString method:{"Card","UPI"}){
+                            submitSale(Obj{{"items",lines},{"coupon","SAVE"},{"payments",Arr{Obj{{"method",method},{"amount",11813}}}}},uuid(),quote);
+                            if(!message->text().contains("cash only")||!pendingSales().isEmpty()){ok=false;break;}
+                        }
+                        if(!ok)break;
+                        data=before;
+                        qInfo()<<"Offline quote and electronic tender blocks passed";
                         confirm->setChecked(true);
                         ok=click("Complete sale")&&cart.isEmpty()&&pendingSales().size()==1&&click("Pending receipts")&&
                             preview("Preview pending receipt","pending-receipt","PENDING CONFIRMATION");
@@ -226,6 +255,24 @@
                         bytes.close();
                         if(!ok)break;
                         auto sale=readRequest(file);
+                        const auto id=text(sale,"id");
+                        if(text(sale.value("localReceipt").toObject(),"reference")!="LOCAL-"+id.left(8).toUpper()){ok=false;break;}
+                        auto beforeKey=journalKey;
+                        journalKey.clear();
+                        ok=readRequest(file).isEmpty();journalKey=beforeKey;
+                        auto priorProfile=profile;
+                        profile+="/different-actor";
+                        ok=ok&&pendingSales().isEmpty();profile=priorProfile;
+                        if(!ok||readRequest(file)!=sale){ok=false;break;}
+                        // Exercise migration using a synthetic copy, keeping the real queued sale intact.
+                        auto legacy="legacy-"+id+".json";
+                        QFile old(outbox().filePath(legacy));
+                        if(!old.open(QFile::WriteOnly)||old.write(QJsonDocument(sale).toJson())<1){ok=false;break;}
+                        old.close();
+                        if(readRequest(legacy)!=sale||!old.open(QFile::ReadOnly)||old.read(4)!="BM01"){ok=false;break;}
+                        old.close();
+                        if(!old.remove()||!inspectReports(click,entry)){ok=false;break;}
+                        qInfo()<<"Local receipt reference, missing key, profile isolation, legacy encryption and pending report notices passed";
                         auto product=data.value("products")[0];
                         // The journal reserves stock, even without a response.
                         ok=!sale.isEmpty() && localQuote(Arr{Obj{{"product_id",product["id"]},
@@ -317,9 +364,27 @@
             case 52:ok=click("View bill")&&preview("Preview invoice","saved-invoice","25.50")&&click("Save PDF");break;
             case 53:
                 ok=QDir().entryList({"Lenlu-*.pdf"}).size()==2&&click("Back");break;
-            case 54:
+            case 54:{
+                QFile probe("cache-rows");
+                if(!probe.open(QFile::WriteOnly)){ok=false;break;}probe.close();
+                showPage("bills");stage=541;break;
+            }
+            case 541:{
+                if(cachedBills.size()!=50||cachedBills.first()["reference"]!="Probe-0"||cachedBills.last()["reference"]!="Probe-49"){
+                    qWarning()<<"50 entry limit failed"<<cachedBills.size();ok=false;break;}
+                for(QJsonValue row:cachedBills)if(row.toObject().contains("token")||row["document"].toObject().contains("payment"))ok=false;
+                if(!ok)break;
+                QFile probe("cache-bytes");
+                if(!probe.open(QFile::WriteOnly)){ok=false;break;}probe.close();
+                showPage("bills");stage=542;break;
+            }
+            case 542:{
+                if(cachedBills.size()!=5){qWarning()<<"512KiB cap failed"<<cachedBills.size();ok=false;break;}
+                QFile::remove("cache-rows");QFile::remove("cache-bytes");qInfo()<<"Bill cache limits and sensitive field removal passed";
+                stage=55;
                 ok=click("Orders")&&click("New order")&&entry("Customer","Cedar")&&
                     entry("Delivery address","North")&&click("New order");break;
+            }
             case 55:{
                 auto order=data.value("orders")[0];
                 QString sku;

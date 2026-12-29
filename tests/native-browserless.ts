@@ -57,6 +57,14 @@ gateway.post("/api/action/pack", (req,res,next)=>{
   };
   next();
 });
+// Only the marked bill-cache stages use the bulk fixture. Normal invoice
+// creation, versioning and downloads still go through the server.
+gateway.get("/api/studio/bills",(req,res,next)=>{
+  if(!existsSync(resolve(cwd,"cache-rows")))return next();
+  const size=existsSync(resolve(cwd,"cache-bytes"))?100000:1;
+  res.json(Array.from({length:55},(_,i)=>({id:String(i),reference:"Probe-"+i,total:2550,token:"should-remove",
+    document:{customer:"Synthetic",payment:"remove",notes:"x".repeat(size)}})));
+});
 gateway.use(app);
 const server = gateway.listen(37127, "127.0.0.1");
 await once(server, "listening");

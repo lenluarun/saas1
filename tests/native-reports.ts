@@ -49,6 +49,8 @@ export function verifyReports(cwd:string){
     };
     const online = read("online");
     assert.equal(read("cached"),online,name+" changed offline");
+    for(const folder of ["pending-online","pending-cached"])
+      assert.equal(read(folder),online,name+" included a queued receipt");
     const {errors,data} = Papa.parse<string[]>(online,{skipEmptyLines:true});
     assert.deepEqual(errors,[]);
     return data.slice(1);

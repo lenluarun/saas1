@@ -1,8 +1,13 @@
 # Lenlu BM pending work
 
-**Checkpoint · 28 December 2026 · Candidate 1.0.5 · Verification only**
+**Checkpoint · 29 December 2026 · Candidate 1.0.5 · Verification only**
 
 ## Current checks
+
+- [x] On `336ad53` the [native run](https://github.com/lenluarun/saas1/actions/runs/52319906370) passed version, verification, Windows, Android and iOS. Preview and release were skipped. The [desktop push](https://github.com/lenluarun/saas1/actions/runs/52319906350) passed all four platforms. The website comparison matched all 20 views. Live login was skipped. The tree matches main `94ce2bc`.
+- [x] Examined the [second Windows run](https://github.com/lenluarun/saas1/actions/runs/52328032470/job/161839552363) on the same revision. On Quotations, three pixels at the upper right of the publisher badge differed by one color level. All control bounds and styles matched. Keep the zero-pixel requirement and recheck with the same capture method on both sides.
+- [x] Tested disconnected weighted pricing, discounts, tax rounding, blocked card and UPI payments, a local receipt reference, an unreadable journal without the key, profile isolation and migration of a synthetic legacy record. Opening a list of 55 bills kept the first 50. With 100,000-character notes it kept five. Tokens and payment details were absent from the cache.
+
 
 - [x] The staff page and website health returned HTTP 200. Protected data returned 401 without a session. The separate private directory still reports HTTP 409 with `BM_SETUP_REQUIRED`. The live release check stopped before authentication.
 - [x] Ran the website and platform browser suites and checked 64 routes at ten widths. All 21 production assets matched the local website build byte for byte.
@@ -11,12 +16,11 @@
 - [x] Tested an empty directory, enrollment, independent sign-in, a limited unpaired account and logout locally. Checked owner approval, package digests, staff revocation, downgrade, suspension and renewal with isolated accounts. Restarted the simulator and confirmed one receipt and shared stock after a retry.
 - [x] Checked device binding, offline grace, revocation, update metadata, interrupted downloads and integrity locally with the Qt licensing test. No live activation was used.
 
-
 ## Production checklist
 
 - [x] Checked the live native readiness endpoint on 26 December without sending login credentials. It returned HTTP 503. The app requires an active workspace directory. Website accounts and the simulator cannot substitute for it.
 - [x] Added an unsigned production build check and tested the readiness probe against healthy, unavailable, redirected, malformed, incompatible and offline responses. Rechecked the live failure. Verification builds do not sign or publish.
-- [ ] Verify the new commit's Windows runtime, Android ARM64 APK and iOS app against the production origin and version. Confirm unsigned status, application IDs, no test launcher or loopback service, complete runtime files and checksums. Match uploaded artifacts to this exact run.
+- [x] Verified `336ad53` Windows runtime, Android ARM64 APK and iOS app against the production origin and version. Confirmed unsigned status, application IDs, absence of test launcher or loopback service, runtime files and checksums. Matched uploaded artifacts to this exact run.
 - [ ] Recheck the live handshake with `node native/release-ready.mjs`. Resolve the directory outage only with new authorization. Require HTTP 200, Sheets storage and schema 1. Then verify authorized owner and staff sign-in, sign-out, scope, expiry, offline restore and revocation.
 - [ ] Verify actual private spreadsheet pairing and reconciliation when authorized. Keep the website unchanged. Check live readback, network interruption, retries and recovery with two devices before a production rollout.
 - [ ] Check each document format against its PDF or actual printer output, including custom fields, QR placement, discounts, coupons, taxes, long and multilingual descriptions, credits, split tender and page breaks. Verify stale drafts, queued bills, old pending records and offline cache eviction.
@@ -41,11 +45,23 @@ Use the [continuation prompt](#continuation-prompt) with this checklist. Record 
 
 ## 1. Verify the current source
 
+Verified unsigned 1.0.5 packages from `336ad53`. The archived app binaries contained the production origin and excluded both simulator ports and the test launcher. The iOS app declared `me.lenlu.bm`, iPhone and iPad support and the camera purpose. The Android APK included 21 aligned ARM64 libraries.
+
+| Workflow artifact | GitHub archive SHA-256 |
+| --- | --- |
+| [bm-desktop-win](https://github.com/lenluarun/saas1/actions/runs/52319906350/artifacts/18059034120) | `ef2c611ec3b105472d415456e825a555390a6fceb1ed1e629abc9bec2961938f` |
+| [bm-windows-comparison](https://github.com/lenluarun/saas1/actions/runs/52319906350/artifacts/18060003502) | `554ed7882d96e95a337b99679cc824addac8ac92f5bad1d43410859696a7e9a5` |
+| [bm-windows-signing-input](https://github.com/lenluarun/saas1/actions/runs/52319906350/artifacts/18061580573) | `f5caf7d38d035addd16120d956f07c5214e223f5606fdeeee06a5d711dcc834d` |
+| [native-android](https://github.com/lenluarun/saas1/actions/runs/52319906370/artifacts/18059937753) | `a348f96b68c11566808c80fe74051b39e77864e7b1ac4e667045f3af57a1c891` |
+| [native-ios](https://github.com/lenluarun/saas1/actions/runs/52319906370/artifacts/18059749906) | `b8d3a60d49fd75fa6fa5c81d6ff289b8de7f9370df5052ae2d4fbeb6a25048f5` |
+| [native-windows](https://github.com/lenluarun/saas1/actions/runs/52319906370/artifacts/18059349377) | `5c28f0512f578ebf00763069c67e8559ecb3b851321358185df1e56cd46b1bb2` |
+
+
 - [x] Passed local TypeScript checks, all 63 BM tests, browser checks, resource validation, the production Worker build, secret declaration validation, the compiled Worker tests with a separate control database and the deployment dry run.
 
 - [ ] Match the latest Actions run to the exact BM feature-branch SHA. Inspect version, verification, Windows, unsigned Android and iOS jobs. Confirm preview signing and publication were skipped. Record job links, failing steps and artifact digests. The old failed run is historical evidence only.
 - [ ] Reproduce any new failure locally. Rerun the affected suite and a full regression on the candidate revision, including website behavior, native UI, setup resources and the compiled Worker with a separate control database.
-- [ ] Compare compiled artifacts to their source revision and build flags. Inspect the fresh iOS archive, its bundle ID, privacy declarations and staging endpoint. The previous iOS download originated at `1f00a98`.
+- [x] Compared the compiled artifacts from `336ad53` to the workflow revision and production flags, including the fresh iOS archive, bundle ID, privacy declaration and service endpoint.
 - [x] Review the current readiness and manifest checks. Reject incompatible servers before credentials are submitted. Preserve role, tenant, operator, package and Sheets storage checks.
 
 ## 2. Offline work, staff and documents
@@ -66,7 +82,7 @@ On 28 December, the first [verification run](https://github.com/lenluarun/saas1/
 - [ ] Confirm comparable memory use and latency in the target Worker environment. Local Node measurements exclude network and Google service time.
 
 - [x] Reconcile reports and CSVs against a multi-day fixture with multiple sellers, split payments, discounts, taxes, partial and full refunds, exchanges, unsettled balances and duplicate retries. Check gross, net, average, units, payment totals and Z-report cash variance.
-- [ ] Confirm that a queued sale stays out of all confirmed totals and is counted once on reconnect. Verify the pending notice with actual queued data.
+- [x] Compared all six CSVs with and without a real pending receipt in the isolated Qt harness. The pending notice appeared and exports remained unchanged. After a forced restart, the queued sale reached the server once.
 - [x] Add bounded history queries or pagination where older bills or late credits fall outside the snapshot. Verify role-based report access, export safety and parity between cached and online reports.
 - [ ] Test every supported operation through the Sheets adapter, including orders, packing, returns, tickets, loyalty, manual billing and inventory. Review Mingo query and aggregation behavior in the Worker, permitted inputs, memory and latency. Keep queries server-defined.
 - [x] Stress the snapshot limits, concurrent revisions, interrupted writes, recovery, retries and corruption handling. Measure when incremental storage or a smaller snapshot is required. Keep business records out of website and control databases.

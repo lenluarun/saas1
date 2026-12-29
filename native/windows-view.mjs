@@ -1,6 +1,5 @@
 import { createInterface } from "node:readline";
 import { once } from "node:events";
-import { writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 
 // Use the WebView2 SDK in the test process. All responses travel over the
@@ -67,12 +66,6 @@ export function windowsView(child, origin) {
     },
     async setViewportSize({ width, height }) {
       await command("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
-    },
-    async screenshot({ path }) {
-      const shot = await command("Page.captureScreenshot", { format: "png", fromSurface: true });
-      const data = Buffer.from(shot.data, "base64");
-      await writeFile(path, data);
-      return data;
     },
   };
 }
