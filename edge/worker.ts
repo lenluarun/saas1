@@ -12,30 +12,6 @@ import { dispatchJobs } from "../server/integrations";
 import { billMaintenance } from "../server/digital";
 
 import type { eventMetadata } from "../shared/eventPage";
-// Temporary, private owner-directory reconciliation. Only a pinned recipient
-// can open the result. A caller cannot choose the key, query or output fields.
-const directoryJob = "owner-directory-check-739f0e9d-e31f-42f7-804c-cdc4671f645f";
-const directoryDeadline = Date.parse("2026-12-29T17:30:00Z");
-const recipient = {"kty":"RSA","key_ops":["encrypt"],"alg":"RSA-OAEP-256","ext":true,"n":"uyleHWXta10NdFZ1BExNpLOR6xYBq-SV08D7uaE0sMZcIt76ExCpiWFm5hWCGA4dMoCMMik6GWeLFaaun_JVw_LkBPl6ACCjfL4_mPQ-gXVM4nFQ_Y9L_iVTf9FgCnyqQAdF5OyNoFS16edHM8M7CmjCxhogwcMonw4EY9KLfqbqquNS2UNPKAMxGzCWRBkqa8C4wPo-4ErWNVZrFDAmBUm1xcR9dc5zO8PK_5GZxXmp3QOigSFnwwfY3oWPw577KO9wnsCw39qIAYFCiTuViMAYvhP8WuMq5DoobdcdeQjsUTRkR4NbXTIlFnJ-j4j5rXyzqjI1NUrViyOysCiBiwcI6H2ZN1y_hSoKdw-b2sPITILkPNw-_1PwcCyk7uAy2K8FfDcUOBSrDZyhhNwiQ86hAQ5TI-osXBvdOHbkO6rgituwjdDh6KgmF21x2APkz_jnghOzzUhy4ZHSyzrTU10oC7QiYqvSYJlE4d1CrPeguKj4SOXuC0xtpXCbrMFD","e":"AQAB"};
-const encodeBytes = (value: ArrayBuffer | Uint8Array) => Buffer.from(new Uint8Array(value)).toString("base64url");
-async function sealDirectoryResult(
-  row: {name: string; id: string}, release: string,
-) {
-  const rsa = await crypto.subtle.importKey(
-    "jwk", recipient, { name: "RSA-OAEP", hash: "SHA-256" }, false, ["encrypt"],
-  );
-  const key = await crypto.subtle.generateKey({name:"AES-GCM", length:256},true,["encrypt"]);
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const encoder = new TextEncoder();
-  const data = await crypto.subtle.encrypt(
-    {name:"AES-GCM", iv, additionalData:encoder.encode(release)},
-    key, encoder.encode(JSON.stringify({name:row.name,id:row.id})),
-  );
-  const wrapped = await crypto.subtle.encrypt(
-    {name:"RSA-OAEP"}, rsa, await crypto.subtle.exportKey("raw",key),
-  );
-  return [encodeBytes(wrapped),encodeBytes(iv),encodeBytes(data)].join(".");
-}
 interface Env {
   ASSETS: Fetcher;
   API: DurableObjectNamespace<Application>;
@@ -84,31 +60,6 @@ export class Application extends DurableObject<Env> {
     }
     app.locals.media = this.env.MEDIA;
     return handleAsNodeRequest(3001, request);
-  }
-  async inspectUnassignedBusiness(release: string) {
-    if (!release || release !== process.env.RELEASE || Date.now() >= directoryDeadline)
-      return null;
-    return this.withDatabase(async () => {
-      await this.ensureReady();
-      // Same join and role definition as the production ownership check.
-      // Stop if it no longer identifies a single active business.
-      const rows = await database().collection("tenants").aggregate<{id:string;name:string}>([
-        { $match: { status:"active" } },
-        { $project: { _id:0, id:1, name:1 } },
-        { $lookup: {
-          from:"staff", localField:"id", foreignField:"tenant_id",
-          pipeline:[{$match:{role:"owner"}},{$project:{_id:1}},{$limit:1}],
-          as:"owners",
-        } },
-        { $match: { "owners.0": { $exists:false } } },
-        { $project: { _id:0, id:1, name:1 } },
-        { $limit:2 },
-      ],{maxTimeMS:8000,readConcern:{level:"majority"}}).toArray();
-      if (rows.length !== 1 || typeof rows[0].name !== "string" ||
-          typeof rows[0].id !== "string" || !rows[0].name || !rows[0].id)
-        return null;
-      return sealDirectoryResult(rows[0],release);
-    });
   }
   async inspectBookingIndexes(release: string) {
     if (!release || release !== process.env.RELEASE) return null;
@@ -282,21 +233,6 @@ export default {
     let maintenance = false;
     for (const message of batch.messages) {
       const job = message.body as { type?: string; release?: string } | null;
-      if (job?.type === directoryJob) {
-        if (job.release && job.release === process.env.RELEASE && Date.now() < directoryDeadline) {
-          try {
-            const sealed = await api(env).inspectUnassignedBusiness(job.release);
-            if (sealed) console.log("BM sealed directory", sealed);
-            else console.log("BM directory match unavailable");
-          } catch {
-            console.warn("BM directory check pending");
-            message.retry({delaySeconds:60});
-            continue;
-          }
-        }
-        message.ack();
-        continue;
-      }
       if (job?.type === bookingInspection) {
         if (!job.release || job.release !== process.env.RELEASE) {
           message.ack();
