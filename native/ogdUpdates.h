@@ -7,7 +7,7 @@ struct Package {
 inline Package package(const QByteArray &bytes) {
     const auto json=QJsonDocument::fromJson(bytes).object();
     Package p{json["version"].toString(),json["sha256"].toString(),json["size"].toInteger()};
-    if (json["product"]!="Lenlu BM" || json["platform"]!=platform || !hexId(p.hash) ||
+    if (json["edition"]!=BM_EDITION || json["product"]!="Lenlu BM" || json["platform"]!=platform || !hexId(p.hash) ||
         p.size<=0 || p.size>2147483648LL ||
         !QRegularExpression("^[1-9][0-9]{0,7}[.][0-9][.][0-9]$").match(p.version).hasMatch() ||
         QVersionNumber::fromString(p.version)<QVersionNumber(1,0,5)) return {};
@@ -59,7 +59,7 @@ inline void Desktop::checkUpdates(QWidget *parent,bool manual) {
         if (QMessageBox::question(parent,"App updates","Download Lenlu BM "+p.version+" ("+
               QLocale().formattedDataSize(p.size)+") for installation through OGD?")!=QMessageBox::Yes || locked) return;
         const QString cache=folder()+"/packages";
-        QString name="bm-"+platform+"-"+p.version;
+        QString name="bm-"+QStringLiteral(BM_EDITION)+"-"+platform+"-"+p.version;
 #ifdef Q_OS_WIN
         name+=".exe";
 #endif

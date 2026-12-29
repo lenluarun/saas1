@@ -8,7 +8,7 @@
 
 static NSDictionary *sessionQuery() {
     return @{(__bridge id)kSecClass:(__bridge id)kSecClassGenericPassword,
-        (__bridge id)kSecAttrService:@"me.lenlu.bm.session", (__bridge id)kSecAttrAccount:@"staff"};
+        (__bridge id)kSecAttrService:[@BM_APP_ID stringByAppendingString:@".session"], (__bridge id)kSecAttrAccount:@"staff"};
 }
 bool saveIOSSession(const char *value) {
     NSMutableDictionary *query = [NSMutableDictionary dictionaryWithDictionary:sessionQuery()];

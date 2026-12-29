@@ -11,10 +11,12 @@ const types = {
   win: 'Windows-x64-Setup.exe', linux: 'Linux-x64.tar.gz',
   macarm: 'macOS-arm64.zip', macintel: 'macOS-x64.zip',
 };
+const edition=process.env.BM_EDITION;
+if (!['cloud','local'].includes(edition)) throw Error('Choose a native edition');
 const names = readdirSync(dir);
 const files = [];
 for (const [platform, suffix] of Object.entries(types)) {
-  const expected = 'Lenlu-BM-' + version + '-' + suffix;
+  const expected = 'Lenlu-BM-' + edition + '-' + version + '-' + suffix;
   const found = names.filter(name => name === expected || name === 'Inspection-' + expected);
   if (found.length > 1 || (mode === '--stable' && found[0] !== expected))
     throw Error('Expected exactly one release package for ' + platform);
@@ -26,6 +28,6 @@ for (const [platform, suffix] of Object.entries(types)) {
   files.push({ platform, name, size: info.size, sha256: hash.digest('hex') });
 }
 if (!files.length) throw Error('No matching desktop packages');
-const manifest = { product: 'Lenlu BM', version, candidate: mode === '--candidate', files };
+const manifest = { product: 'Lenlu BM', edition, version, candidate: mode === '--candidate', files };
 writeFileSync(join(dir,'desktop-manifest.json'), JSON.stringify(manifest,null,2)+'\n');
 writeFileSync(join(dir,'SHA256SUMS.txt'), files.map(f=>f.sha256+'  '+f.name+'\n').join(''));

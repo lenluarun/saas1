@@ -2,6 +2,7 @@
         auto *period=new QComboBox;
         for(int n:{7,14,30})period->addItem("Last "+QString::number(n)+" days",n);
         period->setCurrentIndex(period->findData(days));
+        if(width()>760)period->setMinimumWidth(138);
         actions->addWidget(period);
         connect(period,&QComboBox::activated,this,[=]{if(!waiting){days=period->currentData().toInt();showPage("home");}});
         if(screens().contains("sale"))button(actions,"Open POS",[this]{showPage("sale");},"primary")->setIcon(glyph("scanner"));
@@ -17,6 +18,7 @@
                 return customers.size();
             }
         } cur,prev;
+        QVector<Bucket> daily(days);
         QVector<double> totals{0,0,0};
         QStringList channels{"Retail POS","E-commerce","Events"};
         int interval=threeDay?3:1;
@@ -31,8 +33,12 @@
             if(day< -days||day>=days)continue;
             double net=sale["total"].toDouble()-sale["refundTotal"].toDouble();
             auto &b=day<0?prev:cur;b.total+=net;b.count++;
-            if(sale["customer_id"].isString())b.customers.insert(sale["customer_id"].toString());
+            if(!sale["customer_id"].toString().isEmpty())b.customers.insert(sale["customer_id"].toString());
             if(day<0){prior[(day+days)/interval]+=net;continue;}
+            daily[day].total+=net;
+            daily[day].count++;
+            const auto customer=sale["customer_id"].toString();
+            if(!customer.isEmpty())daily[day].customers.insert(customer);
             current[day/interval]+=net;
             auto i=channels.indexOf(source);if(i>=0)totals[i]+=net;
             if(latest.size()<5)latest.append(sale);
@@ -64,9 +70,34 @@
             head->setStretchFactor(caption,1);
             double value=cur.value(n),before=prev.value(n);
             double delta=before?(value-before)/before*100:0;
-            auto *amount=label(metric,n%2?number(value):money(value),"amount");
+            auto *figures=row(metric);
+            auto *amount=label(figures,n%2?number(value):money(value),"amount");
+            figures->setStretchFactor(amount,1);
             QString amountText=amount->text();
             int maxWidth=(width()-(width()>760?railWidth()+50:42))/columns-(width()<420?26:46);
+            QFont face("Barlow Condensed ExtraBold");face.setPixelSize(36);face.setWeight(QFont::ExtraBold);
+            if(width()>=1180 && QFontMetrics(face).horizontalAdvance(amountText)+65<maxWidth){
+                const QColor ink(QStringList{"#da764d","#9c86b9","#6e9c7a","#7998b8"}[n]);
+                double low=daily.first().value(n),high=1;
+                for(const auto &sample:daily){
+                    low=qMin(low,sample.value(n));high=qMax(high,sample.value(n));
+                }
+                QPixmap plot(112,54);plot.fill(Qt::transparent);
+                QPainter p(&plot);p.setRenderHint(QPainter::Antialiasing);p.scale(1.6,1.6);
+                QPainterPath line;
+                for(int j=0;j<days;++j){
+                    const double x=1+68.*j/qMax(1,days-1);
+                    const double y=28-23*(daily[j].value(n)-low)/qMax(1.,high-low);
+                    if(j)line.lineTo(x,y);else line.moveTo(x,y);
+                }
+                auto shade=line;shade.lineTo(69,33);shade.lineTo(1,33);shade.closeSubpath();
+                QLinearGradient fill(0,5,0,33);QColor tint(ink);
+                tint.setAlpha(48);fill.setColorAt(0,tint);tint.setAlpha(0);fill.setColorAt(1,tint);
+                p.fillPath(shade,fill);p.setPen(QPen(ink,1.8,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+                p.drawPath(line);p.end();plot.setDevicePixelRatio(2);
+                auto *spark=new QLabel;spark->setObjectName("dailyTrend");
+                spark->setPixmap(plot);spark->setFixedSize(56,27);figures->addWidget(spark);
+            }
             for(int size=36;size>=14;size-=2){
                 QFont f("Barlow Condensed ExtraBold");f.setPixelSize(size);f.setWeight(QFont::ExtraBold);
                 if(QFontMetrics(f).horizontalAdvance(amountText)<maxWidth||size==14){
@@ -77,6 +108,7 @@
             auto *change=label(deltaRow,(delta<0?QString("-"):delta>0?QString("+"):QString())+QString::number(std::abs(delta),'f',1)+"%");
             change->setStyleSheet(QString("font-size:10px;border-radius:5px;padding:2px 5px;")+
                 (delta<0?"background:#fce6de;color:#952f18":"background:#eaf4e5;color:#246344"));
+            change->setFixedHeight(18);
             if(width()>480)label(deltaRow,"vs. prior period","muted")->setStyleSheet("font-size:10px");
             deltaRow->addStretch();
         }
@@ -92,7 +124,18 @@
         top->addWidget(group);
         connect(group,&QComboBox::activated,this,[=](int i){if(!waiting){threeDay=i==1;showPage("home");}});
         label(revenue,"Sales performance over time","muted");
-        label(revenue,"—  This period       - -  Previous period","muted");
+        auto *legend=row(revenue);
+        for(int i=0;i<2;++i){
+            auto *sample=new QLabel;
+            QPixmap segment(19,8);segment.fill(Qt::transparent);
+            QPainter brush(&segment);
+            brush.setPen(QPen(QColor(i?"#96998e":"#f3452d"),2,i?Qt::DashLine:Qt::SolidLine));
+            brush.drawLine(0,4,18,4);brush.end();
+            sample->setPixmap(segment);legend->addWidget(sample);
+            label(legend,i?"Previous period":"This period","muted");
+            legend->addSpacing(10);
+        }
+        legend->addStretch();
         auto *chart=new RevenueChart;chart->current=current;chart->prior=prior;chart->start=start;chart->interval=interval;
         revenue->addWidget(chart,1);
         auto *distribution=card(plots,"Sales by channel");label(distribution,"Revenue distribution","muted");
@@ -103,15 +146,17 @@
             auto *dot=label(r,"");dot->setFixedSize(8,8);
             dot->setStyleSheet("border-radius:4px;background:"+QStringList{"#df7049","#737773","#c8bea9"}[j]);
             auto *filter=button(r,channels[j],[=]{channel=channel==channels[j]?"":channels[j];showPage("home");},"flat");
-            if(channel==channels[j])filter->setStyleSheet("text-decoration:underline");
+            filter->setStyleSheet("font-weight:400;min-height:15px;padding:3px;"+QString(channel==channels[j]?"text-decoration:underline;":""));
             r->addStretch();label(r,number(cur.total?qRound(100*totals[j]/cur.total):0)+"%");
         }
         auto *summary=pair();
-        auto *recent=card(summary,"Recent transactions");
+        auto *recent=card(summary);
+        auto *recentHead=row(recent);label(recentHead,"Recent transactions","brand");recentHead->addStretch();
+        button(recentHead,"View all",[this]{showPage("receipts");},"flat")->setIcon(glyph("right"));
         label(recent,"Latest activity across your channels","muted");
         if(latest.isEmpty())label(recent,"No transactions in this period.","muted");
         for(QJsonValue s:latest)label(recent,s["reference"].toString()+" · "+s["channel"].toString()+" · "+money(netTotal(s)));
-        button(recent,"View all",[this]{showPage("receipts");},"flat");recent->addStretch();
+        recent->addStretch();
         auto *popular=card(summary,"Top products");label(popular,"Best sellers by units sold","muted");
         QList<Obj> rows;
         for(QJsonValue p:data["products"].toArray())rows<<p.toObject();

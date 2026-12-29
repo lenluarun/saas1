@@ -23,7 +23,7 @@
             disconnected=true;cart=next;coupon=code;
             checkout(quote);notice("Offline · Cash only. Final totals will be verified on sync.");
         };
-        if(disconnected){cached();return;}
+        if(disconnected&&str("storage")!="local"){cached();return;}
         api("/native/quote",{{"items",next},{"coupon",code}},[=](QJsonValue result){
             cart=next;coupon=code;
             checkout(result.toObject());

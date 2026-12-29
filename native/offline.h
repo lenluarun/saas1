@@ -70,6 +70,14 @@
         });
     }
     void sendEdit(QString path,Obj input,QString id,QString title){
+#ifdef BM_DEVICE_ONLY
+        if(path=="/studio/bills"){
+            api(path,input,[=](QJsonValue result){
+                feedback=title+" "+result["reference"].toString();showPage(page);
+            });return;
+        }
+        notice("This inventory action is unavailable on this device.");return;
+#endif
         if(path=="/action/putAway"){
             auto lots=localLots();
             if(!adjustBins(lots,input)){notice("Check batch, source shelf, destination and quantity available.");return;}
@@ -148,6 +156,11 @@
     }
     void submitSale(Obj input,QString id,Obj quoted){
         if(profile.isEmpty()||!screens().contains("sale"))return;
+#ifdef BM_DEVICE_ONLY
+        api("/action/sale",{{"id",id},{"input",input}},[=](QJsonValue result){
+            clearSale();feedback="Sale saved on device. "+result["reference"].toString();showPage("sale");
+        });return;
+#endif
         if(disconnected){
             for(QJsonValue tender:input["payments"].toArray())
                 if(tender["method"]!="Cash"){notice("Offline checkout accepts cash only.");return;}

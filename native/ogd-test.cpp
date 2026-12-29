@@ -36,11 +36,12 @@ int main(int argc,char **argv) {
     QTemporaryDir dir;
     const auto dest=dir.filePath("package");
     const auto bytes=QByteArray("verified package");
-    QJsonObject meta{{"product","Lenlu BM"},{"platform",platform},{"version","1.0.5"},
+    QJsonObject meta{{"edition",BM_EDITION},{"product","Lenlu BM"},{"platform",platform},{"version","1.0.5"},
                      {"size",bytes.size()},{"sha256",sha256(bytes)}};
     auto parse=[&]{return package(QJsonDocument(meta).toJson());};
     auto p=parse();
     CHECK(p.size==bytes.size());
+    meta["edition"]="other";CHECK(!parse().size);meta["edition"]=BM_EDITION;
     meta["platform"]="other";
     CHECK(!parse().size);
     meta["platform"]=platform;

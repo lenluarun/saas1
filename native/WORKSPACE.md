@@ -2,7 +2,7 @@
 
 ## Private sign-in and password recovery
 
-This local candidate uses the BM private directory for authentication. The Windows website view, OGD desktop activation and private workspace each have a separate account context. Use **Lenlu BM (Private Sheets)** for this flow. The local simulator keeps its own launcher and test password.
+This local candidate uses the BM private directory for authentication. Both [native editions](WORKSPACE-TODO.md) use private workspace accounts. Desktop activation is a separate OGD license check. Start the Cloud or Local app directly. The local simulator keeps its own launcher and test password.
 
 1. Enter the business email and password. If two-factor authentication is on, include the authenticator or recovery code. A first-workspace setup message requires the platform owner. Changing a website password cannot create a workspace.
 2. In the private app, select **Forgot password?** and confirm the business email. An eligible user receives an eight-digit code from OGD. Select **I already have a code** to return to the form after reopening the app.
@@ -16,7 +16,16 @@ Use a disposable replica set and synthetic identities. Run `node --import tsx --
 
 To verify both compiled services locally, place OGD in a sibling checkout named `ogd` and produce its dry-run Worker bundle in `build/worker`. Run `npm run edge:build` in BM and use `node tests/compiled-worker.mjs --ogd-reset` with an isolated rs0 replica on port 27017. The test intercepts delivery, checks both passwords independently and discards the synthetic data after the run. Keep the OGD mail configuration on OGD.
 
-Native business records belong to the owner's paired workspace. Authentication and entitlements use a separate control directory. Employees sign in with their business accounts. They do not need the owner's pairing key. The local test uses the same connector code with simulated spreadsheet services.
+Authentication and entitlements use the private control directory. Cloud and Local both work without spreadsheet pairing. The older Sheets test simulator uses an owner-paired workspace and a simulated connector.
+
+## Using the native editions
+
+Cloud keeps business records in a dedicated BM store. Local keeps its business file on the device. Both need a private BM login and a valid license. Leave **Stay signed in on this device** checked on a trusted device. The app uses protected credentials to renew access online. Access to a disconnected cache is time-limited. Sign out before leaving a shared device.
+
+- In Settings, the owner can export inventory and bills as CSV. Local can also export the encrypted device file. Keep the original device file until restore has been verified.
+- Right-click **View bill** for preview, copy and edit actions. Use **Save preview PDF** on the selected paper size. Right-click **Label** in Inventory for product actions, or right-click a record to open or copy its reference.
+- Google Workspace export is optional. Only an authorized owner can confirm a transfer. Each approved export creates a new readable inventory or bill summary tab. The separate `Lenlu-BM-Export.gs` script requires its own private spreadsheet. Never use a shared BM database sheet for these copies. No real script or spreadsheet has been provisioned.
+- The test simulator below exercises the legacy paired-sheet model. Use the [edition tests](CONTINUE.md) to validate the two new storage paths.
 
 ## Run the local simulator
 
@@ -35,7 +44,7 @@ Create a unique product as the owner, sell one for cash as the cashier, and chec
 
 The launcher keeps smoke-test and demo state separate under the ignored `.data/bm-local/` directory. Preserve the staging secret, simulated sheet and database together. Never share or commit their contents. If a port is busy, identify the previous test session before stopping anything.
 
-## Owner pairing for a future authorized environment
+## Legacy Sheets simulator pairing for a future authorized test
 
 Live Google deployment and testing are on hold. A connected simulator does not demonstrate a real Google connection.
 

@@ -128,10 +128,18 @@ try {
   assert.equal(probes,5);
   const journal = resolve(cwd, "outbox");
   const files = readdirSync(journal, {recursive:true}).map(String).filter(f => f.endsWith(".bm"));
-  assert.equal(files.length, 1);
-  const encrypted = readFileSync(resolve(journal, files[0]));
-  assert.equal(encrypted.subarray(0,4).toString(), "BM01");
-  assert.ok(!encrypted.includes("product_id") && !encrypted.includes("payments"));
+  // Remembered sign-in creates a separate encrypted snapshot beside the one
+  // pending checkout. Replaying the checkout must never replay the snapshot.
+  assert.equal(files.length, 2);
+  assert.equal(files.filter(f => /(^|[\\/])sale-/.test(f)).length, 1);
+  assert.equal(files.filter(f => /(^|[\\/])workspace-/.test(f)).length, 1);
+  for (const file of files) {
+    const encrypted = readFileSync(resolve(journal, file));
+    assert.equal(encrypted.subarray(0,4).toString(), "BM01");
+    for (const value of ["product_id", "payments", "Cedar Market", "shop@example.invalid", password]) {
+      assert.ok(!encrypted.includes(value), "Private data in journal or cache");
+    }
+  }
   assert.equal(await db.collection("sales").countDocuments(), 1);
   // Also verify that setup restores from the server on a fresh device profile.
   const config = resolve(cwd, "Lenlu Groups");
@@ -204,6 +212,8 @@ try {
   clearInterval(timer);
   assert.equal(exit, 0);
   assert.ok(approved && downgraded);
+  const remaining = readdirSync(journal, {recursive:true}).map(String);
+  assert.deepEqual(remaining.filter(f => /(^|[\\/])(sale|workspace)-.*\.bm$/.test(f)), []);
   assert.equal((await shopLogin(codes[1])).status,401);
   assert.equal(await db.collection("customers").countDocuments({email:"loyalty@example.invalid"}),1);
   assert.equal(await db.collection("products").countDocuments({hsn:"1905"}),1);

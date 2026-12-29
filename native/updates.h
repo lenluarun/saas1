@@ -41,9 +41,9 @@ inline void checkUpdates(QWidget *parent, const QString &base) {
 #if defined(Q_OS_WIN)
         auto current=release["windows"].toObject();
 #elif defined(Q_OS_ANDROID)
-        auto current=release["android"].toObject();
+        auto current=release.value(BM_EDITION)["android"].toObject();
 #elif defined(Q_OS_IOS)
-        auto current=release["ios"].toObject();
+        auto current=release.value(BM_EDITION)["ios"].toObject();
 #else
         Obj current;
 #endif
@@ -62,7 +62,7 @@ inline void checkUpdates(QWidget *parent, const QString &base) {
 #else
         QUrl store;
 #ifdef Q_OS_ANDROID
-        store=QUrl("https://play.google.com/store/apps/details?id=me.lenlu.bm");
+        store=QUrl("https://play.google.com/store/apps/details?id=" BM_APP_ID);
 #elif defined(Q_OS_IOS)
         QString id=current["appId"].toString();
         if(QRegularExpression("^[0-9]{6,12}$").match(id).hasMatch())store=QUrl("https://apps.apple.com/app/id"+id);

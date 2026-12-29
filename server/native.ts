@@ -3,6 +3,7 @@ import { z } from "zod";
 import { resources } from "./nativeResources";
 import { createHash, randomUUID } from "node:crypto";
 import { audit, connection, dayStart, query, transaction } from "./db";
+import { edition } from "./nativeEdition";
 import { digest, journalKey } from "./crypto";
 import { limited } from "./security";
 import {
@@ -249,10 +250,10 @@ native.get("/manifest", async (req, res) => {
     schema: 1,
     tenant: t.id,
     actor: u.id,
-    storage: connection().control ? "sheets" : "site",
+    storage: edition(req) ?? (connection().control ? "sheets" : "site"),
     ...(connection().control ? {paired: !!(await query.find("integrations",{tenant_id:t.id},{},"nativeSheet"))[0]?.nativeSheet} : {}),
-    ...(req.get("X-BM-Client") === "native" && (cores.retail || cores.events || (connection().control && (cores.studio || cores.commerce)))
-      ? { journalKey: journalKey(t.id, u.id) }
+    ...(req.get("X-BM-Client") === "native" && (edition(req) || cores.retail || cores.events || (connection().control && (cores.studio || cores.commerce)))
+      ? { journalKey: journalKey(t.id, u.id, edition(req)) }
       : {}),
     ...(cores.events ? { assignedEvent: u.event_id || "" } : {}),
     role: u.role,

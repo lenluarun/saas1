@@ -7,15 +7,32 @@ test("owner setup blocks release without treating it as an outage", async () => 
     Response.json({code:"BM_SETUP_REQUIRED"}, {status:409})), /create the first BM workspace/);
 });
 
-test("probe uses the native endpoint without credentials or redirects", async () => {
+test("probe uses both native editions without credentials or redirects", async () => {
+  const requested = [];
   await checkReleaseReady(async (url, init) => {
     assert.equal(url, "https://bm.lenlu.me/api/native/ready");
-    assert.deepEqual(init.headers, { "X-BM-Client": "native", Accept: "application/json" });
+    const mode = init.headers["X-BM-Edition"];
+    requested.push(mode);
+    assert.deepEqual(init.headers, { "X-BM-Client": "native", "X-BM-Edition": mode, Accept: "application/json" });
     assert.equal(init.credentials, "omit");
     assert.equal(init.redirect, "error");
     assert.equal(init.body, undefined);
-    return Response.json({ storage: "sheets", schema: 1 });
+    return Response.json({ storage: mode, schema: 1 });
   });
+  assert.deepEqual(requested, ["local", "cloud"]);
+});
+
+test("a healthy Local handshake alone cannot authorize a release", async () => {
+  for (const invalid of [
+    Response.json({code: "BM_CLOUD_UNAVAILABLE"}, { status: 503 }),
+    Response.json({storage: "local", schema: 1}),
+    Response.json({storage: "sheets", schema: 1}),
+    Response.json({storage: "cloud", schema: "1"}),
+  ]) {
+    await assert.rejects(checkReleaseReady(async (_url, init) =>
+      init.headers["X-BM-Edition"] === "local" ?
+        Response.json({storage:"local", schema:1}) : invalid), /cloud/);
+  }
 });
 
 test("block publication on unavailable or incompatible workspaces", async () => {
@@ -24,8 +41,9 @@ test("block publication on unavailable or incompatible workspaces", async () => 
     new Response("Sign in"),
     Response.json({ storage: "sheets", schema: 1 }, { status: 302 }),
     Response.json({ storage: "website", schema: 1 }),
-    Response.json({ storage: "sheets", schema: 2 }),
-    Response.json({ storage: "sheets", schema: "1" }),
+    Response.json({ storage: "sheets", schema: 1 }),
+    Response.json({ storage: "local", schema: 2 }),
+    Response.json({ storage: "local", schema: "1" }),
   ]) {
     await assert.rejects(checkReleaseReady(async () => response));
   }

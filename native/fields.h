@@ -170,9 +170,9 @@
         });
         auto token=QUrl::toPercentEncoding(text(bill,"token"));
         if(!token.isEmpty()){
-            if(str("storage")!="sheets")button(box,"Copy link",[=]{QApplication::clipboard()->setText(origin+"/bill/"+token);notice("Bill link copied.");});
+            if(str("storage")=="site")button(box,"Copy link",[=]{QApplication::clipboard()->setText(origin+"/bill/"+token);notice("Bill link copied.");});
             button(box,"Save PDF",[=]{
-                downloadDocument(str("storage")=="sheets"?origin+"/api/native/document/bill/"+token:origin+"/api/public/bill/"+token+"/pdf",text(bill,"reference"));
+                downloadDocument(str("storage")!="site"?origin+"/api/native/document/bill/"+token:origin+"/api/public/bill/"+token+"/pdf",text(bill,"reference"));
             });
         }
         for(QString channel:{"Email","WhatsApp"}){

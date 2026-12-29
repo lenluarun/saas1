@@ -4,11 +4,11 @@
 <dict>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleAllowMixedLocalizations</key><true/>
-    <key>CFBundleDisplayName</key><string>Lenlu BM</string>
+    <key>CFBundleDisplayName</key><string>@bm_label@</string>
     <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
     <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-    <key>CFBundleName</key><string>Lenlu BM</string>
+    <key>CFBundleName</key><string>@bm_label@</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>@PROJECT_VERSION@</string>
     <key>CFBundleVersion</key><string>@BM_BUILD_NUMBER@</string>

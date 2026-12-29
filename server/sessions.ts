@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import type { Edition } from "./nativeEdition";
 import { digest } from "./crypto";
 import { database, connection } from "./db";
 type Identity =
@@ -7,6 +8,9 @@ type Identity =
 type Session = Identity & {
   _id: string;
   device: string;
+  edition?: Edition;
+  resumeHash?: string;
+  accessUntil?: Date;
   pair?: {
     hash: string;
     until: Date;
@@ -46,7 +50,10 @@ export async function checkSessions() {
 export async function closeSessions() {
   await connection().client.close();
 }
-export async function createSession(identity: Identity, ttl = sessionLifetime) {
+// The grant and its short-lived cookie share a single revocable device row.
+// Refreshes replace that row atomically, keeping the device ID for revocation.
+export async function createSession(identity: Identity, ttl = sessionLifetime,
+  native?: { edition: Edition; resume?: string; licenseEnd?: Date }) {
   const token = randomBytes(32).toString("hex");
   await sessions().insertOne({
     ...identity,
@@ -54,8 +61,32 @@ export async function createSession(identity: Identity, ttl = sessionLifetime) {
     device: randomUUID(),
     seen: new Date(),
     expires: new Date(Date.now() + ttl),
+    ...(native ? {edition:native.edition} : {}),
+    ...(native?.resume ? {
+      accessUntil:new Date(Date.now()+ttl),
+      resumeHash:digest(native.resume),
+      expires:native.licenseEnd || new Date("9999-12-31T00:00:00Z")
+    } : {}),
   });
   return token;
+}
+export async function readDevice(edition: Edition, resume: unknown) {
+  if (!connection().control || typeof resume !== "string" || !/^[a-f0-9]{64}$/.test(resume)) return null;
+  return sessions().findOne({kind:"staff",edition,resumeHash:digest(resume),expires:{$gt:new Date()}});
+}
+
+export async function renewDevice(sid: string, edition: Edition, licenseEnd?: Date) {
+  const token = randomBytes(32).toString("hex"), resume = randomBytes(32).toString("hex");
+  return connection().client.withSession(session => session.withTransaction(async () => {
+    const prior = await sessions().findOneAndDelete({
+      _id:sid, kind:"staff", edition, resumeHash:{$exists:true}, expires:{$gt:new Date()}
+    }, {session});
+    if (!prior) return null;
+    await sessions().insertOne({...prior, _id:digest(token), resumeHash:digest(resume),
+      accessUntil:new Date(Date.now()+sessionLifetime), seen:new Date(),
+      expires:licenseEnd || new Date("9999-12-31T00:00:00Z")}, {session});
+    return {token,resume};
+  }));
 }
 export async function readSession(
   kind: Identity["kind"],
@@ -63,7 +94,8 @@ export async function readSession(
   touch = false,
 ) {
   if (!token) return null;
-  const filter = { _id: digest(token), kind, expires: { $gt: new Date() } };
+  const filter = { _id: digest(token), kind, expires: { $gt: new Date() },
+    $or:[{accessUntil:{$exists:false}},{accessUntil:{$gt:new Date()}}] };
   return touch
     ? sessions().findOneAndUpdate(filter, { $set: { seen: new Date() } })
     : sessions().findOne(filter);

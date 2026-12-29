@@ -15,6 +15,15 @@
         int gap=width()<=760?16:width()<=1180?19:qBound(22,qRound(width()*0.024),40);
         body->setContentsMargins(gap,width()<=760?21:width()<=1180?24:width()>=1500?36:30,gap,26);
     }
+    void updateBreadcrumb(){
+        if(!breadcrumb)return;
+        const bool visible=width()>760&&!railCollapsed;
+        breadcrumb->setVisible(visible);
+        if(!visible)return;
+        auto location=titles[page].toHtmlEscaped();
+        auto prefix=width()>=900?QString("Workspace &nbsp; › &nbsp; "):QString();
+        breadcrumb->setText(prefix+"<b>"+location+"</b>");
+    }
     void showPage(QString key) {
         auto entries=screens();
         if(key.isEmpty() && !entries.contains("home")){
@@ -29,13 +38,16 @@
         auto *rail=new QFrame;rail->setObjectName("side");
         auto *navigation=new QScrollArea;
         navigation->setWidgetResizable(true);
+        navigation->setFrameShape(QFrame::NoFrame);
         navigation->setFixedWidth(railWidth());
         navigation->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         navigation->setWidget(rail);sidebar=navigation;
+        navigation->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
         auto *v=new QVBoxLayout(rail);int gutter=width()<=1180?12:15;v->setContentsMargins(gutter,19,gutter,20);v->setSpacing(0);
-        line->addWidget(navigation);brand(v);v->addSpacing(22);
+        line->addWidget(navigation);
+        auto *mark=row(v);mark->addSpacing(9);brand(mark);mark->addStretch();v->addSpacing(26);
         auto *tenant=button(v,fontMetrics().elidedText(str("name"),Qt::ElideRight,railWidth()-95)+"\n"+str("roleLabel"),[this]{showPage("plan");});
-        tenant->setIcon(glyph("store"));tenant->setIconSize(QSize(23,23));tenant->setMinimumHeight(55);tenant->setToolTip(str("name"));
+        tenant->setIcon(glyph("store"));tenant->setIconSize(QSize(23,23));tenant->setMinimumHeight(57);tenant->setToolTip(str("name"));
         auto nav=[&](QString entry){
             if(!entries.contains(entry))return;
             auto *b=button(v,titles[entry],[=]{showPage(entry);},entry==page?"active":"nav");
@@ -48,26 +60,49 @@
         v->addStretch();v->addSpacing(12);
         button(v,"Plan && add-ons",[this]{showPage("plan");},"nav")->setText("Plan && add-ons");
         nav("settings");v->addSpacing(14);
-        label(v,str("operator"));label(v,str("roleLabel"),"muted");
+        auto *divider=new QFrame;divider->setFrameShape(QFrame::HLine);v->addWidget(divider);v->addSpacing(12);
+        auto *person=row(v);
+        QString initials;
+        for(const auto &part:str("operator").split(' ',Qt::SkipEmptyParts))initials+=part.left(1).toUpper();
+        auto *initial=label(person,initials.left(2));initial->setAlignment(Qt::AlignCenter);
+        initial->setFixedSize(34,34);initial->setStyleSheet("border-radius:17px;background:#e9dfd4;color:#633922;font-weight:700");
+        auto *identity=new QVBoxLayout;person->addLayout(identity,1);identity->setSpacing(1);
+        label(identity,str("operator"))->setStyleSheet("font-weight:700");
+        label(identity,str("roleLabel"),"muted")->setStyleSheet("font-size:11px");
         auto *main=new QWidget;line->addWidget(main,1);
         auto *canvas=new QVBoxLayout(main);canvas->setContentsMargins(0,0,0,0);canvas->setSpacing(0);
         auto *bar=new QFrame;bar->setObjectName("top");bar->setFixedHeight(63);canvas->addWidget(bar);
         auto *head=new QHBoxLayout(bar);head->setContentsMargins(width()<=760?10:25,0,width()<=760?10:25,0);
+        auto *toggle=button(head,"",[this]{
+            railCollapsed=!railCollapsed;
+            sidebar->setVisible(!railCollapsed&&width()>760);
+            menu->setVisible(railCollapsed||width()<=760);
+            updateBreadcrumb();
+        },"flat");
+        toggle->setIcon(glyph("panel"));toggle->setFixedWidth(29);
+        toggle->setAccessibleName("Toggle sidebar");toggle->setToolTip("Toggle sidebar");
+        panelToggle=toggle;toggle->setVisible(width()>760);
         menu=new QComboBox;menu->setAccessibleName("Workspace navigation");
         for(auto entry:entries)menu->addItem(titles[entry],entry);
         menu->setMinimumContentsLength(6);menu->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        menu->setCurrentIndex(entries.indexOf(page));head->addWidget(menu,1);
+        menu->setCurrentIndex(entries.indexOf(page));head->addWidget(menu);menu->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
         connect(menu,&QComboBox::activated,this,[this](int i){
             if(waiting)return;
             auto key=menu->itemData(i).toString();if(key=="setup")step=resumeStep();showPage(key);
         });
-        sidebar->setVisible(width()>760);menu->setVisible(width()<=760);
+        sidebar->setVisible(width()>760&&!railCollapsed);menu->setVisible(width()<=760||railCollapsed);
         {
-            auto *caption=label(head,"","muted");head->setStretchFactor(caption,1);
+            auto *caption=label(head,"","muted");
             caption->setTextFormat(Qt::RichText);
-            caption->setText("Workspace &nbsp; › &nbsp; <b>"+titles[page].toHtmlEscaped()+"</b>");
-            breadcrumb=caption;caption->setVisible(width()>760);
+            caption->setAlignment(Qt::AlignLeft|Qt::AlignVCenter);
+            caption->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+            head->setStretchFactor(caption,1);
+            breadcrumb=caption;updateBreadcrumb();
             auto *search=new QLineEdit;search->setPlaceholderText("Search anything...");search->setFixedWidth(195);
+            search->setStyleSheet("padding:4px 7px;font-size:12px");
+            auto *quickFind=new QShortcut(QKeySequence("Ctrl+K"),bar);
+            connect(quickFind,&QShortcut::activated,search,[=]{if(!waiting&&search->isVisible()){search->setFocus();search->selectAll();}});
+            search->setToolTip("Search workspace (Ctrl+K)");
             searchBar=search;search->setVisible(width()>760);
             search->addAction(glyph("search"),QLineEdit::LeadingPosition);head->addWidget(search);
             connect(search,&QLineEdit::returnPressed,this,[=]{if(!waiting)globalSearch(search->text());});
@@ -78,7 +113,10 @@
         tool("refresh","Refresh",[this]{sync();});
         tool("theme","Toggle color theme",[this]{settings.setValue("dark",!dark());theme();showPage(page);});
         tool("alerts","Notifications",[this]{alerts();});
-        tool("logout","Sign out",[this]{api("/logout",{{"logout",true}},[](QJsonValue){});});
+        tool("logout","Sign out",[this]{
+            saveSession({});resumeGrant.clear();rememberDevice=false;
+            api("/logout",{{"logout",true}},[](QJsonValue){});
+        });
         section=new QScrollArea;section->setWidgetResizable(true);
         section->setFrameShape(QFrame::NoFrame);
         section->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -98,7 +136,13 @@
         }
         auto *heading=width()<1050?static_cast<QBoxLayout*>(body):row(body);
         auto *copy=new QVBoxLayout;copy->setSpacing(1);heading->addLayout(copy,width()<1050?0:1);
-        auto *title=label(copy,page=="home"?"Business overview":titles[page],"title");
+        auto *titleLine=row(copy);
+        auto *title=label(titleLine,page=="home"?"Business overview":titles[page],"title");
+        if(page=="home"&&width()>=1230&&!disconnected&&str("storage")=="cloud"){
+            auto *live=label(titleLine,"•  Live");live->setFixedHeight(21);live->setWordWrap(false);
+            live->setStyleSheet("font-size:10px;border-radius:10px;padding:3px 7px;background:#eaf4e5;color:#246344");
+        }
+        titleLine->addStretch();
         int titleSize=width()<=950?42:qBound(40,qRound(width()*0.043),68);
         title->setStyleSheet("font-size:"+number(titleSize)+"px");
         QMap<QString,QString> subs{{"home","A real-time snapshot of your commerce operations."},{"inventory","Manage product pricing, stock levels and barcode labels."},{"receipts","Sales, cashier performance and register reconciliation."},{"settings","Manage your workspace preferences and team."},{"sale","F2 search · F4 scan · F8 checkout"}};
@@ -116,7 +160,7 @@
         else records();
         body->addStretch();
         auto *footer=row(body);
-        auto *state=label(footer,disconnected?"Offline · Saved on device":"Connected","muted");
+        auto *state=label(footer,str("storage")=="local"?(disconnected?"Offline · Device storage":"Device storage"):disconnected?"Offline · Saved on device":"Connected","muted");
         state->setStyleSheet(disconnected?"font-size:11px;color:#af6015":dark()?"font-size:11px;color:#b5d9ac":"font-size:11px;color:#287344");
         footer->addStretch();
         if(width()>=600){
@@ -165,7 +209,7 @@
                 account["setup"]=progress;restoreSetup(progress);
                 step=settings.value("setup/"+profile).toInt();
                 page=action=="defer" || step>=steps.size()?"home":"setup";
-                if(action=="save")sync(); // Reload canonical values before another editor can save the brand.
+                if(action=="save"&&str("storage")!="local")sync(); // Reload canonical values before another editor can save the brand.
                 else showPage(page);
             });
         };
@@ -208,6 +252,7 @@
         if(owner()){
             setupLink(box);
             if(str("storage")=="sheets")pairWorkspace(card(body,"Workspace spreadsheet"));
+            if(str("storage")=="local")return;
             for(QJsonValue req:account["requests"].toArray())
                 label(box,req["request"].toString()+" · "+req["status"].toString(),"muted");
             auto *request=card(body,"Change your plan");
@@ -250,6 +295,18 @@
     }
     void google(){
         if(str("storage")=="sheets"){pairWorkspace(card(body,"Workspace spreadsheet"));return;}
+        if(str("storage")=="local"||str("storage")=="cloud"){
+            if(!owner()||!screens().contains("google"))return;
+            auto *transfer=card(body,"Google Workspace");
+            label(transfer,"Transfers are off by default. Export a copy to a new tab in a private spreadsheet. The app asks for your approval each time.","muted");
+            if(screens().contains("inventory"))button(transfer,"Export inventory to Sheets",[this]{exportProducts(true);});
+            if(screens().contains("bills"))button(transfer,"Export bills to Sheets",[this]{
+                if(disconnected){notice("Reconnect before exporting.");return;}
+                api("/studio/bills",{},[this](QJsonValue rows){exportBillList(rows.toArray(),true);});
+            });
+            label(transfer,"Use the Lenlu BM export script in an empty private spreadsheet. Run setupExports and deploy it as the owner. Keep the export key private.","muted");
+            return;
+        }
         auto *box=card(body,"Connected accounts");
         api("/workspace",{},[=](QJsonValue result){
             auto limit=result["limit"];
@@ -320,6 +377,30 @@
             else if(page=="events")eventPass(item);
             else recordDetails(item);
         });
+        list->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(list,&QListWidget::customContextMenuRequested,list,[=](QPoint pos){
+            auto *item=pos.x()<0?list->currentItem():list->itemAt(pos);
+            if(waiting||!item||item->isHidden())return;
+            auto record=item->data(Qt::UserRole).value<Obj>();
+            if(record.isEmpty())return;
+            list->setCurrentItem(item);
+            auto *choices=new QMenu(list);
+            choices->setAttribute(Qt::WA_DeleteOnClose);
+            choices->addAction("Open",[=]{
+                if(waiting||!list->isVisible())return;
+                if(page=="receipts")receipt(record);
+                else if(page=="events")eventPass(record);
+                else recordDetails(record);
+            });
+            if(page=="receipts")choices->addAction("Preview receipt",[=]{
+                if(!waiting&&list->isVisible())previewDocument(record,text(record,"status"));
+            });
+            auto value=record["reference"].toString(text(record,"name"));
+            choices->addAction(record.contains("reference")?"Copy reference":"Copy name",[=]{
+                if(!waiting&&list->isVisible())QApplication::clipboard()->setText(value);
+            });
+            choices->popup(list->viewport()->mapToGlobal(pos.x()<0?list->visualItemRect(item).center():pos));
+        });
         connect(search,&QLineEdit::textChanged,list,[=](QString term){
             for(int i=0;i<list->count();i++)list->item(i)->setHidden(!list->item(i)->text().contains(term,Qt::CaseInsensitive));
         });
@@ -343,7 +424,7 @@
             if(kind=="sale"||kind=="hold"){cart={};coupon.clear();mobile.clear();customerId.clear();}
             if(kind=="resume")cart=result["items"].toArray();
             feedback=success+" "+result["reference"].toString()+result["status"].toString();
-            sync();
+            if(str("storage")=="local")showPage(page);else sync();
         });
     }
     QComboBox *productPicker(QBoxLayout *box){

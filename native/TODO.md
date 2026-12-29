@@ -1,5 +1,7 @@
 # Lenlu BM pending work
 
+**29 December 2026 · Start with the [two-edition checklist](WORKSPACE-TODO.md) and [continuation prompt](CONTINUE.md).** The following detailed tasks are retained for regression testing. The new checklist supersedes old branches, site-wrapper instructions, mandatory spreadsheet pairing and preview release instructions.
+
 **28 December 2026 · Local login and reset candidate · Live enrollment pending approval**
 
 - [x] Rechecked the native handshake without credentials. HTTP 409 with BM_SETUP_REQUIRED supersedes the earlier HTTP 503. The first private business is missing.
@@ -89,9 +91,11 @@ These items require separate authorization. The checklist itself grants no permi
 
 ## Test entry points
 
-Use [the workspace guide](WORKSPACE.md) for the simulator and [the native build notes](README.md) for the Qt harness, backend, browser and Worker tests. Use the existing `feature/native-workspace` branch. A push runs verification only.
+Use [the workspace guide](WORKSPACE.md) for the simulator and [the native build notes](README.md) for the Qt harness, backend, browser and Worker tests. Use the active local branch named in [the handoff](CONTINUE.md). No push is approved.
 
-## Continuation prompt
+## Historical continuation prompt
+
+Use [CONTINUE.md](CONTINUE.md) for current instructions.
 
 ```text
 Continue Lenlu BM from feature/native-workspace in lenluarun/saas1.

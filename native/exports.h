@@ -8,6 +8,13 @@
 #endif
         name=name.left(64).replace(QRegularExpression("[^a-zA-Z0-9_-]"),"-");
         auto path=target.filePath("Lenlu-"+name+"-"+uuid().left(8)+"."+suffix);
+#if !defined(BM_INTEGRATION_TEST) && !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS) && !defined(BM_LOCAL_STAGE)
+        path=QFileDialog::getSaveFileName(this,"Save workspace export",path,"*."+suffix);
+        if(path.isEmpty())return;
+        if(!path.endsWith("."+suffix,Qt::CaseInsensitive)){
+            notice("Choose a filename ending in ."+suffix);return;
+        }
+#endif
         QSaveFile out(path);
         if(bytes.isEmpty()||!target.mkpath(".")||!out.open(QIODevice::WriteOnly)||
            !out.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner)||out.write(bytes)!=bytes.size()||!out.commit()){
@@ -22,14 +29,17 @@
             if(token.isEmpty()){notice("Receipt unavailable.");return;}
             auto url=origin+"/api/public/receipt/"+QUrl::toPercentEncoding(token)+
                 (printer?"?format=escpos&width=":"/pdf?width=")+paper;
-            if(str("storage")=="sheets")url=origin+"/api/native/document/receipt/"+QUrl::toPercentEncoding(token)+
+            if(str("storage")!="site")url=origin+"/api/native/document/receipt/"+QUrl::toPercentEncoding(token)+
                 (printer?"?format=escpos&width=":"?width=")+paper;
             downloadDocument(url,text(sale,"reference")+"-"+paper,printer,queue);
         });
     }
     void downloadDocument(QString url,QString name,bool printer=false,QString queue={}){
         QNetworkRequest request{QUrl(url)};
-        if(url.startsWith(origin+"/api/native/document/"))request.setRawHeader("X-BM-Client","native");
+        if(url.startsWith(origin+"/api/native/document/")){
+            request.setRawHeader("X-BM-Client","native");
+            if(str("storage")=="cloud")request.setRawHeader("X-BM-Edition","cloud");
+        }
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
         request.setTransferTimeout(30000);
         auto *reply=net.get(request);busy(true);notice("Preparing document…");
@@ -72,6 +82,46 @@
             bytes+=row.join(",").toUtf8()+"\r\n";
         }
         saveExport(name,"csv",bytes);
+    }
+#include "sheetExport.h"
+    void exportProducts(bool sheet=false){
+        if(!owner()||!screens().contains("inventory"))return;
+        QList<QStringList> rows{{"Product","SKU","Barcode","Category","Unit","Price INR","Stock","Reorder point"}};
+        for(QJsonValue product:data["products"].toArray()){
+            auto p=product.toObject();
+            rows.append(QStringList{text(p,"name"),text(p,"sku"),text(p,"barcode"),text(p,"category"),
+                text(p,"unit"),rupees(p["price"].toDouble()),number(p["stock"].toDouble()),number(p["reorder"].toDouble())});
+        }
+        if(sheet)confirmSheet("Inventory",rows);else csvFile("inventory",rows);
+    }
+    void exportBillList(Arr bills,bool sheet=false){
+        if(!owner()||!screens().contains("bills"))return;
+        QList<QStringList> rows{{"Invoice","Customer","Issued","Due","Total INR","Paid"}};
+        for(QJsonValue bill:bills){
+            auto doc=bill["document"].toObject();
+            rows.append(QStringList{bill["reference"].toString(),text(doc,"customer"),text(doc,"date"),
+                text(doc,"due"),rupees(bill["total"].toDouble()),bill["paid_at"].isString()?"Yes":"No"});
+        }
+        if(sheet)confirmSheet("Bills",rows);else csvFile("bills",rows);
+    }
+    void storageOptions(QBoxLayout *parent){
+        if(!owner())return;
+        auto *options=card(parent,"Local storage");
+        label(options,str("storage")=="local"?"Business records stay on this device.":"Exports use records available on this device.","muted");
+        label(options,"CSV and PDF files are readable outside the app. Keep them private.","muted");
+        if(screens().contains("inventory"))button(options,"Export inventory CSV",[this]{exportProducts();});
+        if(screens().contains("bills"))button(options,"Export bills CSV",[this]{
+            if(disconnected&&str("storage")!="local"){exportBillList(cachedBills);return;}
+            api("/studio/bills",{},[this](QJsonValue rows){exportBillList(rows.toArray());});
+        });
+#ifdef BM_DEVICE_ONLY
+        button(options,"Export encrypted device data",[this]{
+            QFile file(outbox().filePath(deviceFile()));
+            if(!owner()||deviceState.isEmpty()||readRequest(deviceFile())["input"]!=deviceState||
+               !file.open(QIODevice::ReadOnly)){notice("Save your changes and refresh before exporting.");return;}
+            saveExport("device-data","bm",file.readAll());
+        });
+#endif
     }
     static double netTotal(QJsonValue sale){
         return sale["status"]=="Refunded"?0:sale["total"].toDouble()-sale["refundTotal"].toDouble();

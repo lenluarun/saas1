@@ -1,8 +1,8 @@
 ; Per-user preview and licensed desktop installer. No script host or administrator rights required.
 ; Keep the signed channel's shortcut, version history and updater independent.
 #ifdef OgdDesktop
-  #define InstallRoot "{localappdata}\Programs\Lenlu Groups\Lenlu BM"
-  #define Shortcut "{userprograms}\Lenlu BM"
+  #define InstallRoot "{localappdata}\Programs\Lenlu Groups\Lenlu BM " + Edition
+  #define Shortcut "{userprograms}\Lenlu BM " + Edition
   #define StartupCheck "--verify-ogd"
 #else
   #define StartupCheck "--verify-install"
@@ -22,10 +22,10 @@
 
 [Setup]
 #ifdef OgdDesktop
-AppId=LenluBMDesktop
-AppName=Lenlu BM
+AppId=LenluBMDesktop{#Edition}
+AppName=Lenlu BM {#Edition}
 OutputBaseFilename={#OutputName}
-SetupMutex=LenluBMDesktopSetup
+SetupMutex=LenluBMDesktop{#Edition}Setup
 #else
 #ifdef LocalStage
 AppName=Lenlu BM (Local Test)
@@ -76,8 +76,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [Icons]
 #ifdef OgdDesktop
-Name: "{userprograms}\Lenlu BM (Private Sheets)"; Filename: "{app}\LenluBM.exe"; Parameters: "--private-sheets"; WorkingDir: "{app}"; IconFilename: "{app}\LenluBM.ico"
-Name: "{userdesktop}\Lenlu BM"; Filename: "{app}\LenluBM.exe"; WorkingDir: "{app}"; IconFilename: "{app}\LenluBM.ico"; Tasks: desktopicon
+Name: "{userdesktop}\Lenlu BM {#Edition}"; Filename: "{app}\LenluBM.exe"; WorkingDir: "{app}"; IconFilename: "{app}\LenluBM.ico"; Tasks: desktopicon
 #endif
 Name: "{#Shortcut}"; Filename: "{app}\LenluBM.exe"; WorkingDir: "{app}"; IconFilename: "{app}\LenluBM.ico"
 

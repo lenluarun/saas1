@@ -12,6 +12,10 @@
                 if(e->accessibleName()==name){e->setText(value);return true;}
             return false;
         };
+        if(qEnvironmentVariableIsSet("BM_TEST_EDITION")){
+#include "editionHarness.h"
+            return;
+        }
         if(qEnvironmentVariableIsSet("BM_TEST_RESET_FORM")){
             connect(timer,&QTimer::timeout,this,[=]()mutable{
                 if(waiting)return;

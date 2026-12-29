@@ -3,7 +3,7 @@
         scroll->setWidget(shell->parentWidget());
     }
     void copyLink(QBoxLayout *box,QString caption,QString kind,QString id,QString prefix){
-        if(str("storage")=="sheets")return;
+        if(str("storage")!="site")return;
         button(box,caption,[=]{
             api("/tokens/"+kind+"/"+QUrl::toPercentEncoding(id),{},[=](QJsonValue v){
                 QApplication::clipboard()->setText(origin+prefix+v["token"].toString());
@@ -42,6 +42,10 @@
             doc["footer"]=sale["seller"]["brand"]["footer"].toString(data.value("tenant")["brand"]["footer"].toString());
             previewDocument(doc,sale["status"].toString("Receipt"),paper->currentText());
         });
+        if(str("storage")=="local"){
+            button(box,"Save PDF",[=]{savePaper(sale,text(sale,"status"),paper->currentText());});
+            finishForm(box);return;
+        }
         auto *formats=row(box);
         button(formats,"Save PDF",[=]{exportReceipt(sale,paper->currentText(),false);});
         button(formats,"ESC/POS",[=]{exportReceipt(sale,paper->currentText(),true);});

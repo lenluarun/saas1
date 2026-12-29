@@ -145,7 +145,12 @@
                 auto *sku=new QVBoxLayout;line->addLayout(sku);
                 label(sku,text(p,"sku"));auto *barcode=label(sku,text(p,"barcode"),"muted");
                 barcode->setTextInteractionFlags(Qt::TextSelectableByMouse);
-                button(sku,"Label",[=]{productLabel(p);},"flat");
+                auto *labelButton=button(sku,"Label",[=]{productLabel(p);},"flat");
+                labelButton->setContextMenuPolicy(Qt::ActionsContextMenu);
+                labelButton->addAction("Copy SKU",[=]{if(!waiting&&page=="inventory")QApplication::clipboard()->setText(text(p,"sku"));});
+                labelButton->addAction("Copy barcode",[=]{if(!waiting&&page=="inventory")QApplication::clipboard()->setText(text(p,"barcode"));});
+                labelButton->addAction("Edit product",[=]{if(!waiting&&page=="inventory")editProduct(p);});
+                labelButton->addAction("Show label",[=]{if(!waiting&&page=="inventory")productLabel(p);});
                 auto *price=wide?line:row(line);
                 label(price,money(p["price"].toDouble())+" / "+text(p,"unit"))->setStyleSheet("font-weight:700");
                 label(price,qty(p))->setStyleSheet(low(p)?"color:#d86d37":dark()?"color:#afdeb1":"color:#296348");

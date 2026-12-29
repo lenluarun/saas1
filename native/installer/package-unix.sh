@@ -9,7 +9,9 @@ version=$(cat "$build/ogd-version.txt")
 [[ $version =~ ^[1-9][0-9]{0,7}\.[0-9]\.[0-9]$ && ${version//./} -ge 105 ]]
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-base=Lenlu-BM-$version
+edition=$(cat "$build/bm-edition.txt")
+[[ $edition == cloud || $edition == local ]]
+base=Lenlu-BM-$edition-$version
 case "$(uname -s)" in
   Linux)
     [[ $(uname -m) == x86_64 ]]
@@ -33,6 +35,7 @@ case "$(uname -s)" in
     awk '/lib(Qt6|icu|avcodec|avformat|avutil|swresample|swscale).* => \//{print $3}' "$stage/linked" | sort -u |
       while IFS= read -r lib; do cp -L "$lib" "$app/lib/"; done
     [[ $(env -u QT_PLUGIN_PATH -u LD_LIBRARY_PATH QT_QPA_PLATFORM=offscreen "$app/LenluBM" --verify-ogd) == "$version" ]]
+    env -u QT_PLUGIN_PATH -u LD_LIBRARY_PATH QT_QPA_PLATFORM=offscreen "$app/LenluBM" --verify-edition "$edition"
     tar -C "$app" -czf "$stage/$file" .
     ;;
   Darwin)
@@ -55,13 +58,14 @@ case "$(uname -s)" in
       ditto -c -k --keepParent "$app" "$stage/notary.zip"
       xcrun notarytool submit "$stage/notary.zip" --keychain-profile "$BM_NOTARY_PROFILE" --wait
       xcrun stapler staple "$app"
-      codesign --verify --deep --strict -R 'anchor apple generic and identifier "me.lenlu.bm"' "$app"
+      codesign --verify --deep --strict -R 'anchor apple generic and identifier "me.lenlu.bm.'"$edition"'"' "$app"
       spctl --assess --type execute "$app"
     else
       file=Inspection-$file
       macdeployqt "$app" -codesign=-
     fi
     [[ $("$exe" --verify-ogd) == "$version" ]]
+    "$exe" --verify-edition "$edition"
     ditto -c -k --keepParent "$app" "$stage/$file"
     ;;
   *) exit 1;;
