@@ -2,7 +2,7 @@ import { platformOwner } from "./installation";
 import { Router, type Response } from "express";
 import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { audit, query, transaction } from "./db";
+import { audit, connection, query, transaction } from "./db";
 import { ip, limited } from "./security";
 import { digest, hashPassword } from "./crypto";
 import { allow } from "./operations";
@@ -24,11 +24,17 @@ const business = credentials.extend({
 
 export function enrollment(login: (res: Response, row: any) => Promise<void>) {
   const routes = Router();
-  routes.post("/signup", async (req, res) => {
+  routes.post(["/signup", "/native/join"], async (req, res) => {
+    const privateJoin = req.path.toLowerCase().startsWith("/native/");
+    // A private invitation can only create a staff record in the OGD directory.
+    // Never register a business, fall back to the website, or issue a site cookie.
+    if (privateJoin !== connection().control ||
+        (privateJoin && (req.get("X-BM-Client") !== "native" || !req.body?.invite)))
+      return res.status(400).json({error:"Open the Private Sheets invitation from your business owner."});
     if (await limited("enroll/" + ip(req), 12))
       return res.status(429).json({ error: "Try again in 15 minutes." });
     if (
-      !(await query.find("staff", { agency: true, role: "owner" }, {}, "id", 1))
+      !privateJoin && !(await query.find("staff", { agency: true, role: "owner" }, {}, "id", 1))
         .length
     )
       throw Error("Platform setup required");
@@ -90,10 +96,23 @@ export function enrollment(login: (res: Response, row: any) => Promise<void>) {
         });
         if (
           !owner ||
+          owner.disabled ||
           !tenant ||
           (tenant.expires && tenant.expires <= new Date())
         )
           throw Error("Invitation unavailable");
+        if (privateJoin) {
+          const scopes:Record<string,string> = {
+            cashier:"grocery", floor:"grocery", gate:"events", packer:"business", manager:"all"
+          };
+          const feature = ({grocery:"retail",events:"events",business:"commerce"} as Record<string,string>)[used.department];
+          const [plan] = await all.find("plans",{name:tenant.plan});
+          if (owner.agency || owner.platform_role || (owner.department ?? "all") !== "all" ||
+              !Object.hasOwn(scopes,used.role) || scopes[used.role] !== used.department ||
+              used.event_id || !plan ||
+              (feature && (!tenant.features?.[feature] || !plan.features?.[feature])))
+            throw Error("Invitation unavailable");
+        }
         await q.insert("staff", {
           tenant_id,
           id,
@@ -107,6 +126,7 @@ export function enrollment(login: (res: Response, row: any) => Promise<void>) {
         });
         await audit(q, tenant_id, id, "invite.accepted", invite.id);
       });
+      if (privateJoin) return res.status(201).json({ok:true});
       return login(res, { tenant_id, id });
     }
     const a = business.parse(req.body);

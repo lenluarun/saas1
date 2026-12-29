@@ -84,11 +84,15 @@ class Workspace final : public QWidget {
     void api(QString path, Obj post, Callback done, bool background=false, std::function<void(int,QString)> failed={}) {
         if(waiting) return;
         QNetworkRequest request{QUrl(origin+"/api"+path)};
-        if(path=="/native/ready"){
+        const bool probe=path=="/native/ready" || path.startsWith("/native/ready?");
+        if(probe){
             request.setAttribute(QNetworkRequest::CookieLoadControlAttribute,QNetworkRequest::Manual);
             request.setAttribute(QNetworkRequest::CookieSaveControlAttribute,QNetworkRequest::Manual);
+            request.setAttribute(QNetworkRequest::AuthenticationReuseAttribute,QNetworkRequest::Manual);
             request.setAttribute(QNetworkRequest::CacheLoadControlAttribute,QNetworkRequest::AlwaysNetwork);
+            request.setAttribute(QNetworkRequest::CacheSaveControlAttribute,false);
             request.setRawHeader("Cache-Control","no-store");
+            request.setRawHeader("Accept","application/json");
         }
         request.setTransferTimeout(20000);
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
@@ -116,8 +120,13 @@ class Workspace final : public QWidget {
             }
             // Readiness happens before authentication. A gateway challenge here
             // must not clear the existing private offline session or hide the cause.
-            if(path=="/native/ready" && failed && (status!=200 || reply->error())){
+            if(probe && failed && (status!=200 || reply->error())){
                 failed(status,obj["code"].toString());return;
+            }
+            if(probe){
+                const auto type=reply->header(QNetworkRequest::ContentTypeHeader).toString().section(';',0,0).trimmed();
+                done(type.compare("application/json",Qt::CaseInsensitive)==0 && result.isObject()?obj:Obj{});
+                return;
             }
             if(status==401 || (status==403 && path!="/login")){
                 if(failed)failed(status,obj["error"].toString());
@@ -270,13 +279,56 @@ class Workspace final : public QWidget {
         auto *v=new QVBoxLayout(panel);v->setContentsMargins(16,16,16,16);v->setSpacing(10);
         parent->addWidget(panel);if(!title.isEmpty())label(v,title,"brand");return v;
     }
+    // Retry only the anonymous GET when a gateway returns a stale or unrelated
+    // success response. Never retry a password or send it to a website workspace.
+    void preparePrivateLogin(Action authenticate,bool retry=false) {
+        auto path=QString("/native/ready");
+        if(retry)path+="?check="+QUuid::createUuid().toString(QUuid::WithoutBraces);
+        api(path,{},[=](QJsonValue status){
+            if(status["storage"]=="sheets" && status["schema"].isDouble() && status["schema"].toDouble()==1){
+                authenticate();return;
+            }
+            if(!retry){preparePrivateLogin(authenticate,true);return;}
+            if(status["storage"]=="site")
+                notice("This is the website workspace. Use standard BM sign-in. No credentials were sent.");
+            else
+                notice("Private Sheets could not be verified. Check your connection and app version, then try again. No credentials were sent.");
+        },false,[this](int status,QString code){
+            if(status==409 && code=="BM_SETUP_REQUIRED"){
+                notice("The OGD owner must create the first BM workspace in Owner tools → Desktop licenses → Lenlu BM. Your credentials were not sent.");
+                return;
+            }
+#ifdef BM_LOCAL_STAGE
+#ifdef Q_OS_ANDROID
+            notice("This Android device cannot reach the local test service. No credentials were sent.");
+#else
+            notice("Open Start-Local-Test.ps1, wait for the ready message, then retry. No credentials were sent.");
+#endif
+#else
+            if(status==403)notice("The private workspace check was blocked. No credentials were sent.");
+            else if(status==503)notice("Workspace sign-in is temporarily unavailable. Retry shortly or contact the OGD owner. Your credentials were not sent.");
+            else notice("Workspace server unavailable. Your credentials were not sent.");
+#endif
+        });
+    }
     void login() {
         auto *box=reset(true);
         bool expired=!renewEmail.isEmpty();
         auto *heading=label(box,expired?"Renew license":"Staff sign-in","title");
         if(width()<500)heading->setStyleSheet("font-size:32px");
 #ifdef BM_WINDOWS_WEB
-        label(box,"Private Sheets workspace. For website accounts, open Lenlu BM from Start.","muted");
+        label(box,"Private Sheets · Use the BM email and password set up by your business. Your OGD account activates the installer.","muted");
+        if(!expired){
+            button(box,"Open standard BM sign-in",[this]{
+                // Start the licensed WebView2 entry point without --private-sheets,
+                // tokens, form fields or any other arguments from this process.
+                if(QProcess::startDetached(QCoreApplication::applicationFilePath(),QStringList{}))close();
+                else notice("Open Lenlu BM from Windows Start or sign in at bm.lenlu.me/staff.");
+            },"flat");
+            button(box,"Create a business account",[]{
+                QDesktopServices::openUrl(QUrl("https://bm.lenlu.me/signup"));
+            },"flat");
+        }
 #else
         label(box,"Your commerce workspace","muted");
 #endif
@@ -343,35 +395,15 @@ class Workspace final : public QWidget {
             if(email->text().trimmed().isEmpty()||pw->text().isEmpty()){notice("Enter your email and password.");return;}
             if(needs) settings.setValue(consent,QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
             Obj payload{{"email",email->text().trimmed()},{"password",pw->text()},{"code",code->text()},{"renew",expired}};
-            rememberDevice=remember->isChecked()&&!expired;
-            payload["remember"]=rememberDevice;
-            if(!rememberDevice)saveSession({});
-            auto authenticate=[=]{
-            pw->clear();code->clear();
-            api("/login",payload,[=](QJsonValue answer){
-                if(answer["renewal"].toBool())signedOut("Renewal requested. Sign in after the owner renews your plan.");
-                else {renewEmail.clear();sync();}
-            });
-            };
-            api("/native/ready",{},[=](QJsonValue status){
-                if(status["storage"]=="sheets"&&status["schema"]==1)authenticate();
-                else notice("This server needs the OGD workspace update.");
-            },false,[this](int status,QString code){
-                if(status==409 && code=="BM_SETUP_REQUIRED"){
-                    notice("The OGD owner must create the first BM workspace in Owner tools → Desktop licenses → Lenlu BM. Your credentials were not sent.");
-                    return;
-                }
-#ifdef BM_LOCAL_STAGE
-#ifdef Q_OS_ANDROID
-                notice("This Android device cannot reach the local test service. No credentials were sent.");
-#else
-                notice("Open Start-Local-Test.ps1, wait for the ready message, then retry. No credentials were sent.");
-#endif
-#else
-                if(status==403)notice("The private workspace check was blocked. No credentials were sent.");
-                else if(status==503)notice("Workspace sign-in is temporarily unavailable. Retry shortly or contact the OGD owner. Your credentials were not sent.");
-                else notice("Workspace server unavailable. Your credentials were not sent.");
-#endif
+            payload["remember"]=remember->isChecked()&&!expired;
+            preparePrivateLogin([=]{
+                rememberDevice=payload["remember"].toBool();
+                if(!rememberDevice)saveSession({});
+                pw->clear();code->clear();
+                api("/login",payload,[=](QJsonValue answer){
+                    if(answer["renewal"].toBool())signedOut("Renewal requested. Sign in after the owner renews your plan.");
+                    else {renewEmail.clear();sync();}
+                });
             });
         },"primary");
         connect(pw,&QLineEdit::returnPressed,submit,&QPushButton::click);

@@ -205,7 +205,8 @@
             case 102:
             case 103:
                 ok=message->text().contains(stage==101?"credentials were not sent":
-                    stage==104?"create the first BM workspace":"OGD workspace update")
+                    stage==102?"Private Sheets could not be verified":
+                    stage==103?"Use standard BM sign-in":"create the first BM workspace")
                     && (click("Accept and continue")||click("Sign in"));
                 if(stage==104)stage=1;
                 break;

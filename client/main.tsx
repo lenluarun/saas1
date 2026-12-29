@@ -1,5 +1,5 @@
 import { Phone } from "./pages/Pairing";
-import { Signup } from "./pages/Enrollment";
+import { Invitation, Signup } from "./pages/Enrollment";
 import { Publisher } from "./Publisher";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -1032,6 +1032,11 @@ function App() {
               ).map(nav)}
             </nav>
             <div className="sidebottom">
+              {d.user.role === "owner" && (!d.user.department || d.user.department === "all") && (
+                <button className="navitem" onClick={() => { B(false); W(false); M(<Invitation />); }}>
+                  <Users size={16} /> Invite a teammate
+                </button>
+              )}
               <a className="navitem" href="/">
                 <ArrowUpRight size={16} />
                 Public website
@@ -1176,7 +1181,7 @@ createRoot(document.getElementById("root")!).render(
   route === "phone" ? (
     <Phone />
   ) : route === "signup" || route === "join" ? (
-    <Signup join={route === "join"} />
+    <Signup join={route === "join"} privateJoin={route === "join" && token === "private"} />
   ) : ["forgot", "reset", "profile"].includes(route) ? (
     <React.Suspense fallback={<Loading />}>
       <Security />

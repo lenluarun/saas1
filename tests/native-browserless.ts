@@ -31,17 +31,24 @@ gateway.get("/api/native/ready",(req,res)=>{
   assert.equal(req.get("cookie"),undefined);
   assert.equal(req.get("authorization"),undefined);
   assert.equal(req.get("cache-control"),"no-store");
+  assert.equal(req.get("accept"),"application/json");
   probes++;
+  if([3,5,8].includes(probes)){
+    assert.deepEqual(Object.keys(req.query),["check"]);
+    assert.match(String(req.query.check),/^[a-f0-9-]{36}$/i);
+  }else assert.deepEqual(Object.keys(req.query),[]);
   if(probes===1)return res.status(503).json({error:"Unavailable"});
-  if(probes===2)return res.json({storage:"sheets",schema:2});
-  if(probes===3)return res.json({storage:"site",schema:1});
-  if(probes===4)return res.status(409).json({code:"BM_SETUP_REQUIRED"});
+  if(probes<=3)return res.json({storage:"sheets",schema:2});
+  if(probes<=5)return res.json({storage:"site",schema:1});
+  if(probes===6)return res.status(409).json({code:"BM_SETUP_REQUIRED"});
+  // A stale gateway response recovers on the fresh anonymous check.
+  if(probes===7)return res.type("html").send("<html>Sign in</html>");
   res.json({storage:"sheets",schema:1});
 });
 gateway.post("/api/login",(req,_res,next)=>{
   if(req.get("X-BM-Client")==="native"){
     nativeLogins++;
-    assert.equal(probes,4+nativeLogins);
+    assert.equal(probes,7+nativeLogins);
   }
   next();
 });
@@ -143,7 +150,7 @@ try {
   };
   assert.equal(await run(), 42);
   assert.equal(nativeLogins,1);
-  assert.equal(probes,5);
+  assert.equal(probes,8);
   const journal = resolve(cwd, "outbox");
   const files = readdirSync(journal, {recursive:true}).map(String).filter(f => f.endsWith(".bm"));
   assert.equal(files.length, 1);

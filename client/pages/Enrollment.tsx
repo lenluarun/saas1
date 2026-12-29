@@ -65,9 +65,19 @@ function payload(form: HTMLFormElement) {
   const data = new FormData(form);
   return { ...Object.fromEntries(data), starter: data.has("starter") };
 }
-export function Signup({ join }: { join: boolean }) {
+export function Signup({ join, privateJoin = false }: { join: boolean; privateJoin?: boolean }) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const [invite] = useState(() => location.hash.slice(1));
+  const [created, setCreated] = useState(false);
+  useEffect(() => {
+    if (privateJoin && location.hash) history.replaceState(null, "", location.pathname);
+  }, [privateJoin]);
+  if (created) return <main className="login"><section className="card">
+    <h1>Private Sheets account created</h1>
+    <p>On Windows, open Start → Lenlu BM (Private Sheets). Sign in with your invitation email and the BM password you just chose.</p>
+    <p className="muted">If the workspace is waiting for a spreadsheet, ask the business owner to finish pairing it.</p>
+  </section></main>;
   return (
     <main className="login">
       <section className="card">
@@ -75,13 +85,13 @@ export function Signup({ join }: { join: boolean }) {
           <Mark />
           Lenlu BM
         </a>
-        <h1>{join ? "Join your team" : "Create a business"}</h1>
+        <h1>{privateJoin ? "Join Private Sheets" : join ? "Join your team" : "Create a business"}</h1>
         <p className="muted">
-          {join
+          {privateJoin ? "Enter the email your owner invited and choose your own BM password. This account is separate from the website and your OGD installer account." : join
             ? "Use the invitation and email provided by your owner."
             : "Open your own register, manage stock and invite staff."}
         </p>
-        <div className="tabs mt">
+        {!privateJoin && <div className="tabs mt">
           <a className={"btn " + (!join ? "primary" : "")} href="/signup">
             <Building2 size={15} />
             Business
@@ -90,7 +100,7 @@ export function Signup({ join }: { join: boolean }) {
             <UserPlus size={15} />
             Staff
           </a>
-        </div>
+        </div>}
         <form
           className="form"
           onSubmit={async (e) => {
@@ -98,6 +108,18 @@ export function Signup({ join }: { join: boolean }) {
             if (busy) return;
             setBusy(true);
             try {
+              if (privateJoin) {
+                const response = await fetch("/api/native/join", {
+                  method:"POST", credentials:"omit", redirect:"error", cache:"no-store",
+                  headers:{"Content-Type":"application/json","X-BM-Client":"native"},
+                  body:JSON.stringify(Object.fromEntries(new FormData(e.currentTarget)))
+                });
+                const result = await response.json();
+                if (response.status !== 201 || result.ok !== true)
+                  throw Error(result.error || "Check the email and ask your owner for a new invitation.");
+                setCreated(true);
+                return;
+              }
               await api("/signup", payload(e.currentTarget));
               sessionStorage.removeItem("tm.logout");
               location.replace(join ? "/staff" : "/pos");
@@ -115,7 +137,7 @@ export function Signup({ join }: { join: boolean }) {
                 name="invite"
                 minLength={48}
                 maxLength={48}
-                defaultValue={location.hash.slice(1)}
+                defaultValue={invite}
                 autoComplete="off"
               />
             </label>
@@ -133,9 +155,9 @@ export function Signup({ join }: { join: boolean }) {
                 ? "Create staff account"
                 : "Create business account"}
           </button>
-          <a href="/staff" className="textbtn">
+          {!privateJoin && <a href="/staff" className="textbtn">
             Already registered? Sign in
-          </a>
+          </a>}
         </form>
       </section>
     </main>
@@ -153,7 +175,8 @@ export function Invitation() {
         <div className="form">
           <p>
             Send this private link to the invited employee. It works once and
-            expires in 24 hours.
+            expires in 24 hours. They choose their own password, then open Lenlu BM
+            from Windows Start or use Staff sign-in at bm.lenlu.me/staff.
           </p>
           <label>
             Invitation link
@@ -170,6 +193,7 @@ export function Invitation() {
           >
             <Copy size={14} /> Copy link
           </button>
+          <button type="button" className="btn" onClick={() => {setLink("");setError("");}}>Invite another person</button>
         </div>
       ) : (
         <form
