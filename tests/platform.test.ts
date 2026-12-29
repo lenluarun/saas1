@@ -370,6 +370,8 @@ test("owner and organizer controls, private agreements, seat contention, bank re
   const homepage = {
     featured: "open-day",
     title: "This week",
+    revision:0, notice:"Read the announcement", noticeHref:"https://example.org/",
+    cta:"Start here",defaultService:"events",
     intro: "Choose a show.",
     accent: "#ffdd52",
     label: "Hall",
@@ -386,12 +388,16 @@ test("owner and organizer controls, private agreements, seat contention, bank re
     400,
   );
   await ok(admin, "owner/homepage", homepage);
+  assert.equal((await call(admin,"owner/homepage",{...homepage,title:"Stale edit"})).status,400);
+  assert.equal((await call(admin,"owner/homepage",{...homepage,revision:1,noticeHref:"javascript:alert(1)"})).status,400);
   const editor = await ok(admin, "owner/homepage");
+  assert.equal(editor.content.revision,1);
   assert.deepEqual(editor.events, [
     { slug: "open-day", name: "Open day", organizer: "Hall" },
   ]);
   const publicPage = await ok("", "public/homepage");
   assert.equal(publicPage.content.featured, "open-day");
+  assert.equal(publicPage.content.notice, homepage.notice);
   assert.equal(publicPage.events, undefined);
   await ok(shop, "studio/listings", { ...listing, published: false });
   assert.equal((await ok("", "public/homepage")).content.featured, undefined);
@@ -405,6 +411,16 @@ test("owner and organizer controls, private agreements, seat contention, bank re
     active: true,
     position: 3,
   };
+  const pastDate=new Date(Date.now()-60000).toISOString();
+  assert.equal((await call(admin,"owner/promotions",{...banner,upload:png,startsAt:future,endsAt:pastDate})).status,400);
+  const scheduled=await ok(admin,"owner/promotions",{...banner,upload:png,startsAt:future,endsAt:null});
+  assert.equal((await ok("","public/homepage")).promotions.length,0);
+  assert.equal((await call("","public/promotions/"+scheduled.id)).status,404);
+  await ok(admin,"owner/promotions",{...banner,...scheduled,version:1,startsAt:null,endsAt:pastDate});
+  assert.equal((await call("","public/promotions/"+scheduled.id)).status,404);
+  await ok(admin,"owner/promotions",{...banner,...scheduled,version:2,startsAt:pastDate,endsAt:future});
+  assert.equal((await call("","public/promotions/"+scheduled.id)).status,200);
+  await ok(admin,"owner/promotions",{...banner,...scheduled,version:3,remove:true});
   const ad = await ok(admin, "owner/promotions", { ...banner, upload: png });
   const home = await ok("", "public/homepage");
   assert.equal(home.content.title, homepage.title);

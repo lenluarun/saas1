@@ -4,13 +4,28 @@ import { z } from "zod";
 import { audit, query, transaction } from "./db";
 import { storePoster } from "./listing";
 
-const projection = "id title href position placement active mime version";
+const projection = "id title href position placement active mime version startsAt endsAt";
+const destination = z.union([z.literal(""), z.string().url().max(1500).refine(value=>{
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password;
+  } catch { return false; }
+})]);
+function visible(now = new Date()) {
+  return {
+    active:true, deleted_at:null,
+    $and:[
+      {$or:[{startsAt:null},{startsAt:{$lte:now}}]},
+      {$or:[{endsAt:null},{endsAt:{$gt:now}}]},
+    ],
+  };
+}
 export async function homepage(publicOnly = true) {
   const [[content], promotions] = await Promise.all([
     query.find("homepage", { id: "home" }),
     query.find(
       "promotions",
-      publicOnly ? { active: true } : { deleted_at: null },
+      publicOnly ? visible() : { deleted_at: null },
       { position: 1, id: 1 },
       projection,
     ),
@@ -31,12 +46,11 @@ export const media = express.Router();
 media.get("/:id", async (req, res) => {
   const [ad] = await query.find("promotions", {
     id: z.string().uuid().parse(req.params.id),
-    active: true,
-    deleted_at: null,
+    ...visible(),
   });
   if (!ad) return res.sendStatus(404);
   const data = Buffer.from(ad.data, "base64");
-  res.type(ad.mime).set("Accept-Ranges", "bytes");
+  res.type(ad.mime).set("Accept-Ranges", "bytes").set("Cache-Control","private, no-store");
   const ranges = req.range(data.length);
   if (Array.isArray(ranges) && ranges.type === "bytes" && ranges.length === 1) {
     const { start, end } = ranges[0];
@@ -58,6 +72,11 @@ editor.post("/homepage", async (req, res) => {
   const input = z
     .object({
       title: z.string().trim().max(54),
+      revision: z.number().int().nonnegative().optional(),
+      notice: z.string().trim().max(150).optional(),
+      noticeHref: destination.optional(),
+      cta: z.string().trim().max(32).optional(),
+      defaultService: z.enum(["retail","events","commerce"]).optional(),
       featured: z
         .string()
         .max(60)
@@ -82,7 +101,11 @@ editor.post("/homepage", async (req, res) => {
   if (input.hero)
     input.hero = await storePoster(input.hero, req.app.locals.media);
   await transaction(null, async (q) => {
-    await q.change("homepage", { id: "home" }, { $set: input }, true);
+    const {revision,...content} = input;
+    const [current] = await q.find("homepage",{id:"home"},{},"revision");
+    if (revision !== undefined && revision !== (current?.revision || 0))
+      throw Error("The homepage changed in another tab. Reload before saving.");
+    await q.change("homepage", { id: "home" }, { $set: content, $inc:{revision:1} }, true);
     await audit(
       q,
       res.locals.tenant.id,
@@ -104,21 +127,9 @@ editor.post(
         title: z.string().trim().min(1).max(140),
         placement: z.enum(["top", "programme", "bottom"]),
         position: z.number().int().min(0).max(9999),
-        href: z.union([
-          z.literal(""),
-          z
-            .string()
-            .url()
-            .max(1500)
-            .refine((url) => {
-              try {
-                const u = new URL(url);
-                return u.protocol === "https:" && !u.username && !u.password;
-              } catch {
-                return false;
-              }
-            }),
-        ]),
+        href: destination,
+        startsAt: z.string().datetime().nullable().optional(),
+        endsAt: z.string().datetime().nullable().optional(),
         active: z.boolean(),
         remove: z.boolean().optional(),
         upload: z.string().optional(),
@@ -126,6 +137,17 @@ editor.post(
       .parse(req.body);
     const { id = randomUUID(), version, remove, upload, ...fields } = v;
     const update: Record<string, unknown> = { ...fields };
+    // Older editors can toggle active without overwriting a saved schedule.
+    if (fields.startsAt !== undefined || fields.endsAt !== undefined) {
+      if (fields.startsAt === undefined || fields.endsAt === undefined)
+        throw Error("Submit both schedule fields. Use a blank date for no limit.");
+      const starts = fields.startsAt ? new Date(fields.startsAt) : null;
+      const ends = fields.endsAt ? new Date(fields.endsAt) : null;
+      if (starts && ends && starts >= ends)
+        throw Error("Choose an end time after the start time");
+      update.startsAt = starts;
+      update.endsAt = ends;
+    }
     if (remove)
       Object.assign(update, {
         active: false,

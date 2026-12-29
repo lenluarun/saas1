@@ -296,6 +296,10 @@ type Homepage = {
     hero?: string;
     accent?: string;
     featured?: string;
+    notice?: string;
+    noticeHref?: string;
+    cta?: string;
+    defaultService?: string;
   };
   promotions: {
     id: string;
@@ -303,6 +307,7 @@ type Homepage = {
     href: string;
     placement: string;
     mime: string;
+    endsAt?: string | null;
     version: number;
   }[];
 };
@@ -359,22 +364,33 @@ function Home({
 }) {
   const [page, setPage] = useState<Homepage>({ content: {}, promotions: [] });
   useEffect(() => {
-    let live = true;
+    let live = true, seq = 0;
     const refresh = () => {
+      const id=++seq;
       if (!document.hidden)
         loadApi("/public/homepage")
           .then((p) => {
-            if (live) setPage(p);
+            if (live && id === seq) setPage(p);
           })
           .catch(() => {});
     };
     refresh();
     const timer = setInterval(refresh, 60000);
+    document.addEventListener("visibilitychange",refresh);
     return () => {
       live = false;
+      document.removeEventListener("visibilitychange",refresh);
       clearInterval(timer);
     };
   }, []);
+  useEffect(() => {
+    const deadlines = page.promotions.flatMap(p => p.endsAt ? [Date.parse(p.endsAt)] : []);
+    if (!deadlines.length) return;
+    const timer=setTimeout(() => {
+      setPage(current=>({...current, promotions:current.promotions.filter(p=>!p.endsAt||Date.parse(p.endsAt)>Date.now())}));
+    },Math.min(2147483647, Math.max(0, Math.min(...deadlines)-Date.now()+20)));
+    return () => clearTimeout(timer);
+  }, [page.promotions]);
   const { content, promotions } = page;
   const feature =
     events.find((e) => content.featured && e.slug === content.featured) ||

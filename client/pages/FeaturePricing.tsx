@@ -7,6 +7,16 @@ import {
   type Rates, type RateState,
 } from "../../shared/planFinder";
 
+const eventOptions = [
+  {name:"Custom event pages",unit:"page"},
+  {name:"QR gate scanning",unit:"scanner"},
+  {name:"Organizer UPI reconciliation",unit:""},
+  {name:"Agreement management",unit:"agreement"},
+  {name:"Sponsored banners",unit:"banner"},
+  {name:"Promotional videos",unit:"video"},
+  {name:"Registration forms",unit:"form"},
+  {name:"Team passes",unit:"pass"},
+];
 function empty():Rates {
   const zero={price:0, included:0};
   return {base:0,discountBps:0,fees:{events:0,retail:0,commerce:0},
@@ -118,7 +128,20 @@ export function FeaturePricing(){
         </section>
         <section className="bm-box">
           <h3>Optional features</h3>
-          <p>Add any extra service. Leave the unit blank for a fixed monthly fee, or name a unit for quantity pricing.</p>
+          <p>Add any extra service. Leave the unit blank for a fixed monthly fee, or name a unit and set how many are included. Only units above that allowance are billed.</p>
+          <label>Add an event feature to pricing
+            <select value="" disabled={rates.extras.length>=maxExtras} onChange={e=>{
+              const name=e.target.value;
+              if (!name) return;
+              const unit=eventOptions.find(x=>x.name===name)?.unit || "";
+              message("");
+              set({...rates,extras:[...rates.extras,{id:crypto.randomUUID(),name,unit,price:0}]});
+            }}>
+              <option value="">Choose an event feature</option>
+              {eventOptions.filter(o=>!rates.extras.some(x=>x.name.trim().toLowerCase()===o.name.toLowerCase()))
+                .map(o=><option key={o.name}>{o.name}</option>)}
+            </select>
+          </label>
           <label>Add a billing feature to pricing
             <select value="" disabled={rates.extras.length>=maxExtras} onChange={e=>{
               const name=e.target.value;
@@ -137,7 +160,9 @@ export function FeaturePricing(){
             const update=(patch:Partial<typeof x>)=>set({...rates,extras:rates.extras.map(row=>row.id===x.id?{...row,...patch}:row)});
             return <div key={x.id} className="rate-extra">
               <label>Feature name<input required maxLength={60} value={x.name} onChange={e=>update({name:e.target.value})}/></label>
-              <label>Unit (optional)<input maxLength={30} placeholder="e.g. scanner" value={x.unit} onChange={e=>update({unit:e.target.value})}/></label>
+              <label>Unit (optional)<input maxLength={30} placeholder="e.g. scanner" value={x.unit} onChange={e=>update({unit:e.target.value,...(!e.target.value.trim()?{included:undefined}:{})})}/></label>
+              {x.unit.trim() && <NumberField label="Feature units included" kind="count" value={x.included||0} change={included=>update({included})}/>}
+
               <NumberField label="Feature rate (₹)" value={x.price} change={price=>update({price})}/>
               <button type="button" onClick={()=>{set({...rates,extras:rates.extras.filter(row=>row.id!==x.id)});check(true);message("")}}>Remove</button>
             </div>

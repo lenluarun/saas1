@@ -47,6 +47,10 @@ try {
   );
   await owner.goto("/owner/homepage");
   await owner.getByLabel("Headline").fill("City evenings");
+  await owner.getByLabel("Announcement",{exact:true}).fill("See our full calendar");
+  await owner.getByLabel("Announcement link").fill("https://example.org/calendar");
+  await owner.getByLabel("Sign-up button label").fill("Open your workspace");
+  await owner.getByLabel("Featured service").selectOption("commerce");
   await owner
     .getByLabel("Introduction")
     .fill("Find a date for your next night out.");
@@ -106,6 +110,9 @@ try {
   });
   await buyer.goto("/");
   await buyer.getByText("City evenings").waitFor();
+  await buyer.getByRole("link",{name:"Open your workspace"}).waitFor();
+  assert.equal(await buyer.getByRole("link",{name:"See our full calendar"}).getAttribute("href"),"https://example.org/calendar");
+  assert.equal(await buyer.getByRole("button",{name:"Online orders"}).getAttribute("aria-pressed"),"true");
   await buyer.getByRole("link",{name:"Get custom pricing"}).waitFor();
   await buyer.getByRole("button",{name:"Retail & billing"}).click();
   await buyer.getByRole("checkbox",{name:"Billing & inventory"}).and(buyer.locator(":checked")).waitFor();
@@ -196,6 +203,7 @@ try {
   await field("Feature name").fill("Gate scanners");
   await field("Unit (optional)").fill("device");
   await field("Feature rate (₹)").fill("40");
+  await field("Feature units included").fill("1");
   await owner.locator(".finder-result").getByText(/₹300/).waitFor();
   await editor.getByRole("button",{name:"Save draft"}).click();
   await owner.getByText(/Private draft saved/).waitFor();
@@ -208,15 +216,16 @@ try {
   await editor.getByRole("button",{name:"Publish prices"}).click();
   await owner.getByText(/Rates published/).waitFor();
   await buyer.reload();
+  await buyer.getByRole("button",{name:"Events & ticketing"}).click();
   await buyer.locator(".finder-result strong").filter({hasText:"₹300"}).waitFor();
   await buyer.getByLabel("Staff members",{exact:true}).fill("7");
   await buyer.getByLabel("Tickets",{exact:true}).fill("250");
   await buyer.getByLabel("Gate scanners",{exact:true}).check();
-  await buyer.getByLabel("Gate scanners quantity",{exact:true}).fill("3");
+  await buyer.getByLabel("Gate scanners quantity",{exact:true}).fill("4");
   await buyer.locator(".finder-result strong").filter({hasText:"₹1,070"}).waitFor();
   await buyer.getByRole("button",{name:"Retail & billing"}).click();
   assert.equal(await buyer.getByLabel("Tickets",{exact:true}).inputValue(),"250");
-  assert.equal(await buyer.getByLabel("Gate scanners quantity",{exact:true}).inputValue(),"3");
+  assert.equal(await buyer.getByLabel("Gate scanners quantity",{exact:true}).inputValue(),"4");
   await buyer.getByRole("button",{name:"Yearly",exact:true}).click();
   await buyer.getByText(/You save ₹1,284 per year/).waitFor();
   await buyer.locator(".finder-result strong").filter({hasText:"₹11,556"}).waitFor();
@@ -255,6 +264,7 @@ try {
   assert.match(enquiry!.message,/Yearly billing/);
   assert.match(enquiry!.message,/Tickets · 250/);
   assert.equal(enquiry!.quote.breakdown.total,1155600);
+  assert.match(enquiry!.message,/4 selected · 1 included · 3 ×/);
   assert.match(enquiry!.message,/Estimate ₹11,556 per year/);
   await owner.goto("/owner/feature-pricing");
   owner.once("dialog",d=>d.accept());
