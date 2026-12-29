@@ -35,6 +35,11 @@ Object.assign(process.env, {
 });
 const dir = await mkdtemp(join(tmpdir(), "bm-windows-"));
 const results = [];
+// Match the paint policy of both test processes. Independently reused tiles
+// can round antialiased borders differently, even on the same Edge version.
+// These switches do not change installed browser settings or application CSS.
+const paintArgs = ["--disable-partial-raster", "--disable-partial-swap"];
+let quotationsRepeated = false;
 let client, server, browser, executable;
 
 async function settle(page) {
@@ -92,9 +97,9 @@ async function compare(name, page, reference, edge) {
   if (name === "billing-quotations") {
     await Promise.all([page, reference].map(settle));
     const [appAgain, siteAgain] = await capturePair(name + "-repeat", page, edge);
-    assert.ok(appAgain.width === siteAgain.width && appAgain.height === siteAgain.height &&
-      appAgain.data.equals(siteAgain.data), "The repeated Quotations capture differs");
-    console.log("Repeated Quotations comparison passed");
+    quotationsRepeated = appAgain.width === siteAgain.width && appAgain.height === siteAgain.height &&
+      appAgain.data.equals(siteAgain.data);
+    console.log("Repeated Quotations identical", quotationsRepeated);
   }
   assert.equal(win.width, site.width);
   assert.equal(win.height, site.height);
@@ -149,12 +154,13 @@ try {
   });
   executable = spawn(resolve("build/web-test.exe"), [String(port), dir], {
     stdio: ["pipe", "pipe", "inherit"],
+    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: paintArgs.join(" ") },
   });
   stage = "connect to WebView2";
   const page = windowsView(executable, baseURL);
   await page.ready("/staff");
   stage = "start Edge";
-  browser = await chromium.launch({ channel: "msedge", headless: false });
+  browser = await chromium.launch({ channel: "msedge", headless: false, args: paintArgs });
   const web = await browser.newPage({ baseURL });
   console.log("Edge / WebView2 versions", browser.version(), await page.evaluate(() => navigator.userAgent));
   const edge = await web.context().newCDPSession(web);
@@ -355,6 +361,7 @@ try {
   assert.equal(await page.evaluate(async () => (await fetch("/api/data")).status), 401);
   console.log("Website two-factor enrollment, Windows challenge, authenticator sign-in and sign-out passed");
   assert.deepEqual(errors, []);
+  assert.ok(quotationsRepeated, "The repeated Quotations capture differs");
   assert.ok(results.every(r => r.changedPixels === 0), "Pixels differ. Review the comparison artifact.");
   assert.ok(results.every(r => r.sameLayout), "Control bounds or styles differ. Review the comparison artifact.");
 } finally {
