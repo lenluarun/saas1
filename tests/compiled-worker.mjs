@@ -311,8 +311,20 @@ try {
     2,
   );
   assert.deepEqual(await inspect(),{checked:6,missing:0,ownerless:0});
+  assert.equal(await other.inspectUnassignedBusiness("different-release"),null);
+  assert.equal(await other.inspectUnassignedBusiness("local-release"),null);
   await db.collection("tenants").insertOne({id:"awaiting-owner",name:"Pending assignment",status:"active"});
   assert.deepEqual(await inspect(),{checked:6,missing:0,ownerless:1});
+  const sealed = await other.inspectUnassignedBusiness("local-release");
+  assert.equal(typeof sealed,"string");
+  assert.equal(sealed.split(".").length,3);
+  assert.ok(!sealed.includes("awaiting-owner") && !sealed.includes("Pending assignment"));
+  const reportJob=await worker.queue("lenlu-bm-jobs", [
+    {id:randomUUID(),timestamp:new Date(),attempts:1,
+      body:{type:"owner-directory-check-739f0e9d-e31f-42f7-804c-cdc4671f645f",release:"local-release"}},
+  ]);
+  assert.equal(reportJob.outcome,"ok");
+  assert.equal(reportJob.retryMessages?.length ?? 0,0);
   const inspection = await worker.queue("lenlu-bm-jobs", [
     {id:randomUUID(),timestamp:new Date(),attempts:1,
       body:{ type:"booking-indexes-check-v1", release:"local-release" }},
