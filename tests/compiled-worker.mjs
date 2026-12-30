@@ -39,6 +39,7 @@ const mf = new Miniflare(
           MONGODB_URI: uri,
           MONGODB_DB: name,
           BM_CONTROL_DB: control.databaseName,
+          BM_CLOUD_DB: "lenlu_bm_cloud_"+id.replaceAll("-",""),
           BM_CONTROL_URI: uri,
           PUBLIC_BASE_URL: "https://example.invalid",
           QR_SECRET: randomBytes(48).toString("hex"),
@@ -183,6 +184,14 @@ try {
   await control.collection("tenants").insertOne({...tenant,name:"Native shop"});
   await probe(503);
   await control.collection("staff").updateOne({id:"qa"},{$set:{disabled:false}});
+  await probe(200);
+  for(const storage of ["local","cloud"]){
+    const response=await call("/api/native/ready",{headers:{...nativeHeaders,"X-BM-Edition":storage}});
+    assert.equal(response.status,200);
+    assert.deepEqual(await response.json(),{storage,schema:1});
+    assert.match(response.headers.get("cache-control"),/no-store/);
+    assert.equal(response.headers.get("set-cookie"),null);
+  }
   await probe(200);
   assert.equal((await call("/api/native/ready")).status,503);
   assert.equal((await (await call("/api/mode")).json()).available, undefined);

@@ -52,7 +52,8 @@ export default defineConfig(({ mode, isPreview }) => ({
           ...(mode !== "localtest" ? {
             BM_CONTROL_URI: bindings.secret(),
             BM_CONTROL_DB: bindings.text("lenlu_bm_control"),
-            ...(process.env.BM_CLOUD_DB ? {BM_CLOUD_DB: bindings.text(process.env.BM_CLOUD_DB)} : {}),
+            // Reuse only the private BM connection. Never route records to the site or account directory.
+            BM_CLOUD_DB: bindings.text(process.env.BM_CLOUD_DB ?? "lenlu_bm_cloud"),
           } : {}),
           QR_SECRET: bindings.secret(),
           // The hosted database URI contains only a username. Both native
