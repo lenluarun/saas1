@@ -16,7 +16,13 @@
                 entry("Email","owner@example.invalid");
                 entry("Password",qEnvironmentVariable("BM_TEST_PASSWORD"));
                 for(auto *c:scroll->widget()->findChildren<QCheckBox*>())c->setChecked(true);
+                if(phase==1)stage=100;
                 check(click("Accept and continue")||click("Sign in"));break;
+            case 100:
+                if(!check(profile.isEmpty()&&message->text().contains(local?"temporarily unavailable":"Cloud storage is unavailable")&&
+                          message->text().contains("credentials were not sent")))return;
+                qInfo()<<"Verified readiness failure, no credential submission and manual retry";
+                stage=1;check(click("Accept and continue")||click("Sign in"));break;
             case 1:
                 if(!check(!profile.isEmpty()&&str("storage")==BM_EDITION))return;
                 if(phase==3){

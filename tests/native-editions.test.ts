@@ -38,6 +38,29 @@ test("native editions isolate business storage, rotate grants and honor revocati
   }
   assert.equal((await api("cloud","/native/ready")).status,503);
   process.env.BM_CLOUD_DB=cloudName;
+  // Simulate an Atlas account with directory access but no Cloud role.
+  // The directory and legacy Sheets clients must stay usable in this case.
+  const {Collection} = await import("mongodb");
+  const original = Collection.prototype.findOne;
+  const probes: unknown[] = [];
+  const denied = t.mock.method(Collection.prototype,"findOne",function(this: InstanceType<typeof Collection>, ...args: unknown[]) {
+    if (this.dbName !== cloudName) return Reflect.apply(original,this,args);
+    probes.push([this.collectionName,args[0]]);
+    throw Error("private database error");
+  });
+  try {
+    const down = await api("cloud","/native/ready");
+    assert.equal(down.status,503);
+    assert.equal(down.body.code,"BM_CLOUD_UNAVAILABLE");
+    assert.ok(!JSON.stringify(down.body).includes("private database error"));
+    assert.equal((await api("local","/native/ready")).body.storage,"local");
+    assert.equal((await api("","/native/ready")).body.storage,"sheets");
+    assert.deepEqual(probes,[["workspaces",{_id:{$in:[]}}]]);
+  } finally {
+    denied.mock.restore();
+  }
+  assert.equal((await api("cloud","/native/ready")).status,200);
+  assert.equal(await cloud.listCollections().hasNext(),false);
   for(const mode of ["local","cloud"]) {
     assert.equal((await api(mode,"/native/ready")).body.storage,mode);
     const login=await api(mode,"/login",{email,password,remember:true});

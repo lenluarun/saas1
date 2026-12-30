@@ -23,7 +23,7 @@ import { owner, plans } from "./owner";
 import { native, billingOwner, requestPlan } from "./native";
 import { nativeControl, nativeBusiness, pairSheet, isSheetFailure, nativeStaffAvailable, nativeDirectoryBlocked } from "./nativeSheets";
 import { sessions, readDevice, renewDevice } from "./sessions";
-import { cloudDatabase, edition } from "./nativeEdition";
+import { cloudReadable, edition } from "./nativeEdition";
 import { security, resets, verifyFactor, limited, ip } from "./security";
 
 import express, {
@@ -312,10 +312,12 @@ app.post("/api/contact", async (req, res) => {
   res.json({ ok: true });
 });
 app.use("/api", nativeControl);
-app.get("/api/native/ready", privateAccess, (req,res)=>{
+app.get("/api/native/ready", privateAccess, async (req,res)=>{
   res.set("Cache-Control","no-store");
-  if (edition(req)==="cloud" && !cloudDatabase())
-    return res.status(503).json({code:"BM_CLOUD_UNAVAILABLE",error:"Cloud storage needs configuration."});
+  if (edition(req)==="cloud" && !(await cloudReadable()))
+    return res.set("Retry-After","15").status(503).json({
+      code:"BM_CLOUD_UNAVAILABLE",error:"Cloud storage is unavailable. Keep local changes and retry.",
+    });
   res.json({storage:edition(req) ?? "sheets",schema:1});
 });
 app.use("/api/native/auth", nativeResets);
