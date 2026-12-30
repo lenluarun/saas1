@@ -21,6 +21,7 @@ class Workspace final : public QWidget {
     QPointer<QWidget> searchBar;
     QPointer<QLabel> breadcrumb;
     QTimer refresh, deadline;
+    QElapsedTimer lastAccessCheck;
     QVBoxLayout *body = nullptr;
     QBoxLayout *shell = nullptr;
     QBoxLayout *actions = nullptr;
@@ -28,7 +29,8 @@ class Workspace final : public QWidget {
     QPointer<QWidget> panelToggle;
     bool railCollapsed=false;
     QComboBox *menu = nullptr;
-    Obj account, data, packingRequest;
+    // The displayed account also contains setup and branding edited on this device.
+    Obj serverManifest, account, data, packingRequest;
     Arr cachedBills;
     QString billsSynced;
     void forgetBills(){cachedBills={};billsSynced.clear();}
@@ -182,6 +184,7 @@ class Workspace final : public QWidget {
         forgetKey();passLists.clear();gateEvent.clear();gateName.clear();gateConflicts.clear();
         disconnected=false; rejected.clear(); refresh.stop(); deadline.stop(); checkedSetup=false; unmount();
         net.setCookieJar(new QNetworkCookieJar(&net));
+        serverManifest={};lastAccessCheck.invalidate();
         account={}; packages={}; readyPackages={}; data={}; cart={}; packingRequest={}; page.clear(); profile.clear();
         feedback.clear(); renewEmail.clear();coupon.clear();mobile.clear();customerId.clear();channel.clear();thumbnails.clear();productId.clear();inventoryTerm.clear();pickedStock.clear();inventoryOffset=0;lowOnly=false;showDeleted=false;
         forgetBills();
@@ -539,19 +542,33 @@ class Workspace final : public QWidget {
             }
             savedLogin={};
             if(!profile.isEmpty()&&profile!=identity){ signedOut("Workspace changed. Sign in again.");return; }
+            deadline.stop();
+            if(next.contains("expires") && !next.value("expires").isNull()){
+                const auto now=QDateTime::fromString(text(next,"now"),Qt::ISODate);
+                const auto expires=QDateTime::fromString(text(next,"expires"),Qt::ISODate);
+                if(!now.isValid()||!expires.isValid()||expires<=now){
+                    signedOut("Cannot verify license expiry. Sign in again.");return;
+                }
+                // Keep long licenses well within the platform timer range. Each
+                // verified manifest schedules the next check using server time.
+                deadline.start(int(qMin<qint64>(now.msecsTo(expires),86400000)));
+            }
             auto key=QByteArray::fromHex(next.take("journalKey").toString().toLatin1());
-            if(key!=journalKey){forgetKey();journalKey=key;}
-            if(account["assignedEvent"]!=next["assignedEvent"] || account["packages"]!=next["packages"]){
+            const bool keyChanged=key!=journalKey;
+            if(keyChanged){forgetKey();journalKey=key;}
+            const bool packagesChanged=account.value("packages")!=next.value("packages");
+            if(account.value("assignedEvent")!=next.value("assignedEvent") || packagesChanged){
                 forgetHistory();
                 passLists.clear();gateEvent.clear();gateName.clear();gateConflicts.clear();
             }
             bool recovered=disconnected;
             disconnected=false;
-            auto old=account;
-            old.remove("now");
-            account=next;
-            next.remove("now");
-            if(automatic && old==next && !recovered){
+            lastAccessCheck.start();
+            // Compare server replies, excluding only the clock and the separately
+            // checked key. Reading an absent field through operator[] inserts null.
+            const auto serverNow=next.take("now");
+            if(automatic && next==serverManifest && !keyChanged && !recovered){
+                account["now"]=serverNow;
 #ifdef BM_DEVICE_ONLY
                 rememberWorkspace();return;
 #endif
@@ -561,7 +578,8 @@ class Workspace final : public QWidget {
                         signedOut("Workspace changed. Please sign in.");return;
                     }
                     auto snapshot=result.toObject();
-                    bool changed=data["sales"]!=snapshot["sales"]||data["products"]!=snapshot["products"];
+                    const bool changed=data.value("sales").toArray()!=snapshot.value("sales").toArray() ||
+                                       data.value("products").toArray()!=snapshot.value("products").toArray();
                     setSnapshot(snapshot);
                     rememberWorkspace();
                     if(changed&&page=="home"&&section){
@@ -572,6 +590,9 @@ class Workspace final : public QWidget {
                 },true);
                 return;
             }
+            serverManifest=next;
+            account=next;
+            account["now"]=serverNow;
             profile=identity;
             auto keyName="installed/"+profile;
             QStringList accepted=settings.value(keyName).toStringList();
@@ -584,13 +605,8 @@ class Workspace final : public QWidget {
             }
             settings.setValue(keyName,keep);
             if(!readyPackages.isEmpty())feedback="Approved packages available in Plan & add-ons.";
-            if(owner()&&str("storage")!="local")restoreSetup(account["setup"].toObject());
-            deadline.stop();
-            qint64 ms=QDateTime::fromString(str("now"),Qt::ISODate).msecsTo(QDateTime::fromString(str("expires"),Qt::ISODate));
-            if(!str("expires").isEmpty())
-                deadline.start(int(qBound(qint64(1),ms,qint64(INT_MAX))));
-
-            if(old["packages"]!=next["packages"]){cart={};coupon.clear();mobile.clear();customerId.clear();channel.clear();}
+            if(owner()&&str("storage")!="local")restoreSetup(account.value("setup").toObject());
+            if(packagesChanged){cart={};coupon.clear();mobile.clear();customerId.clear();channel.clear();}
             packages={}; unmount(); theme();
             installNext(0);
         },automatic);
@@ -629,7 +645,7 @@ class Workspace final : public QWidget {
                 if(data.value("tenant")["id"]!=str("tenant")||data.value("user")["id"]!=str("actor")){
                     signedOut("Workspace changed. Please sign in.");return;
                 }
-                rememberWorkspace();refresh.start();
+                rememberWorkspace();lastAccessCheck.start();refresh.start();
                 if(str("storage")=="sheets"&&!account["paired"].toBool()&&owner()){
                     checkedSetup=true;page="plan";feedback="Pair your workspace spreadsheet to start.";
                 }
@@ -750,7 +766,7 @@ public:
         connect(&deadline,&QTimer::timeout,this,[this]{
             if(waiting){deadline.start(500);return;}
             if(QDateTime::fromString(str("expires"),Qt::ISODate)>QDateTime::currentDateTimeUtc()){
-                sync(); return;
+                sync(true); return;
             }
             signedOut("License ended. Sign in to check renewal.");
         });
@@ -758,7 +774,8 @@ public:
             if(s==Qt::ApplicationActive&&!profile.isEmpty()&&!waiting){
                 if(sessionEnd.isValid() && sessionEnd<=QDateTime::currentDateTimeUtc().addSecs(90) && !resumeGrant.isEmpty())
                     renewWorkspace();
-                else sync(true);
+                else if(disconnected || !lastAccessCheck.isValid() || lastAccessCheck.hasExpired(10000))
+                    sync(true);
             }
         });
         theme();login();

@@ -1,15 +1,20 @@
         const int phase=qEnvironmentVariableIntValue("BM_TEST_EDITION");
         const bool local=QStringLiteral(BM_EDITION)=="local";
         refresh.setInterval(60000);
+        QPointer<QLineEdit> draft;
+        QPointer<QWidget> dashboard;
 #include "deviceChecks.h"
         connect(timer,&QTimer::timeout,this,[=]()mutable{
             if(waiting)return;
             auto check=[=](bool ok){
-                if(!ok){grab().save("failure.png");qWarning()<<"Edition failure"<<phase<<stage-1<<page<<message->text();QCoreApplication::exit(1);}
+                if(!ok){grab().save("failure.png");qWarning()<<"Edition failure"<<phase<<stage<<page<<message->text();QCoreApplication::exit(1);}
                 return ok;
             };
             switch(stage++){
             case 0:
+#ifndef Q_OS_WIN
+                if(phase==2&&!check(testKeyring(false)))return;
+#endif
                 if(phase==2){resumeLogin();stage=8;break;}
                 if(phase==3&&!check(loadSession().isEmpty()))return;
                 grab().save("login.png");
@@ -33,7 +38,37 @@
                     }
                     stage=8;break;
                 }
-                if(page=="setup")check(click("Set up later"));
+                if(!check(page=="setup"&&(local?!deadline.isActive():deadline.remainingTime()>3600000)))return;
+                // The local name belongs to this device. The Cloud fixture has
+                // no saved setup yet, so the optional setup field is absent.
+                if(local&&!check(entry("Business name","Device shop")&&click("Save and continue")))return;
+                for(auto *field:scroll->widget()->findChildren<QLineEdit*>())
+                    if(field->accessibleName()==(local?"Business address":"Business name"))draft=field;
+                if(!check(draft!=nullptr))return;
+                draft->setText("Unsaved draft");
+                stage=101;sync(true);
+                break;
+            case 101:
+                if(!check(draft&&draft->isVisible()&&draft->text()=="Unsaved draft"&&page=="setup"&&
+                          (!local||str("name")=="Device shop")))return;
+                qApp->applicationStateChanged(Qt::ApplicationActive);
+                if(!check(!waiting&&scroll->isEnabled()&&message->isHidden()))return;
+                qInfo()<<"Verified stable setup during automatic refresh and reactivation";
+                stage=102;check(click("Set up later"));
+                break;
+            case 102:
+                if(!check(page=="home"))return;
+                dashboard=scroll->widget();
+                sync(true);
+                break;
+            case 103:
+            case 104:
+            case 105:
+                if(!check(dashboard&&dashboard==scroll->widget()&&page=="home"&&message->isHidden()))return;
+                qApp->applicationStateChanged(Qt::ApplicationActive);
+                if(!check(!waiting&&scroll->isEnabled()))return;
+                if(stage<=105)sync(true);
+                else {qInfo()<<"Verified stable dashboard across repeated checks";stage=2;}
                 break;
             case 2:
                 if(!check(screens().contains("bills")&&screens().contains("inventory")&&screens().contains("sale")))return;
@@ -110,6 +145,9 @@
                 if(!check(saved["resume"].toString().size()==64&&saved["edition"]==BM_EDITION))return;
                 saved["until"]=QDateTime::currentDateTimeUtc().addSecs(-1).toString(Qt::ISODate);
                 if(!check(saveSession(QJsonDocument(saved).toJson())))return;
+#ifndef Q_OS_WIN
+                if(!check(testKeyring(true)))return;
+#endif
                 QCoreApplication::exit(0);break;
             }
             case 8:

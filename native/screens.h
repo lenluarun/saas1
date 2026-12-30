@@ -222,6 +222,7 @@
                 if(action=="save")account[key]=payload["value"];
                 auto progress=result["setup"].toObject();
                 if(progress.isEmpty()){notice("Update the workspace server to synchronize setup.");return;}
+                if(str("storage")!="local")serverManifest["setup"]=progress;
                 account["setup"]=progress;restoreSetup(progress);
                 step=settings.value("setup/"+profile).toInt();
                 page=action=="defer" || step>=steps.size()?"home":"setup";
