@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkReleaseReady } from "./release-ready.mjs";
+import { checkReleaseReady, checkHostedReadiness } from "./release-ready.mjs";
 
 test("owner setup blocks release without treating it as an outage", async () => {
   await assert.rejects(checkReleaseReady(async () =>
@@ -33,6 +33,20 @@ test("a healthy Local handshake alone cannot authorize a release", async () => {
       init.headers["X-BM-Edition"] === "local" ?
         Response.json({storage:"local", schema:1}) : invalid), /cloud/);
   }
+});
+
+test("hosted 403 is inconclusive and can never authorize a release", async () => {
+  for (const blocked of ["local", "cloud"]) {
+    const denied = async (_url, init) => {
+      const storage = init.headers["X-BM-Edition"];
+      return storage === blocked ? new Response(null, {status:403}) : Response.json({storage,schema:1});
+    };
+    assert.equal(await checkHostedReadiness(denied), false);
+    await assert.rejects(checkReleaseReady(denied), {status:403});
+  }
+  await assert.rejects(checkHostedReadiness(async () => new Response(null, {status:503})), {status:503});
+  assert.equal(await checkHostedReadiness(async (_url, init) =>
+    Response.json({storage:init.headers["X-BM-Edition"],schema:1})), true);
 });
 
 test("block publication on unavailable or incompatible workspaces", async () => {
