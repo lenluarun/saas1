@@ -322,6 +322,8 @@ class Workspace final : public QWidget {
 #endif
 #else
             if(status==403)notice("The private workspace check was blocked. No credentials were sent.");
+            else if(status==503 && code=="BM_CLOUD_UNAVAILABLE")
+                notice("Cloud storage is unavailable. Ask the workspace administrator to check the BM Cloud database. Your credentials were not sent.");
             else if(status==503)notice("Workspace sign-in is temporarily unavailable. Retry shortly or contact the OGD owner. Your credentials were not sent.");
             else notice("Workspace server unavailable. Your credentials were not sent.");
 #endif

@@ -40,9 +40,12 @@ def main(platform):
         return
     root = Path("candidates")
     checks = []
+    expected = set()
     for edition in ("cloud", "local"):
         for system, names in targets(edition, version).items():
             key = f"bm-{edition}-{system}"
+            expected.add(key)
+            require({entry.name for entry in (root / key).iterdir()} == {"inspection.json"}, key)
             result = json.loads((root / key / "inspection.json").read_text(encoding="ascii"))
             files = result.pop("files")
             require(result == dict(version=version, source=source, edition=edition, platform=system), key)
@@ -51,7 +54,9 @@ def main(platform):
                 require(set(f) == {"name","size","sha256"} and type(f["size"]) is int and f["size"] > 0, key)
                 require(re.fullmatch(r"[a-f0-9]{64}", f["sha256"]), key)
                 checks.append(f"{f['sha256']}  {key}/{f['name']}\n")
-    require(len(list(root.iterdir())) == 12, "Unexpected target count")
+    # A local retry can have an earlier output file. Revalidate every input before replacing it.
+    require(len(expected) == 12 and {entry.name for entry in root.iterdir() if entry.name != "SHA256SUMS"} == expected,
+            "Unexpected target set")
     (root / "SHA256SUMS").write_text("".join(checks), encoding="ascii")
     print(f"Verified 12 inspection records for {source}, version {version}. No packages published.")
 

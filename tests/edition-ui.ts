@@ -23,10 +23,25 @@ const {hashPassword}=await import("../server/crypto");
 const control=withControl(connection),site=connection(),db=control.db,cloud=control.client.db(remote);
 const password=randomUUID(), email="owner@example.invalid";
 const routes:string[]=[];
+let probes=0, logins=0;
 const server=createServer((req,res)=>{
   assert.equal(req.headers["x-bm-edition"],mode);
   const path=req.url||"";
   if(mode==="local")assert.match(path,/^\/api\/(?:login|logout|native\/(?:ready|manifest|resume|(?:packages|resources)\/[a-z]+))$/);
+  if(path==="/api/native/ready"){
+    assert.equal(req.method,"GET");
+    assert.equal(req.headers.cookie,undefined);
+    assert.equal(req.headers.authorization,undefined);
+    if(++probes===1){
+      res.writeHead(503,{"Content-Type":"application/json","Cache-Control":"no-store"});
+      res.end(JSON.stringify(mode==="cloud"?{code:"BM_CLOUD_UNAVAILABLE"}:{error:"Temporary outage"}));
+      return;
+    }
+  }
+  if(path==="/api/login"){
+    assert.ok(probes>=2,"Failed readiness must not send credentials");
+    logins++;
+  }
   routes.push(path);app(req,res);
 });
 server.listen(37127,"127.0.0.1");
@@ -50,6 +65,7 @@ try{
     const [code]=await once(child,"exit");
     console.log("Phase",phase,code,routes.slice(-8));
     assert.equal(code,0);
+    assert.equal(logins,phase===3?2:1);
     const outbox=resolve(cwd,"outbox");
     const records=readdirSync(outbox,{recursive:true}).map(String).filter(f=>f.endsWith(".bm"));
     const devices=records.filter(f=>/(^|[\\/])device-/.test(f));

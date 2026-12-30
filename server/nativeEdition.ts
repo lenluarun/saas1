@@ -19,6 +19,22 @@ export function cloudDatabase() {
   return connection().client.db(name);
 }
 type CloudState = { _id: string; revision: number; sealed: string };
+// A configured database handle does not prove that the BM account can read
+// its workspaces. Use an empty key set to check find permission without
+// retrieving tenant records, creating a collection or testing a live write.
+export async function cloudReadable() {
+  try {
+    const db = cloudDatabase();
+    if (!db) return false;
+    await db.collection<CloudState>("workspaces").findOne(
+      {_id: {$in: []}}, {projection: {_id: 1}, maxTimeMS: 3000},
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function openCloud(tenant: string) {
   const db = cloudDatabase();
   if (!db) throw Error("Cloud storage unavailable");

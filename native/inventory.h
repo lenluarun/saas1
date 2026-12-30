@@ -90,9 +90,9 @@
         for(QJsonValue p:products)ids.insert(p["id"].toString());
         pickedStock.intersect(ids);
         inventoryActions();
-        if(width()>=1180)body->addSpacing(9);
+        if(width()>=1180)body->addSpacing(2);
         auto *box=card(body);
-        if(width()>=1180){box->setContentsMargins(21,20,21,14);box->setSpacing(14);}
+        if(width()>=1180){box->setContentsMargins(21,20,21,14);box->setSpacing(12);}
         bool wide=width()>=1180;
         auto *head=wide?static_cast<QBoxLayout*>(row(box)):box;
         auto *tabs=width()<380?head:static_cast<QBoxLayout*>(row(head));
@@ -138,7 +138,7 @@
             button(tools,"Clear selection",[this]{pickedStock.clear();showPage("inventory");},"flat");
             auto *header=new QFrame;stack->addWidget(header);
             header->setObjectName("stockHead");header->setStyleSheet(dark()?"QFrame#stockHead{background:#363933}":"QFrame#stockHead{background:#f7f6f0;border-top:1px solid #b5b6aa;border-bottom:1px solid #b5b6aa}");
-            auto *h=new QHBoxLayout(header);h->setContentsMargins(0,4,0,4);h->setSpacing(8);
+            auto *h=new QHBoxLayout(header);h->setContentsMargins(0,4,0,3);h->setSpacing(8);
             auto *check=new QCheckBox;check->setFixedWidth(26);check->setAccessibleName("Select all filtered products");
             h->addWidget(check);check->setEnabled(!filtered.isEmpty());
             auto align=[](QBoxLayout *r){
