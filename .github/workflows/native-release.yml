@@ -1,326 +1,202 @@
-name: BM native edition verification
+name: BM 1.0.5 unsigned file transfer
 on:
   workflow_dispatch:
     inputs:
       stage_unsigned:
-        description: Prepare unsigned downloads for both editions on main
+        description: Attach verified 1.0.5 assets to draft 503623027. Otherwise verify public downloads only.
         type: boolean
-        required: false
         default: false
-  push:
-    branches: [feature/native-workspace, review/bm-desktop-licensing]
-  pull_request:
-    paths: ['native/**', 'server/native*.ts', 'tests/*edition*', '.github/workflows/bm-desktop.yml', '.github/workflows/native-release.yml']
-permissions:
-  contents: read
+
+permissions: {}
+concurrency: bm-105-single-transfer
 env:
-  BM_LOCAL_STAGE: '0'
-  BM_PUBLISH: '0'
-concurrency:
-  group: lenlu-native-inspection-${{ github.sha }}
-  cancel-in-progress: false
+  SOURCE: 8e1f29281e6975de6a2649986d3b272af67d7546
+  TARGET: '503623027'
+  RUN_ID: '52774836939'
+  VERSION: '1.0.5'
+
 jobs:
-  version:
+  validate:
+    if: github.repository == 'lenluarun/saas1' && github.actor == 'lenluarun' && github.ref == 'refs/heads/release/upload-bm-1.0.5'
     runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      actions: read
+      contents: read
     outputs:
-      version: ${{ steps.number.outputs.version }}
-      stage: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.stage_unsigned && 'true' || 'false' }}
+      checks: ${{ steps.check.outputs.checks }}
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ env.SOURCE }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-python@v5
         with:
-          node-version: 24
-      - id: number
+          python-version: '3.12'
+      - name: Check source and retrieve the exact successful build
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node native/version.mjs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e --arg source "$SOURCE" '
+            .head_sha == $source and .event == "workflow_dispatch" and .head_branch == "main" and
+            .path == ".github/workflows/native-release.yml" and .conclusion == "success"' >/dev/null
+          gh run download "$RUN_ID" --name release-files-1.0.5 --dir files
+          gh run download "$RUN_ID" --pattern 'bm-*' --dir candidates
+          gh run download "$RUN_ID" --name inspection-checksums --dir recorded
+          GITHUB_SHA="$SOURCE" python native/inspection-digests.py verify
+          cmp candidates/SHA256SUMS recorded/SHA256SUMS
+      - name: Independently inspect all fourteen binaries and cross-check the original digests
+        id: check
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/validate.py" <<'PY'
+          from pathlib import Path, PurePosixPath
+          import hashlib, json, os, sys, tarfile, zipfile, runpy, plistlib
+          root = Path(sys.argv[1])
+          sha = "8e1f29281e6975de6a2649986d3b272af67d7546"
+          version = '1.0.5'
+          checks = root/'SHA256SUMS'
+          metadata = root/'release-manifest.json'
+          def digest(file):
+              with file.open('rb') as f:
+                  return hashlib.file_digest(f,"sha256").hexdigest()
+          def validname(name):
+              p=PurePosixPath(name.replace('\\','/'))
+              return not p.is_absolute() and '..' not in p.parts and ':' not in name
+          def ok(b, reason):
+              if not b: raise ValueError(reason)
+          sums=checks.read_text(encoding="ascii").splitlines()
+          records={line.split("  ")[1]:line.split("  ")[0] for line in sums}
+          ok(len(sums)==len(records)==15, "digest entry count")
+          ok(set(records)|{"SHA256SUMS"}=={p.name for p in root.iterdir()}, "file set")
+          ok(digest(metadata)==records[metadata.name], "manifest")
+          m=json.loads(metadata.read_text(encoding='ascii'))
+          ok(m["source"]==sha and m["signed"] is False and m["version"]==version,"release mismatch")
+          a=m['assets']
+          targets={"windows-x64":["Windows-x64-Setup.exe","Windows-x64.zip"],"linux-x64":["Linux-x64.tar.gz"],"macos-x64":["macOS-x64.zip"],"macos-arm64":["macOS-arm64.zip"],"android-arm64":["Android-arm64.apk"],"ios-arm64":["iOS-arm64.zip"]}
+          expected={("Lenlu-BM-"+ed.title()+"-"+version+"-UNSIGNED-"+ext, ed, platform) for ed in ("local","cloud") for platform,exts in targets.items() for ext in exts}
+          ok(len(a)==14 and {(f['name'],f['edition'],f['platform']) for f in a}==expected,"editions or platforms")
+          inspect=runpy.run_path('native/inspect-app.py')
+          for f in a:
+              name=f['name']
+              edition=f['edition']
+              os.environ['BM_EDITION']=edition
+              file=root/name
+              ok(file.is_file() and not file.is_symlink() and file.stat().st_size==f["size"] and file.stat().st_size>1000000, name)
+              ok(digest(file)==f["sha256"]==records[name], name)
+              if len(sys.argv)>2 and sys.argv[2]=="hashes":continue
+              if file.suffix==".exe":
+                  with file.open('rb') as fp: ok(fp.read(2)==b'MZ', name)
+              elif file.suffix==".gz":
+                  with tarfile.open(file,'r:gz') as t:
+                      files=t.getmembers()
+                      ok(all(validname(x.name) for x in files),name)
+                      exe=next(x for x in files if x.name.removeprefix('./')=='bin/LenluBM')
+                      ok(exe.isfile() and exe.mode&0o111, name)
+                      data=t.extractfile(exe).read()
+                      ok(data[:4]==b'\x7fELF' and data[18:20]==b'\x3e\x00',name)
+                      ok(inspect['contains'](data,'https://bm.lenlu.me') and inspect['contains'](data,'Lenlu BM '+edition.title()),name)
+              else:
+                  with zipfile.ZipFile(file) as z:
+                      ok(all(validname(n) for n in z.namelist()),name)
+                      if f['platform'].startswith('macos'):
+                          ok(not z.testzip(),name)
+                          info=plistlib.loads(z.read('LenluBM.app/Contents/Info.plist'))
+                          ok(info["CFBundleIdentifier"]=="me.lenlu.bm."+edition and info["CFBundleShortVersionString"]==version,name)
+                          data=z.read('LenluBM.app/Contents/MacOS/LenluBM')
+                          ok(inspect['contains'](data,'https://bm.lenlu.me') and inspect['contains'](data,'Lenlu BM '+edition.title()),name)
+                      else:inspect["check"](file,version)
+          print("Verified 12 targets, 14 packages, manifest, checksums and revision",sha)
+          received={(entry["edition"],entry["platform"],entry["size"],entry["sha256"]) for entry in a}
+          built=set()
+          for report in Path("candidates").glob("bm-*/inspection.json"):
+              r=json.loads(report.read_text())
+              for package in r["files"]:
+                  built.add((r["edition"],r["platform"],package["size"],package["sha256"]))
+          ok(len(built)==14 and received==built,"mismatched build records")
+          PY
+          python "$RUNNER_TEMP/validate.py" files
+          (cd files && sha256sum --check --strict SHA256SUMS)
+          echo "checks=$(sha256sum files/SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Confirm native service availability
+        if: inputs.stage_unsigned
+        run: node --input-type=module -e 'import {checkReleaseReady} from "./native/release-ready.mjs"; await checkReleaseReady()'
 
-  verify:
-    needs: version
+  attach:
+    needs: validate
+    if: inputs.stage_unsigned && github.actor == 'lenluarun' && github.ref == 'refs/heads/release/upload-bm-1.0.5'
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 12
+    permissions:
+      actions: read
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y libgl-dev libegl-dev libpulse0 libxkbcommon-dev libxcb-cursor0
-          pip install aqtinstall==3.3.0
-          aqt install-qt linux desktop 6.8.3 linux_gcc_64 -O "$RUNNER_TEMP/Qt" -m qtmultimedia
-          docker compose up -d --wait mongo-dev
-          npm ci
-      - name: Check workspace and Qt resources
-        run: |
-          python tests/unsigned-release.py
-          qt="$RUNNER_TEMP/Qt/6.8.3/gcc_64"
-          RCC="$qt/libexec/rcc" node native/pack-resources.mjs --check
-          cmake -S native -B harness -DCMAKE_PREFIX_PATH="$qt" -DBM_INTEGRATION_TEST=ON -DBM_RELEASE_VERSION=${{ needs.version.outputs.version }}
-          cmake --build harness --parallel 3
-          node_modules/.bin/tsx tests/native-browserless.ts harness/LenluBM
-          npm run build
-          npm test
-          node --test native/release-ready.test.mjs native/release-batch.test.mjs tests/sheet-export.mjs
-          CHROME_PATH="$(which google-chrome)" npm run test:browser
-          CHROME_PATH="$(which google-chrome)" node_modules/.bin/tsx tests/responsive.ts
-          npm run edge:build
-          node deploy/check-worker.mjs
-          npm run test:worker
-          npm run edge:check
-
-  desktop:
-    needs: version
-    uses: ./.github/workflows/bm-desktop.yml
-    with:
-      version: ${{ needs.version.outputs.version }}
-      stage_unsigned: ${{ needs.version.outputs.stage == 'true' }}
-
-  windows:
-    runs-on: windows-2022
-    needs: version
-    strategy:
-      fail-fast: false
-      matrix:
-        edition: [cloud, local]
-    timeout-minutes: 40
-    env:
-      BM_EDITION: ${{ matrix.edition }}
-      VERSION: ${{ needs.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Build and verify Windows x64
-        run: |
-          pip install aqtinstall==3.3.0 ninja
-          aqt install-qt windows desktop 6.8.3 win64_mingw -O C:/Qt -m qtmultimedia
-          aqt install-tool windows desktop tools_mingw1310 qt.tools.win64_mingw1310 -O C:/Qt
-          $env:PATH="C:\Qt\Tools\mingw1310_64\bin;C:\Qt\6.8.3\mingw_64\bin;$env:PATH"
-          cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DCMAKE_C_COMPILER=gcc -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64 "-DBM_RELEASE_VERSION=$env:VERSION" "-DBM_EDITION=$env:BM_EDITION" -DBM_TEST_OGD=ON
-          if ($LASTEXITCODE) {throw 'Configuration failed'}
-          cmake --build build --parallel 3
-          if ($LASTEXITCODE) {throw 'Build failed'}
-          node native/ogd-test.mjs build/ogd-test.exe
-          if ($LASTEXITCODE) {throw 'OGD tests failed'}
-      - name: Verify the Windows runtime and native installer in the disposable runner
-        if: env.BM_LOCAL_STAGE == '0' && env.BM_PUBLISH == '0'
-        run: |
-          $env:PATH="C:\Qt\Tools\mingw1310_64\bin;C:\Qt\6.8.3\mingw_64\bin;$env:PATH"
-          ./native/installer/package.ps1 -Build "$PWD/build" -Ogd bundled -Output "$PWD/out" -InspectOnly
-          if ((Get-AuthenticodeSignature out/runtime/LenluBM.exe).Status -ne 'NotSigned') {throw 'Unexpected signed binary'}
-          python native/inspect-app.py out/Lenlu-BM-Windows-x64-unsigned.zip $env:VERSION
-          if ($LASTEXITCODE) {throw 'Inspection failed'}
-          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
-          ./native/installer/package-desktop.ps1 -SaveRuntime staged
-          ./native/installer/check-windows-signing.ps1 -Version $env:VERSION
-          ./native/installer/verify-windows.ps1 -Version $env:VERSION
-      - name: Calculate package digests on the build host
+      - name: Attach only the approved files to the existing draft and check download bytes
         env:
-          BM_STAGE_UNSIGNED: ${{ needs.version.outputs.stage == 'true' }}
-        run: python native/inspection-digests.py windows-x64
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bm-${{ matrix.edition }}-windows-x64
-          path: inspection.json
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: needs.version.outputs.stage == 'true'
-        with:
-          name: unsigned-bm-${{ matrix.edition }}-windows-x64
-          path: unsigned-upload/
-          compression-level: 0
-          retention-days: 2
-          if-no-files-found: error
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ needs.validate.outputs.checks }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          check_draft() {
+            gh api "$repo/releases/$TARGET" > "$RUNNER_TEMP/release.json"
+            jq -e --arg source "$SOURCE" '.draft and .id==503623027 and .tag_name=="v1.0.5" and .target_commitish==$source' "$RUNNER_TEMP/release.json" >/dev/null
+          }
+          check_draft
+          test "$(gh api "$repo/commits/main" --jq .sha)" = "$SOURCE"
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name release-files-1.0.5 --dir files
+          cd files
+          echo "$EXPECTED  SHA256SUMS" | sha256sum --check --strict
+          sha256sum --check --strict SHA256SUMS
+          test "$(find . -type f | wc -l)" = 16
+          test "$(ls -A | wc -l)" = 16
+          for file in *; do
+            test -f "$file" && test ! -L "$file" || exit 1
+            case "$file" in
+              Lenlu-BM-Cloud-1.0.5-UNSIGNED-*|Lenlu-BM-Local-1.0.5-UNSIGNED-*|SHA256SUMS|release-manifest.json) ;;
+              *) exit 1 ;;
+            esac
+            check_draft
+            actual="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            remote=$(jq -r --arg file "$file" '.assets[]|select(.name==$file)|.digest' "$RUNNER_TEMP/release.json")
+            if [[ -n "$remote" ]]; then
+              test "$actual" = "$remote"
+            else
+              gh release upload v1.0.5 "$file" --repo "$GITHUB_REPOSITORY"
+            fi
+          done
+          check_draft
+          test "$(jq '.assets|length' "$RUNNER_TEMP/release.json")" = 16
+          for file in *; do
+            hash=$(sha256sum "$file" | cut -d' ' -f1)
+            id=$(jq -er --arg file "$file" --arg h "sha256:$hash" '.assets[]|select(.name==$file and .state=="uploaded" and .digest==$h)|.id' "$RUNNER_TEMP/release.json")
+            test "$(gh api "$repo/releases/assets/$id" -H 'Accept: application/octet-stream' | sha256sum | cut -d' ' -f1)" = "$hash"
+            echo "Verified draft download $file"
+          done
 
-  android:
-    needs: version
-    strategy:
-      fail-fast: false
-      matrix:
-        edition: [cloud, local]
+  public-check:
+    needs: validate
+    if: '!inputs.stage_unsigned'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    env:
-      BM_EDITION: ${{ matrix.edition }}
-      VERSION: ${{ needs.version.outputs.version }}
+    permissions:
+      contents: read
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools
-          log-accepted-android-sdk-licenses: false
-      - name: Build Android ARM64
+      - name: Verify public tag and download every published file
+        env:
+          EXPECTED: ${{ needs.validate.outputs.checks }}
         run: |
-          sdkmanager "platforms;android-35" "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018"
-          export ANDROID_SDK_ROOT="$ANDROID_HOME"
-          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018"
-          pip install aqtinstall==3.3.0 ninja
-          aqt install-qt linux desktop 6.10.3 linux_gcc_64 -O "$RUNNER_TEMP/Qt"
-          aqt install-qt linux android 6.10.3 android_arm64_v8a -O "$RUNNER_TEMP/Qt" -m qtmultimedia
-          git clone https://github.com/KDAB/android_openssl.git "$RUNNER_TEMP/openssl"
-          git -C "$RUNNER_TEMP/openssl" checkout b71f1470962019bd89534a2919f5925f93bc5779
-          "$RUNNER_TEMP/Qt/6.10.3/android_arm64_v8a/bin/qt-cmake" -S native -B build -GNinja \
-            -DCMAKE_BUILD_TYPE=Release -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 \
-            -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON -DQT_HOST_PATH="$RUNNER_TEMP/Qt/6.10.3/gcc_64" \
-            -DANDROID_OPENSSL="$RUNNER_TEMP/openssl" -DBM_RELEASE_VERSION="$VERSION" -DBM_EDITION="$BM_EDITION"
-          cmake --build build --parallel 3 --target apk
-          cd build/android-build
-          ./gradlew assembleRelease
-          mkdir -p ../../out
-          cp build/outputs/apk/release/*-unsigned.apk ../../out/Lenlu-BM-arm64-unsigned.apk
-          for file in ../../out/*; do unzip -tq "$file"; done
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging ../../out/Lenlu-BM-arm64-unsigned.apk > "$RUNNER_TEMP/badging"
-          package=me.lenlu.bm.$BM_EDITION
-          grep -F "package: name='$package' versionCode='${VERSION//./}' versionName='$VERSION'" "$RUNNER_TEMP/badging"
-          grep -F "android.permission.CAMERA" "$RUNNER_TEMP/badging"
-          grep -F "uses-feature-not-required: name='android.hardware.camera'" "$RUNNER_TEMP/badging"
-          grep -F "native-code: 'arm64-v8a'" "$RUNNER_TEMP/badging"
-          python3 ../../native/check-android.py ../../out/Lenlu-BM-arm64-unsigned.apk
-          if [[ "$BM_LOCAL_STAGE" == 0 && "$BM_PUBLISH" == 0 ]]; then
-            apk=../../out/Lenlu-BM-arm64-unsigned.apk
-            verifier="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-            test -x "$verifier"
-            if "$verifier" verify "$apk"; then echo 'Unexpected signed APK'; exit 1; fi
-            python3 ../../native/inspect-app.py "$apk" "$VERSION"
-          fi
-      - name: Calculate package digests on the build host
-        env:
-          BM_STAGE_UNSIGNED: ${{ needs.version.outputs.stage == 'true' }}
-        run: python native/inspection-digests.py android-arm64
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bm-${{ matrix.edition }}-android-arm64
-          path: inspection.json
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: needs.version.outputs.stage == 'true'
-        with:
-          name: unsigned-bm-${{ matrix.edition }}-android-arm64
-          path: unsigned-upload/
-          compression-level: 0
-          retention-days: 2
-          if-no-files-found: error
-
-  ios:
-    needs: version
-    strategy:
-      fail-fast: false
-      matrix:
-        edition: [cloud, local]
-    runs-on: macos-15
-    timeout-minutes: 45
-    env:
-      BM_EDITION: ${{ matrix.edition }}
-      VERSION: ${{ needs.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Generate Xcode project and build for iPhone and iPad
-        run: |
-          pip install aqtinstall==3.3.0
-          aqt install-qt mac desktop 6.8.3 clang_64 -O "$RUNNER_TEMP/Qt" --archives qtbase qtsvg qttools
-          aqt install-qt mac ios 6.8.3 ios -O "$RUNNER_TEMP/Qt" -m qtmultimedia
-          export QT_HOST_PATH="$RUNNER_TEMP/Qt/6.8.3/macos"
-          export QT_IOS="$RUNNER_TEMP/Qt/6.8.3/ios"
-          bash native/ios-build.sh "$VERSION"
-          mkdir out
-          app=$(find build-ios -type d -name LenluBM.app -print -quit)
-          test -x "$app/LenluBM"
-          ditto -c -k --keepParent "$app" out/Lenlu-BM-iOS-unsigned.zip
-          if [[ "$BM_LOCAL_STAGE" == 0 && "$BM_PUBLISH" == 0 ]]; then
-            if codesign -dv "$app"; then echo 'Unexpected signed app'; exit 1; fi
-            python3 native/inspect-app.py out/Lenlu-BM-iOS-unsigned.zip "$VERSION"
-          fi
-      - name: Calculate package digests on the build host
-        env:
-          BM_STAGE_UNSIGNED: ${{ needs.version.outputs.stage == 'true' }}
-        run: python native/inspection-digests.py ios-arm64
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bm-${{ matrix.edition }}-ios-arm64
-          path: inspection.json
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: needs.version.outputs.stage == 'true'
-        with:
-          name: unsigned-bm-${{ matrix.edition }}-ios-arm64
-          path: unsigned-upload/
-          compression-level: 0
-          retention-days: 2
-          if-no-files-found: error
-
-  complete:
-    needs: [version, verify, windows, desktop, android, ios]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: bm-*
-          path: candidates
-      - name: Check twelve target records against the workflow source and version
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-        run: python3 native/inspection-digests.py verify
-      - uses: actions/upload-artifact@v4
-        with:
-          name: inspection-checksums
-          path: candidates/SHA256SUMS
-          if-no-files-found: error
-      - uses: actions/download-artifact@v4
-        if: needs.version.outputs.stage == 'true'
-        with:
-          pattern: unsigned-bm-*
-          path: packages
-      - name: Verify every staged file and assemble both editions
-        if: needs.version.outputs.stage == 'true'
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-          BM_STAGE_UNSIGNED: 'true'
-        run: |
-          node native/release-ready.mjs
-          python3 native/inspection-digests.py assemble
-      - uses: actions/upload-artifact@v4
-        if: needs.version.outputs.stage == 'true'
-        with:
-          name: release-files-${{ needs.version.outputs.version }}
-          path: release-files/
-          compression-level: 0
-          retention-days: 5
-          if-no-files-found: error
+          set -euo pipefail
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY"
+          curl -fsSL --retry 3 "$api/releases/tags/v1.0.5" > release.json
+          jq -e '.id==503623027 and (.assets|length)==16 and (.draft|not) and (.prerelease|not)' release.json >/dev/null
+          test "$(curl -fsSL --retry 3 "$api/commits/v1.0.5" | jq -r .sha)" = "$SOURCE"
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/v1.0.5"
+          curl -fsSL --retry 3 "$base/SHA256SUMS" -o SHA256SUMS
+          echo "$EXPECTED  SHA256SUMS" | sha256sum --check --strict
+          while read -r hash file; do
+            curl -fsSL --retry 3 "$base/$file" -o "$file"
+          done < SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
