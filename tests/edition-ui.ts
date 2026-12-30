@@ -1,0 +1,123 @@
+// Real Qt forms and OS-protected temporary settings on Windows. Loopback only.
+import {randomUUID} from "node:crypto";
+import {once} from "node:events";
+import {spawn} from "node:child_process";
+import {createServer} from "node:http";
+import {resolve} from "node:path";
+import {readdirSync,readFileSync,mkdtempSync,mkdirSync} from "node:fs";
+import assert from "node:assert/strict";
+import {PDFDocument} from "pdf-lib";
+const [mode,exe]=process.argv.slice(2);
+assert.ok(["local","cloud"].includes(mode));
+const uri=process.env.MONGODB_TEST_URI;
+assert.match(uri||"",/^mongodb:\/\/127\.0\.0\.1:/);
+const suffix=randomUUID().replaceAll("-","");
+const name="lenlu_bm_control_"+suffix, remote="lenlu_bm_cloud_"+suffix;
+Object.assign(process.env,{NODE_ENV:"test",BM_CONTROL_URI:uri,BM_CONTROL_DB:name,BM_CLOUD_DB:remote,
+  ADMIN_EMAIL:"admin@example.invalid",ADMIN_PASSWORD:randomUUID(),QR_SECRET:randomUUID()});
+const {app}=await import("../server/index");
+const {connection,withControl,transaction}=await import("../server/db");
+const {initialize}=await import("../server/schema");
+const {createTenant}=await import("../server/seed");
+const {hashPassword}=await import("../server/crypto");
+const control=withControl(connection),site=connection(),db=control.db,cloud=control.client.db(remote);
+const password=randomUUID(), email="owner@example.invalid";
+const routes:string[]=[];
+const server=createServer((req,res)=>{
+  assert.equal(req.headers["x-bm-edition"],mode);
+  const path=req.url||"";
+  if(mode==="local")assert.match(path,/^\/api\/(?:login|logout|native\/(?:ready|manifest|resume|(?:packages|resources)\/[a-z]+))$/);
+  routes.push(path);app(req,res);
+});
+server.listen(37127,"127.0.0.1");
+await once(server,"listening");
+try{
+  await initialize(db,true);
+  await withControl(()=>transaction(null,q=>createTenant(q,"shop","Example shop","shop","Owner",email,password)));
+  await db.collection("staff").updateOne({email},{$set:{password:await hashPassword(password)}});
+  await db.collection("tenants").updateOne({id:"shop"},{$set:{plan:"Starter",features:{retail:true,commerce:false,events:false}}});
+  mkdirSync(".data",{recursive:true});
+  const cwd=mkdtempSync(resolve(".data/edition-"+mode+"-"));
+  console.log("Testing",mode,cwd);
+  for(const phase of [1,2,3]){
+    if(phase===3&&mode==="local"){
+      const update=await db.collection("tenants").updateOne({id:"shop"},
+        {$set:{plan:"Enterprise",status:"active",features:{retail:true,commerce:true,events:true}}});
+      assert.equal(update.matchedCount,1);
+    }
+    const child=spawn(resolve(exe),[],{cwd,windowsHide:true,stdio:"inherit",env:{...process.env,
+      QT_FORCE_STDERR_LOGGING:"1",QT_LOGGING_TO_CONSOLE:"1",QT_QPA_PLATFORM:"offscreen",BM_TEST_EDITION:String(phase),BM_TEST_PASSWORD:password}});
+    const [code]=await once(child,"exit");
+    console.log("Phase",phase,code,routes.slice(-8));
+    assert.equal(code,0);
+    const outbox=resolve(cwd,"outbox");
+    const records=readdirSync(outbox,{recursive:true}).map(String).filter(f=>f.endsWith(".bm"));
+    const devices=records.filter(f=>/(^|[\\/])device-/.test(f));
+    const snapshots=records.filter(f=>/(^|[\\/])workspace-/.test(f));
+    assert.equal(devices.length,mode==="local"?1:0);
+    assert.equal(snapshots.length,phase===1?1:0,"Logout must clear the remembered snapshot");
+    assert.equal(records.length,devices.length+snapshots.length);
+    for(const f of records){
+      const content=readFileSync(resolve(outbox,f));
+      assert.equal(content.subarray(0,4).toString(),"BM01");
+      for (const value of [password,email,"Synthetic buyer","Private sample","TEST01"]) {
+        assert.ok(!content.includes(value),"Private data visible in workspace storage");
+      }
+    }
+  }
+  assert.equal(routes.filter(path=>path==="/api/login").length,2);
+  assert.equal(routes.filter(path=>path==="/api/native/resume").length,1);
+  assert.equal(await db.collection("sessions").countDocuments({}),0);
+  assert.equal(await cloud.collection("workspaces").countDocuments({}),mode==="local"?0:1);
+  const sample=JSON.parse(readFileSync(resolve(cwd,"test-sheet-request.json"),"utf8"));
+  assert.equal(sample.edition,mode);
+  assert.equal(sample.kind,"Inventory");
+  assert.equal(sample.rows[1][0],"Private sample");
+  assert.ok(!JSON.stringify(sample).includes(password));
+  const files=readdirSync(cwd);
+  const inventory=files.filter(f=>f.endsWith(".xlsx"));
+  assert.equal(inventory.length,1);
+  assert.equal(readFileSync(resolve(cwd,inventory[0])).subarray(0,2).toString(),"PK");
+  assert.equal(files.filter(f=>f.endsWith(".pdf")).length,6);
+  assert.equal(files.filter(f=>f.endsWith(".csv")).length,4);
+  for(const paper of ["58mm","80mm","A4"])
+    assert.equal(files.filter(f=>f.includes("-"+paper+"-")&&f.endsWith(".pdf")).length,2);
+  for(const f of files){
+    if(f.endsWith(".pdf")){
+      const bytes=readFileSync(resolve(cwd,f));
+      assert.equal(bytes.subarray(0,5).toString(),"%PDF-");
+      const pdf=await PDFDocument.load(bytes);
+      assert.equal(pdf.getPageCount(),1,"Single item invoice unexpectedly split across pages in "+f);
+      const {width,height}=pdf.getPage(0).getSize();
+      const mm=f.includes("-58mm-")?58:f.includes("-80mm-")?80:210;
+      assert.ok(Math.abs(width*25.4/72-mm)<0.25);
+      assert.ok(Math.abs(height*25.4/72-(mm===210?297:210))<0.25);
+    }
+    if(f.endsWith(".csv")){
+      const text=readFileSync(resolve(cwd,f),"utf8");
+      if(f.includes("-inventory-")){
+        assert.ok(text.includes('"Private sample","TEST01","7891234567890","General","ea","10.00","'+
+          (mode==="local"?"3":"5")+'","0"'));
+      }else{
+        assert.match(text,/Synthetic buyer/);
+        assert.match(text,/25\.50/);
+      }
+    }
+  }
+  if(mode==="local"){
+    const encrypted=files.filter(f=>f.endsWith(".bm"));
+    assert.equal(encrypted.length,2);
+    for(const f of encrypted){
+      const content=readFileSync(resolve(cwd,f));
+      assert.equal(content.subarray(0,4).toString(),"BM01");
+      assert.ok(!content.includes("Private sample")&&!content.includes(password));
+    }
+  }
+  console.log(mode,"passed login, fresh process renewal, invoice, export, logout and re-login");
+}finally{
+  server.close();
+  if(db.databaseName===name)await db.dropDatabase();
+  if(cloud.databaseName===remote)await cloud.dropDatabase();
+  if(site.db.databaseName.startsWith("lenlu_test_"))await site.db.dropDatabase();
+  await Promise.all([control.client.close(),site.client.close()]);
+}

@@ -220,6 +220,8 @@ export async function initialize(db: Db, preserveExistingValidators = false) {
   await db
     .collection("sessions")
     .createIndex({ "pair.hash": 1 }, { sparse: true });
+  if (db.databaseName.startsWith("lenlu_bm_control"))
+    await db.collection("sessions").createIndex({resumeHash:1}, {unique:true, sparse:true});
   await db.collection("changes").createIndex({ tenant: 1 }, { unique: true });
   await db
     .collection("bookings")

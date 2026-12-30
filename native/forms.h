@@ -28,6 +28,7 @@
             }else if(type=="tier"){
                 inputs[name]=eventTiers(box);
                 inputs["questions"]=eventQuestions(box);
+                if(str("storage")=="local"){label(box,"Private event on this device","muted");continue;}
                 publish=new QCheckBox("Publish and open bookings");box->addWidget(publish);
                 inputs["publish"]=[=]{return publish->isChecked();};
             }else if(type=="unit"){
@@ -163,7 +164,7 @@
                         });
                     }
                 }
-                if(disconnected){
+                if(disconnected&&str("storage")!="local"){
                     label(box,billsSynced.isEmpty()?"Offline · Open bills online once to cache them.":
                         "Offline · Saved on this device "+date(billsSynced),"muted");
                     for(QJsonValue saved:cachedBills){
@@ -189,18 +190,37 @@
                         cachedBills.append(clean);
                     }
                     billsSynced=QDateTime::currentDateTimeUtc().toString(Qt::ISODate);rememberWorkspace();
-                    label(box,"Open a bill to preview or save a copy. Up to 50 recent bills are available offline with remembered sign-in.","muted");
+                    label(box,str("storage")=="local"?"Saved on this device. Select a bill to preview or export it.":"Open a bill to preview or save a copy. Up to 50 recent bills are available offline with remembered sign-in.","muted");
                 }
                 if(rows.toArray().isEmpty())label(box,page=="bills"?"Create your first bill.":"No records yet.","muted");
                 for(QJsonValue v:rows.toArray()){
-                    auto *r=width()<670?static_cast<QBoxLayout*>(box):row(box);
+                    auto *panel=new WorkspaceRow;box->addWidget(panel);
+                    panel->setAccessibleName(v["reference"].toString());
+                    auto *r=new QBoxLayout(width()<670?QBoxLayout::TopToBottom:QBoxLayout::LeftToRight,panel);
+                    r->setContentsMargins(0,0,0,0);
                     label(r,page=="bills"?v["reference"].toString()+" · "+v["document"]["customer"].toString():
                         v["name"].toString()+" · "+v["buyer"].toString()+" · "+v["state"].toString());
-                    if(r!=box)r->addStretch();
+                    if(width()>=670)r->addStretch();
                     label(r,money(v["total"].toDouble()));
                     if(page=="bills" && !v["paid_at"].isString())
                         button(r,"Edit bill",[=]{billForm(v.toObject());});
-                    if(page=="bills")button(r,"View bill",[=]{viewBill(v.toObject());});
+                    if(page=="bills"){
+                        auto bill=v.toObject();
+                        auto *open=button(r,"View bill",[=]{viewBill(bill);});
+                        auto live=[=]{return !waiting&&page=="bills"&&panel->isVisible()&&screens().contains("bills");};
+                        open->setContextMenuPolicy(Qt::ActionsContextMenu);
+                        open->addAction("Preview invoice",[=]{
+                            if(!live())return;
+                            auto doc=bill["document"].toObject();
+                            auto summary=invoiceQuote(doc,doc["couponPercent"].toDouble());
+                            summary["reference"]=bill["reference"];summary["total"]=bill["total"];
+                            previewDocument(summary,bill["paid_at"].isString()?"Paid":"Payment due","A4");
+                        });
+                        open->addAction("Copy invoice number",[=]{if(live())QApplication::clipboard()->setText(text(bill,"reference"));});
+                        if(!bill["paid_at"].isString())open->addAction("Edit bill",[=]{if(live())billForm(bill);});
+                        panel->addActions(open->actions());
+                        auto *more=button(r,"…",[=]{panel->options();},"flat");more->setAccessibleName("Invoice options");
+                    }
                     else button(r,"View booking",[=]{viewBooking(v.toObject());});
                 }
             });return;
@@ -288,6 +308,7 @@
             },"primary");
             return;
         }
+        storageOptions(body);
         if(str("role")=="owner")branding(brand);
         auto *team=card(body,"Team");
         for(QJsonValue member:data["staff"].toArray()){
@@ -306,7 +327,7 @@
                member["id"]!=account["actor"]&&!member["event_id"].isString())
                 button(team,"Edit staff",[=]{editStaff(member.toObject());});
         }
-        button(team,"Add staff",[this]{staffForm();});
+        if(str("storage")!="local")button(team,"Add staff",[this]{staffForm();});
         auto *options=card(body,"Workspace settings");
         button(options,"Account security",[this]{accountSecurity();});
         if(screens().contains("google"))button(options,"Google Workspace",[this]{showPage("google");});
@@ -334,5 +355,5 @@
     }
     void saveBrand(QString name,Obj brand){
         if(!brand.contains("template"))brand["template"]=data["template"];
-        api("/settings",{{"name",name},{"brand",brand}},[this](QJsonValue){feedback="Settings saved.";sync();});
+        api("/settings",{{"name",name},{"brand",brand}},[this](QJsonValue){feedback="Settings saved.";if(str("storage")=="local")showPage(page);else sync();});
     }

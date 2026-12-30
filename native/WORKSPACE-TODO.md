@@ -1,0 +1,97 @@
+# Lenlu BM native workspace checklist
+
+**30 December 2026 · GitHub candidate 1.0.5 · Publication on hold**
+
+Start here for both editions. A check mark covers only the stated evidence. The remaining rows in [the detailed regression list](TODO.md) still apply unless replaced below. The existing website is the reference for workspace behavior and styling. Public navigation, marketing, and site account pages stay on the website.
+
+## What to build
+
+| Capability | Lenlu BM Cloud | Lenlu BM Local |
+| --- | --- | --- |
+| App identity | `me.lenlu.bm.cloud` | `me.lenlu.bm.local` |
+| Workspace | Native C++17 and Qt Widgets | Same native interface and role model |
+| Business records | Separate BM cloud database, protected device cache and pending operations | Protected device records. No BM cloud business storage |
+| Google Workspace | Owner-approved, one-time export to a private sheet | Same export directly from the device, disabled by default |
+| Authentication | BM private directory and online license checks | Same. Local still requires initial online sign-in and periodic verification |
+| Mail | OGD for password resets only | Same |
+| Session | Remember this device by default. Sign out, revocation or an invalid license ends access | Same |
+
+**Release remains blocked.** The last directory check required first-owner setup. Verify the current live response after the two login deployments. OGD main already has protected first enrollment. No live enrollment, mail test or database changes are authorized. The Cloud edition requires a dedicated database. Local records stay separate per operator. The next draft version after published preview 1.0.4 is 1.0.5. The older local 1.0.6 experiment was never released.
+
+## 1. Native workspace and appearance
+
+- [x] Both edition targets start the Qt workspace after the applicable license check. The build no longer links the WebView2 host or launches the staff website. The workspace has no Public website button.
+- [x] Separate display names, package identifiers, settings, vault namespaces, desktop license files and update metadata by edition. Keep the separate Sheets simulator and its launcher for regression tests.
+- [x] Retain the existing fonts, yellow highlights, navigation, theme switch, workspace search, overview, notifications, refresh and sign-out. Add a sidebar toggle and Ctrl+K search shortcut on desktop.
+- [x] Compare the existing website and Windows Qt overviews at 1280 × 850 using the same synthetic shop, date, owner, plan and light theme. Match the four summary cards and daily trends, chart arrangement, navigation and recent transaction layout more closely. The breadcrumb position, typography, control sizes, icons, scrollbars and chart spacing still differ.
+- [x] Capture the website Inventory view and both editions with five units of the same ₹10 sample. Compare the product name, SKU, barcode, stock and price. Use `tests/edition-reference.ts` to reproduce the website fixture without editing the site.
+- [x] Add the native inventory toolbar and table, scan lookup and new barcode entry, test catalog, import preview, low-stock and search filters, multi-select, QR downloads, filtered CSV, Excel and JSON, row controls and batch details. Verify both directions of Excel interchange with the existing website libraries. Exercise quoted CSV, string identifiers, tax, fractional weights, malformed input and duplicates.
+- [ ] Complete the inventory comparison with owner, manager and floor accounts on both editions. Exercise every enabled button, camera input, large selections across pages, physical label output and long lists. Check the test-only catalog on both backends and verify cancellation during active downloads.
+- [x] Add an offline side-by-side review and a repeatable unmasked screenshot comparison at 1280 × 850. Verify the existing web client and public assets are unchanged. Differences include intended app-only controls.
+- [ ] Reach exact parity with identical fixtures. Capture both editions and the website at identical viewport, scale, date, role, feature set, language and theme. Compare typography, spacing, icons, charts, focus, scroll and dialogs. Only document exceptions the owner requested for the app.
+- [x] Verify native module grants for owner, manager, floor, cashier, packer and gate. Exercise enabled and disabled features and restrictions on assigned managers, department owners and agency staff. The checks use package definitions, alongside the owner UI tests.
+- [ ] Validate all roles in every enabled module. Compare setup, overview, POS, inventory, receive, put away, customers, orders, packing, events, bookings, gate, scanner, bills, receipts, reports, settings, team, security, plan and Google controls. Hide unsupported actions or explain the specific prerequisite before entry.
+- [x] Run the separate Sheets simulator across 19 screens and 13 widths from 320 to 1920 pixels. Fix the 768 to 800 pixel header and inventory toolbar overflow, repeat the bounds sweep and check the compact reset form. This covers layout in the Windows simulator.
+- [ ] Verify phone, tablet, compact desktop, high DPI, dark mode, keyboard navigation, text scaling, camera denial, rotation and screen readers. Recheck the website remains unchanged after every round.
+
+## 2. Sign-in, license and first enrollment
+
+- [x] Test a separate app account, eight-digit single-use OGD reset code, expiry, attempts, repeat requests, MFA, session revocation, failure handling and website account isolation. Use the private mail binding and simulated delivery only.
+- [x] Rehearse concurrent first-owner enrollment in an isolated directory. Exactly one owner can be created. The existing OGD review panel manages existing businesses. A protected first-enrollment action still needs verification.
+- [x] Use a revocable per-device grant in protected storage alongside a short-lived cookie. Validate the license and actor before renewal. Rotate the grant and reject replay, another edition, logout and expired access. Keep the password out of saved sessions.
+- [x] On Windows, close each Qt test process, force the saved cookie expiry, resume with no password entry, reopen the saved bill, explicitly sign out and sign back in. Test a duplicate renewal race on the server.
+- [ ] Test actual shutdown and cold boot on each target, sleep during renewal, an interrupted rotation, a locked or missing keyring, a revoked device, a changed role and expiry during checkout. Keep unsent work recoverable. Reconnect to revalidate when the current offline authorization ends. Test the signed desktop license independently from the business session.
+- [x] Rehearse first-owner setup through OGD and BM on a disposable private directory. Check dashboard status, invitations, owner and cashier login, rejected cross-edition sessions and logout in Local and Cloud.
+- [ ] Review the private enrollment plan. Confirm the authorized operator, business, owner, plan, enrollment procedure, backup, rollback and change window. Approve deployment, enrollment, real reset delivery and pilot access separately. Keep account details out of the repository.
+- [ ] After approval, validate both edition readiness responses and cloud database access, real owner and staff sign-in, OGD-only delivery, reset, MFA, revocation, renewal, logout and website isolation. Verify production mail does not send on ordinary logins.
+
+## 3. Local records, cloud and Google
+
+- [x] Use an atomic, authenticated, encrypted Local file scoped to the workspace and operator. Retain it across logout. Check the stored revision before replacement and refuse unreadable data. Exercise setup, product creation, a cash sale, deduplication, stock deduction, invoice creation and reopening with synthetic data.
+- [x] Restrict Local requests to identity, security, entitlement and module routes. Reject business API calls in both the client and the server. The observed Local test sent no business calls to BM and created zero cloud workspace documents.
+- [x] Exercise Cloud against a separate disposable database. Test encrypted storage, isolated tenants, a conflicting revision and restart readback. Fail closed when the cloud database is missing. Keep the older paired-sheet storage path separate.
+- [x] Offer inventory and bill CSV exports, local PDF previews and an encrypted Local data export. Exercise the Windows UI and inspect the generated files. Warn that readable exports are private.
+- [x] Add a direct, one-time inventory or bill summary export for a Google-enabled owner. Require explicit consent each time. The mock script verifies the key and workspace, protects text cells, refuses duplicate tabs and never writes into an existing tab. The legacy paired-sheet simulation remains separate.
+- [x] Exercise Local receiving and put away using the Qt forms. Move a unit between shelves, retry receiving, exclude expired stock, check earliest-expiry depletion, hold and resume a cart, and reject a repeated resume. Verify partial and full returns, stale credit rejection, one-use exchange references, cash plus Wallet split, earned and reversed loyalty points and insufficient store credit.
+- [x] Use a disposable account to install the approved commerce and event modules through Plan & add-ons. Create an order, refuse a wrong code, pack once, retry the operation, reject excess packing, issue a paid private pass, enforce capacity, review and admit once, reject a second gate attempt and verify stored records after reload.
+- [x] Prepare a [shared-device proposal](SHARED-DEVICE-PLAN.md) with role boundaries, migration checks, rollback and owner decisions. No access changes were made.
+- [ ] Reconcile funded store credit and positive refunds through the full operator interface. Complete assigned staff workflows, end-of-day reporting, and multi-operator order, event and booking tests. Local data remains isolated per operator. Review and approve a shared-device design before changing access boundaries.
+- [ ] Expand Cloud beyond a bounded snapshot and short offline cache. Verify offline writes and reconnect conflicts across two real devices, packet loss before and after commit, concurrent sale of the last unit, history pagination, quota handling, and recovery without double charging. Current Local records are bounded to 32 MiB, cloud snapshots to 8 MiB and offline caches to 12 MiB.
+- [x] Verify a Local backup against the signed-in owner, workspace, role, original key and schema. Restore into a separate empty test directory, reload, and reject altered bytes, another workspace, another operator and an occupied destination. Read the previous null collection representation. The device backup excludes pending requests.
+- [ ] Verify restore on shared computers and under limited disk space, key changes, legacy migration and cancellation. Test recovery of separate queued work and rollback. Refuse overwrites of a working store.
+- [x] Add an Android document destination and an iOS export-copy picker to the native export path. Android builds are unsigned. The Apple code still needs an Xcode build.
+- [ ] Check the destination picker, cancellation, permissions, accessible file locations and readback on Apple and Android devices. Verify export completeness, large lists, CSV formula handling and owner restrictions. Test an explicitly approved private spreadsheet only after consent. Full bidirectional reconciliation, Workspace account management and live Google delivery remain open.
+
+## 4. Documents and context actions
+
+- [x] Use an on-device document preview for draft and saved invoices, checkout and receipt views. Exercise an inventory sale in Local and reopen an invoice for ₹25.50 in both editions. Test the invoice context action and generate 58 mm, 80 mm and A4 preview PDFs. Verify the size and single page count for each one-item bill after renewal and after sign-in. Render the six samples and confirm the item, tax and total remain visible.
+- [x] Add native context actions on the invoice View button, product Label button and transaction lists. Offer preview, edit, open, label and copy actions where applicable.
+- [x] Add focusable product and bill rows with context actions, Menu and Shift+F10 handling, long-press handling and visible alternatives. Exercise the two keyboard shortcuts and the invoice preview action in the Windows test app.
+- [ ] Check each menu with real mouse, keyboard, touch and long press. Check restricted roles, empty lists, screen readers, invoice edits and stale selections after refresh. Extend the transaction list checks to each input method.
+- [x] Format new Local invoice references with seven digits, starting at INV-0000001. Preserve saved references on edits. Assert the formatted first invoice on save and reopen in the two-edition test.
+- [ ] Match website documents and printed output, including legacy reference reprints, for all templates, widths, field ordering, branding, tax splits, coupons, credits, mixed tenders, payment QR, multilingual content, overflow, page breaks, reprints and cancelled or queued records. Verify actual thermal printers, A4, PDF and ESC/POS output with matching totals. A preview PDF is a view of the available data.
+- [ ] Verify scanner controls on physical hardware, disabled permissions, continuous scans, offline admission, two-gate conflicts and safe retries. Reconcile day-end and multi-day reports by seller, channel and department, including late credits and India-time boundaries.
+
+## 5. Builds and publication
+
+| Target | Cloud | Local | Required before stable release |
+| --- | --- | --- | --- |
+| Windows x64 | Unsigned runtime and setup | Unsigned runtime and setup | Authenticode, timestamp, clean install, upgrade, repair, uninstall |
+| Android ARM64 | Unsigned inspection APK | Unsigned inspection APK | Separate signing approval, APK and store bundle, physical-device tests |
+| Linux x64 | Workflow prepared | Workflow prepared | Build, keyring tests, package signature and clean launch |
+| macOS Apple silicon | Workflow prepared | Workflow prepared | Native build, Developer ID, notarization, upgrade and rollback |
+| macOS Intel | Workflow prepared | Workflow prepared | Same checks on Intel |
+| iPhone and iPad ARM64 | Workflow prepared | Workflow prepared | Xcode, distribution profiles, approved delivery and device checks |
+
+- [x] Prepare a read-only inspection workflow for both editions on all six targets. Calculate SHA-256 on each runner and require records for both editions at the same version and source. Upload metadata only, never the unsigned binaries. Remove the prior preview publication path from this candidate workflow.
+- [x] Require both edition readiness responses before any future release. Simulate missing enrollment, a healthy Local endpoint with Cloud down, the legacy Sheets response, redirects and schema mismatches.
+- [x] Test the five-commit decision logic locally, including approval hold, a failed publication, retries, missing editions, mismatched versions, unsigned assets and version rollover. Verify the baseline and source against the local Git first-parent history. Exercise the four, five and six commit boundaries without creating commits or pushing. Release evidence is simulated.
+- [ ] Run the actual workflow on an authorized branch, trace every artifact to the same reviewed source revision and version and recheck the installation and security requirements above. No hosted run is implied by a local build.
+- [ ] Complete the OGD catalog, CLI, installer and update channel for each edition. Prevent cross-edition downloads and accidental data migration. Test prior-version upgrades and rollback on isolated profiles.
+- [ ] After explicit production approval, agree the baseline SHA, published version and protected branch. Count five genuine first-parent commits, including documentation on that branch. Use the fifth commit as the exact push and release source. Avoid artificial commits, skipped batches and tag replacement.
+- [ ] Connect the local batch check to protected branch enforcement and a trusted publisher. At commit five, freeze the next batch, increment the shared version and build number once, create and sign all twelve targets, verify provenance and checksums, publish the complete stable release and verify downloaded files. A failure keeps the freeze in place. Retry the same revision and version. Never substitute a partial release, draft or preview. Reconcile any partially published state before retry.
+- [x] Restrict release preparation to a draft. Source integration and login deployments are approved. No signing, real enrollment, credential changes, Google access, release assets or public release are approved. Android stays unsigned for private inspection.
+
+## Verification entry points
+
+See `tests/native-package-roles.test.ts`, `tests/stock-files.cpp`, `tests/stock-interop.mjs`, `tests/compare-native.mjs`, `native/deviceChecks.h`, `tests/native-editions.test.ts`, `tests/edition-ui.ts`, `tests/native-reset.test.ts`, `tests/native-first-owner.test.ts`, `tests/native-reset-form.mjs`, `tests/compiled-worker.mjs`, `tests/native-browserless.ts`, `tests/sheet-export.mjs` and `native/release-batch.test.mjs`. The [continuation prompt](CONTINUE.md) lists the next steps. Preserve the older task-specific checks in [TODO.md](TODO.md).

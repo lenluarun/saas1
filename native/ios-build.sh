@@ -3,8 +3,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${QT_IOS:?Set QT_IOS to the Qt 6.8.3 ios kit directory}"
 version=${1:-1.0.0}
+edition=${BM_EDITION:-cloud}
+[[ $edition == cloud || $edition == local ]]
 "$QT_IOS/bin/qt-cmake" -S native -B build-ios -G Xcode \
-  -DQT_HOST_PATH="${QT_HOST_PATH:-$QT_IOS/../macos}" -DBM_RELEASE_VERSION="$version" -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DQT_HOST_PATH="${QT_HOST_PATH:-$QT_IOS/../macos}" -DBM_RELEASE_VERSION="$version" -DBM_EDITION="$edition" -DCMAKE_OSX_ARCHITECTURES=arm64 \
   -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
 cmake --build build-ios --config Release --target LenluBM --parallel 3
 
@@ -16,7 +18,7 @@ plist="$app/Info.plist"
 test -n "$(plutil -extract NSCameraUsageDescription raw "$plist")"
 test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$version"
 test "$(plutil -extract CFBundleVersion raw "$plist")" = "${version//./}"
-test "$(plutil -extract CFBundleIdentifier raw "$plist")" = "me.lenlu.bm"
+test "$(plutil -extract CFBundleIdentifier raw "$plist")" = "me.lenlu.bm.$edition"
 test "$(plutil -extract CFBundleExecutable raw "$plist")" = "LenluBM"
 test -n "$(plutil -extract UILaunchStoryboardName raw "$plist")"
 lipo "$app/LenluBM" -verify_arch arm64

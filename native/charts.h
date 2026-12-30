@@ -13,12 +13,12 @@ public:
         for(double v:prior)maximum=qMax(maximum,v);
         maximum=std::ceil(maximum/4000)*4000;
         QStringList ticks;
-        int left=40;
+        int left=30;
         for(int j=0;j<=4;j++){
             ticks<<"₹"+QString::number(maximum/400*j,'g',4);
             left=qMax(left,QFontMetrics(font).horizontalAdvance(ticks.last())+6);
         }
-        QRectF area(left,14,qMax(1,width()-left-28),height()-44);
+        QRectF area(left,14,qMax(1,width()-left-6),height()-44);
         for(int j=0;j<=4;j++){
             double y=area.bottom()-area.height()*j/4;
             p.setPen(QPen(QColor("#b7b7ab"),1,Qt::DashLine));
@@ -33,7 +33,7 @@ public:
                 points<<QPointF(x,area.bottom()-values[i]*area.height()/maximum);
                 if(active && i%qMax<int>(1,int(std::ceil(values.size()*64/area.width())))==0){
                     p.setPen(QColor("#82847e"));
-                    p.drawText(QRectF(x-28,area.bottom()+10,56,18),Qt::AlignCenter,start.addDays(i*interval).toString("MMM d"));
+                    p.drawText(QRectF(qBound(0.,x-28.,double(qMax(0,width()-56))),area.bottom()+10,56,18),Qt::AlignCenter,start.addDays(i*interval).toString("MMM d"));
                 }
             }
             p.setPen(QPen(QColor(active?"#df7049":"#aeb2a8"),active?2.5:1.8,active?Qt::SolidLine:Qt::DashLine));
@@ -59,7 +59,7 @@ public:
         p.setPen(palette().color(QPalette::WindowText));
         auto f=p.font();f.setPixelSize(11);p.setFont(f);
         p.drawText(r.translated(0,-14),Qt::AlignCenter,"Total sales");
-        f.setPixelSize(20);f.setBold(true);
+        f.setPixelSize(24);f.setBold(true);
         QString amount="₹"+QString::number(sum/100.0,'g',7);
         while(QFontMetrics(f).horizontalAdvance(amount)>97&&f.pixelSize()>11)f.setPixelSize(f.pixelSize()-1);
         p.setFont(f);p.drawText(r.translated(0,11),Qt::AlignCenter,amount);

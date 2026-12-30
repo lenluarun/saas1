@@ -7,7 +7,8 @@ case "$arch" in
   x86_64) suffix=x64;;
   *) exit 1;;
 esac
-zip="out/Inspection-Lenlu-BM-$version-macOS-$suffix.zip"
+edition=${BM_EDITION:?edition}
+zip="out/Inspection-Lenlu-BM-$edition-$version-macOS-$suffix.zip"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 export HOME="$stage/profile"
@@ -21,7 +22,7 @@ mv "$stage/unpacked/LenluBM.app" "$app"
 ln -s "$app" "$HOME/Desktop/LenluBM.app"
 test -x "$exe" && test ! -L "$exe"
 test "$(lipo -archs "$exe")" = "$arch"
-test "$(plutil -extract CFBundleIdentifier raw -o - "$plist")" = me.lenlu.bm
+test "$(plutil -extract CFBundleIdentifier raw -o - "$plist")" = "me.lenlu.bm.$edition"
 test "$(plutil -extract CFBundleShortVersionString raw -o - "$plist")" = "$version"
 test -n "$(plutil -extract NSCameraUsageDescription raw -o - "$plist")"
 codesign --verify --deep --strict --verbose=2 "$app"
@@ -29,6 +30,7 @@ test -d "$app/Contents/Frameworks/QtCore.framework"
 test -f "$app/Contents/PlugIns/platforms/libqcocoa.dylib"
 if otool -L "$exe" | grep -E '/(Users|opt|private/tmp)/'; then exit 1; fi
 probe(){
+  env -i PATH=/usr/bin:/bin HOME="$HOME" TMPDIR="$stage" "$exe" --verify-edition "$edition"
   test "$(env -i PATH=/usr/bin:/bin HOME="$HOME" TMPDIR="$stage" "$exe" --verify-ogd)" = "$version"
 }
 probe

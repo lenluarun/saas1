@@ -10,10 +10,10 @@ if (Test-Path -LiteralPath $Output) { throw 'Choose a fresh packaging directory'
 if ((Get-Content "$Build/CMakeCache.txt" -Raw) -notmatch 'BM_INTEGRATION_TEST:BOOL=OFF') { throw 'Release builds only' }
 New-Item -ItemType Directory -Path $runtime,$bundle | Out-Null
 Copy-Item -LiteralPath "$Build/LenluBM.exe" -Destination $runtime
-$web = (Get-Content "$Build/CMakeCache.txt" -Raw) -match 'BM_WEBVIEW2_SDK:PATH='
+$msvc = (Get-Content "$Build/CMakeCache.txt" -Raw) -match 'CMAKE_CXX_COMPILER:[^=]+=.*[/\\]cl.exe'
 windeployqt.exe --release --no-translations --no-opengl-sw --no-system-d3d-compiler --no-compiler-runtime "$runtime/LenluBM.exe"
 if ($LASTEXITCODE) {throw 'Qt deployment failed'}
-if ($web) {
+if ($msvc) {
     # Deploy the redistributable CRT locally for users without Visual Studio.
     $crt = Get-ChildItem "$env:VCToolsRedistDir\x64\Microsoft.VC*.CRT" -Directory | Select-Object -First 1
     if (!$crt) { throw 'MSVC redistributable runtime not found' }

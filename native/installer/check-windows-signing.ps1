@@ -2,7 +2,9 @@
 param([Parameter(Mandatory)][string]$Version)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/windows-signature.ps1"
-$inspection = "out/Inspection-Lenlu-BM-$Version-Windows-x64-Setup.exe"
+$edition=$env:BM_EDITION
+if ($edition -cnotin @("local","cloud")) { throw "Choose a native edition" }
+$inspection = "out/Inspection-Lenlu-BM-$edition-$Version-Windows-x64-Setup.exe"
 $exe = 'staged/runtime/LenluBM.exe'
 if ((Get-FileHash -LiteralPath $exe).Hash -ne (Get-FileHash -LiteralPath 'build/LenluBM.exe').Hash) {
     throw 'The runtime staged for signing differs from the inspected application'

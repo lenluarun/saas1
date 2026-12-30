@@ -8,7 +8,7 @@
     bool saveRequest(QString name,Obj request){
         if(journalKey.size()!=32 || profile.isEmpty())return false;
         auto bytes=QJsonDocument(request).toJson(QJsonDocument::Compact);
-        if(bytes.size()>(name==cacheFile()?12:1)*1024*1024)return false;
+        if(bytes.size()>(name.startsWith("device-")?32:name==cacheFile()?12:1)*1024*1024)return false;
         QByteArray encoded("BM01");
         encoded.resize(44+bytes.size());
         quint32 nonce[6];QRandomGenerator::system()->fillRange(nonce);
@@ -26,8 +26,11 @@
     }
     Obj readRequest(const QString &name) {
         QFile file(outbox().filePath(name));
-        if(!file.open(QFile::ReadOnly)||file.size()>(name==cacheFile()?12:1)*1024*1024+44)return {};
-        auto encoded=file.readAll();file.close();
+        if(!file.open(QFile::ReadOnly)||file.size()>(name.startsWith("device-")?32:name==cacheFile()?12:1)*1024*1024+44)return {};
+        return decodeRequest(name,file.readAll());
+    }
+    Obj decodeRequest(const QString &name,const QByteArray &encoded){
+        if(encoded.size()>(name.startsWith("device-")?32:name==cacheFile()?12:1)*1024*1024+44)return {};
         QByteArray bytes;
         bool legacy=name.endsWith(".json") && encoded.startsWith("{");
         if(legacy)bytes=encoded;
