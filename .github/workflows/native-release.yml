@@ -33,7 +33,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Check source and retrieve the exact successful build
+      - name: Check original jobs and retrieve the twelve verified builds
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -47,14 +47,14 @@ jobs:
             ([.jobs[] | select(.conclusion == "success")] | length) == 14 and
             ([.jobs[] | select(.name == "complete" and .id == 163356813150) | .steps[] |
               select(.name == "Check twelve target records against the workflow source and version" and .conclusion == "success")] | length) == 1' >/dev/null
-          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/163356813150/logs" > "$RUNNER_TEMP/final-step.log"
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/jobs/163356813150/logs" -o "$RUNNER_TEMP/final-step.log"
           grep -Fq 'Native local sign-in unavailable (HTTP 403)' "$RUNNER_TEMP/final-step.log"
           gh run download "$RUN_ID" --pattern 'unsigned-bm-*' --dir packages
           gh run download "$RUN_ID" --pattern 'bm-*' --dir candidates
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" --jq '.artifacts[] | select(.name=="inspection-checksums") | .id' > "$RUNNER_TEMP/ids"
           test "$(wc -l < "$RUNNER_TEMP/ids")" = 2
           while read -r id; do
-            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/$id.zip"
+            curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" -o "$RUNNER_TEMP/$id.zip"
             unzip -p "$RUNNER_TEMP/$id.zip" SHA256SUMS > "$RUNNER_TEMP/$id.sums"
           done < "$RUNNER_TEMP/ids"
           GITHUB_SHA="$SOURCE" python native/inspection-digests.py verify
@@ -203,7 +203,8 @@ jobs:
           for file in *; do
             hash=$(sha256sum "$file" | cut -d' ' -f1)
             id=$(jq -er --arg file "$file" --arg h "sha256:$hash" '.assets[]|select(.name==$file and .state=="uploaded" and .digest==$h)|.id' "$RUNNER_TEMP/release.json")
-            test "$(gh api "$repo/releases/assets/$id" -H 'Accept: application/octet-stream' | sha256sum | cut -d' ' -f1)" = "$hash"
+            curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/octet-stream' "https://api.github.com/$repo/releases/assets/$id" -o "$RUNNER_TEMP/download"
+            test "$(sha256sum "$RUNNER_TEMP/download" | cut -d' ' -f1)" = "$hash"
             echo "Verified draft download $file"
           done
 
