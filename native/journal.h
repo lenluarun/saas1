@@ -27,7 +27,10 @@
     Obj readRequest(const QString &name) {
         QFile file(outbox().filePath(name));
         if(!file.open(QFile::ReadOnly)||file.size()>(name.startsWith("device-")?32:name==cacheFile()?12:1)*1024*1024+44)return {};
-        return decodeRequest(name,file.readAll());
+        const auto encoded=file.readAll();
+        // Legacy migration atomically replaces this file. Windows requires the reader to close first.
+        file.close();
+        return decodeRequest(name,encoded);
     }
     Obj decodeRequest(const QString &name,const QByteArray &encoded){
         if(encoded.size()>(name.startsWith("device-")?32:name==cacheFile()?12:1)*1024*1024+44)return {};
