@@ -92,7 +92,7 @@
         inventoryActions();
         if(width()>=1180)body->addSpacing(9);
         auto *box=card(body);
-        if(width()>=1180)box->setContentsMargins(21,18,21,14);
+        if(width()>=1180){box->setContentsMargins(21,20,21,14);box->setSpacing(14);}
         bool wide=width()>=1180;
         auto *head=wide?static_cast<QBoxLayout*>(row(box)):box;
         auto *tabs=width()<380?head:static_cast<QBoxLayout*>(row(head));
@@ -105,7 +105,7 @@
         if(wide)head->addStretch();
         auto *search=new QLineEdit(inventoryTerm);search->setPlaceholderText("Search inventory");
         search->setAccessibleName("Search inventory");search->addAction(glyph("search"),QLineEdit::LeadingPosition);
-        if(wide)search->setFixedWidth(176);
+        if(wide){search->setFixedWidth(176);search->setStyleSheet("font-size:12px;padding:8px 7px;");}
         head->addWidget(search);
         QMap<QString,QStringList> batchLabels;
         for(QJsonValue lot:localLots()){
@@ -137,8 +137,8 @@
             button(tools,"Download selected",[=]{stockDownloads(filtered,currentProducts(true));});
             button(tools,"Clear selection",[this]{pickedStock.clear();showPage("inventory");},"flat");
             auto *header=new QFrame;stack->addWidget(header);
-            header->setObjectName("stockHead");header->setStyleSheet(dark()?"QFrame#stockHead{background:#363933}":"QFrame#stockHead{background:#f7f6f0}");
-            auto *h=new QHBoxLayout(header);h->setContentsMargins(0,6,0,6);h->setSpacing(8);
+            header->setObjectName("stockHead");header->setStyleSheet(dark()?"QFrame#stockHead{background:#363933}":"QFrame#stockHead{background:#f7f6f0;border-top:1px solid #b5b6aa;border-bottom:1px solid #b5b6aa}");
+            auto *h=new QHBoxLayout(header);h->setContentsMargins(0,4,0,4);h->setSpacing(8);
             auto *check=new QCheckBox;check->setFixedWidth(26);check->setAccessibleName("Select all filtered products");
             h->addWidget(check);check->setEnabled(!filtered.isEmpty());
             auto align=[](QBoxLayout *r){
@@ -147,7 +147,7 @@
             if(wide){
                 for(QString name:{"Product","SKU / barcode","Price","Stock","Batch / expiry","Actions"}){
                     auto *title=label(h,name,"muted");title->setStyleSheet("font-size:11px;font-weight:600");
-                    if(name=="Actions")title->setFixedWidth(268);
+                    if(name=="Actions")title->setFixedWidth(274);
                 }
                 align(h);
             }else label(h,"Select all filtered products","muted");
@@ -235,7 +235,7 @@
                 small(str("role")=="floor"?"Edit price":"Edit",change);panel->addAction("Edit product",change);
                 tag->setContextMenuPolicy(Qt::ActionsContextMenu);tag->addActions(panel->actions());
                 if(width()>=490)controls->addStretch();
-                if(wide){widgets->setFixedWidth(268);align(line);}
+                if(wide){widgets->setFixedWidth(274);align(line);}
             }
             if(filtered.size()>chunk){
                 divider();

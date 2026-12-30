@@ -13,7 +13,7 @@
     }
     void workspaceMargins(){
         int gap=width()<=760?16:width()<=1180?19:qBound(22,qRound(width()*0.024),40);
-        body->setContentsMargins(gap,width()<=760?21:width()<=1180?24:width()>=1500?36:(page=="home"?23:30),width()>=1180?gap-9:gap,26);
+        body->setContentsMargins(gap,width()<=760?21:width()<=1180?24:width()>=1500?36:(page=="home"?23:30),width()>=1180&&page=="home"?gap-9:gap,26);
     }
     void updateBreadcrumb(){
         if(!breadcrumb)return;
@@ -21,7 +21,7 @@
         breadcrumb->setVisible(visible);
         if(!visible)return;
         auto location=titles[page].toHtmlEscaped();
-        auto prefix=width()>=900?QString("Workspace &nbsp; › &nbsp; "):QString();
+        auto prefix=width()>=900?QString("&nbsp; &nbsp; | &nbsp; &nbsp; Workspace &nbsp; &nbsp; › &nbsp; &nbsp; "):QString();
         breadcrumb->setText(prefix+"<b>"+location+"</b>");
     }
     void showPage(QString key) {
@@ -58,7 +58,7 @@
             auto *b=button(v,titles[entry],[=]{showPage(entry);},entry==page?"active":"nav");
             b->setIcon(glyph(entry));b->setIconSize(QSize(17,17));b->setFixedHeight(39);
         };
-        v->addSpacing(23);label(v,"WORKSPACE","eyebrow");v->addSpacing(10);
+        v->addSpacing(27);label(v,"WORKSPACE","eyebrow");v->addSpacing(10);
         for(QString id:{"home","sale","inventory","orders","events","customers"})nav(id);
         v->addSpacing(24);label(v,"TOOLS","eyebrow");v->addSpacing(10);
         for(QString id:{"bookings","bills","receipts","studio","scanner"})nav(id);
@@ -66,7 +66,7 @@
         button(v,"Plan && add-ons",[this]{showPage("plan");},"nav")->setText("Plan && add-ons");
         nav("settings");v->addSpacing(14);
         auto *divider=new QFrame;divider->setFrameShape(QFrame::HLine);v->addWidget(divider);v->addSpacing(12);
-        auto *person=row(v);
+        auto *person=row(v);person->addSpacing(6);
         QString initials;
         for(const auto &part:str("operator").split(' ',Qt::SkipEmptyParts))initials+=part.left(1).toUpper();
         auto *initial=label(person,initials.left(2));initial->setAlignment(Qt::AlignCenter);
@@ -154,7 +154,10 @@
         QMap<QString,QString> subs{{"home","A real-time snapshot of your commerce operations."},{"inventory","Manage product pricing, stock levels and barcode labels."},{"receipts","Sales, cashier performance and register reconciliation."},{"settings","Manage your workspace preferences and team."},{"sale","F2 search · F4 scan · F8 checkout"}};
         if(subs.contains(page)){
             auto *subtitle=label(copy,subs[page],"muted");
-            if(page=="home"&&!stackHeading){subtitle->setStyleSheet("font-size:13px");copy->addSpacing(6);}
+            if(!stackHeading && (page=="home"||page=="inventory")){
+                subtitle->setStyleSheet("font-size:13px");
+                copy->addSpacing(page=="home"?6:7);
+            }
         }
         actions=row(heading);
         if(page=="home")overview();

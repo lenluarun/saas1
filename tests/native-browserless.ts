@@ -133,9 +133,9 @@ try {
   const launch = (resume = 0) => spawn(resolve(process.argv[2]), ["-platform", "offscreen"], {
     cwd,
     windowsHide: true,
-    env: { ...process.env, BM_TEST_WRAPPING_KEY:wrappingKey,
+    env: { ...process.env, QT_FORCE_STDERR_LOGGING:"1", QT_LOGGING_TO_CONSOLE:"1", BM_TEST_WRAPPING_KEY:wrappingKey,
       ...(resume===3 ? {BM_TEST_COLD_OFFLINE:"1"} : {BM_TEST_PASSWORD:password,BM_TEST_FACTOR:resume?codes[resume]:factor.generate()}),
-      ...(resume===1 ? {BM_TEST_SAVE_SESSION:"1"} : {}),
+      ...(resume===0 || resume===1 ? {BM_TEST_SAVE_SESSION:"1"} : {}),
       ...(resume ? { BM_TEST_RESUME: "1" } : {}), ...(resume===2 ? { BM_TEST_PACK_RESUME:"1" } : {}) },
   });
   const run = async (resume = 0) => {

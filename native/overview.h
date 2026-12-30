@@ -45,6 +45,16 @@
             for(QJsonValue line:sale["items"].toArray())sold[line["product_id"].toString()]+=line["qty"].toDouble();
             for(QJsonValue note:sale["credits"].toArray())for(QJsonValue line:note["items"].toArray())sold[line["product_id"].toString()]-=line["qty"].toDouble();
         }
+        // Draw the arrow independently of the platform font's Unicode coverage.
+        auto diagonal=[](bool down,QColor color,int side){
+            QPixmap px(side*2,side*2);px.fill(Qt::transparent);px.setDevicePixelRatio(2);
+            QPainter painter(&px);painter.setRenderHint(QPainter::Antialiasing);
+            painter.scale(side/12.,side/12.);
+            if(down){painter.translate(0,12);painter.scale(1,-1);}
+            painter.setPen(QPen(color,1.2,Qt::SolidLine,Qt::RoundCap));
+            painter.drawLine(2,10,10,2);painter.drawLine(3,2,10,2);painter.drawLine(10,2,10,9);
+            painter.end();return px;
+        };
         auto *grid=new QGridLayout;body->addLayout(grid);grid->setSpacing(14);
         const int columns=width()<1100?2:4;
         if(width()<420)grid->setSpacing(8);
@@ -52,7 +62,7 @@
         QStringList icons{"wallet","bills","orders","customers"};
         for(int n=0;n<4;n++){
             auto *cell=new QVBoxLayout;grid->addLayout(cell,n/columns,n%columns);
-            auto *metric=card(cell);metric->setSpacing(7);
+            auto *metric=card(cell);metric->setSpacing(8);
             if(width()>=1180)metric->setContentsMargins(17,16,17,14);
             if(width()<420)metric->setContentsMargins(8,10,8,10);
             if(!n)metric->parentWidget()->setStyleSheet("QFrame#card{background:#ffdd36;border:1px solid #151612} QLabel{color:#151612}");
@@ -106,10 +116,15 @@
                 }
             }
             auto *deltaRow=row(metric);deltaRow->setSpacing(5);
-            auto *change=label(deltaRow,(width()<480?(delta<0?QString("-"):QString()):(delta<0?QString("↘ "):QString("↗ ")))+QString::number(std::abs(delta),'f',1)+"%");
-            change->setStyleSheet(QString("font-size:10px;border-radius:5px;padding:2px 5px;")+
-                (delta<0?"background:#fce6de;color:#952f18":"background:#eaf4e5;color:#246344"));
-            change->setFixedHeight(18);
+            auto *badge=new QFrame;badge->setObjectName("metricChange");
+            badge->setStyleSheet(delta<0?"QFrame#metricChange{background:#fce6de;border-radius:5px}":"QFrame#metricChange{background:#eaf4e5;border-radius:5px}");
+            auto *trend=new QHBoxLayout(badge);trend->setContentsMargins(5,0,5,0);trend->setSpacing(3);
+            if(width()>=480){
+                auto *arrow=new QLabel;arrow->setPixmap(diagonal(delta<0,delta<0?"#952f18":"#246344",9));trend->addWidget(arrow);
+            }
+            auto *change=label(trend,(delta<0?QString("-"):QString())+QString::number(std::abs(delta),'f',1)+"%");
+            change->setWordWrap(false);change->setStyleSheet(delta<0?"font-size:10px;color:#952f18":"font-size:10px;color:#246344");
+            badge->setFixedHeight(18);deltaRow->addWidget(badge);
             if(width()>480)label(deltaRow,"vs. prior period","muted")->setStyleSheet("font-size:10px");
             deltaRow->addStretch();
         }
@@ -131,6 +146,7 @@
         top->addWidget(group);
         connect(group,&QComboBox::activated,this,[=](int i){if(!waiting){threeDay=i==1;showPage("home");}});
         label(revenue,"Sales performance over time","muted");
+        if(width()>=1040)revenue->addSpacing(5);
         auto *legend=row(revenue);
         for(int i=0;i<2;++i){
             auto *sample=new QLabel;
@@ -139,7 +155,7 @@
             brush.setPen(QPen(QColor(i?"#96998e":"#f3452d"),2,i?Qt::DashLine:Qt::SolidLine));
             brush.drawLine(0,4,18,4);brush.end();
             sample->setPixmap(segment);legend->addWidget(sample);
-            label(legend,i?"Previous period":"This period","muted");
+            label(legend,i?"Previous period":"This period","muted")->setStyleSheet("font-size:11px");
             legend->addSpacing(10);
         }
         legend->addStretch();
@@ -168,7 +184,8 @@
         auto *popular=card(summary);stylePanel(popular);
         auto *productsHead=row(popular);label(productsHead,"Top products","brand");productsHead->addStretch();
         if(screens().contains("inventory")){
-            auto *open=button(productsHead,"↗",[this]{showPage("inventory");});
+            auto *open=button(productsHead,"",[this]{showPage("inventory");});
+            open->setIcon(QIcon(diagonal(false,dark()?"#caccc4":"#60655b",12)));open->setIconSize(QSize(12,12));
             open->setAccessibleName("Open inventory");open->setToolTip("Open inventory");
             open->setStyleSheet("padding:2px;min-height:20px;border-radius:5px");open->setFixedWidth(27);
         }

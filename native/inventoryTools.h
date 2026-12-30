@@ -112,7 +112,7 @@
         qr->setEnabled(!data["products"].toArray().isEmpty());
         qr->setIcon(glyph("download"));
         if(width()>=1200){
-            for(int i=0;i<first->count();++i)if(auto *w=first->itemAt(i)->widget())w->setStyleSheet("font-size:12px");
+            for(int i=0;i<first->count();++i)if(auto *w=first->itemAt(i)->widget())w->setStyleSheet("font-size:12px;padding:9px 14px;");
         }
         auto *second=band();
         auto *save=new QComboBox;save->setAccessibleName("Export items");save->addItem("Export items");
