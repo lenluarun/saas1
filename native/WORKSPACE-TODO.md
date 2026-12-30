@@ -1,6 +1,6 @@
 # Lenlu BM native workspace checklist
 
-**30 December 2026 · GitHub candidate 1.0.5 · Publication on hold**
+**30 December 2026 · GitHub 1.0.5 · Unsigned distribution**
 
 Start here for both editions. A check mark covers only the stated evidence. The remaining rows in [the detailed regression list](TODO.md) still apply unless replaced below. The existing website is the reference for workspace behavior and styling. Public navigation, marketing, and site account pages stay on the website.
 
@@ -16,7 +16,7 @@ Start here for both editions. A check mark covers only the stated evidence. The 
 | Mail | OGD for password resets only | Same |
 | Session | Remember this device by default. Sign out, revocation or an invalid license ends access | Same |
 
-**Draft only.** The private directory now responds. The earlier HTTP 409 is historical. Do not enroll another workspace or change credentials. The owner approved the dedicated `lenlu_bm_cloud` database using the existing BM connection only. Check each edition against the deployed source. Cloud must have access to its own workspace collection. A database name alone cannot demonstrate read access. A successful response does not verify a specific password or storage write. The next version after preview 1.0.4 is 1.0.5. The earlier local 1.0.6 experiment was never published.
+**Unsigned GitHub release approved until official signing begins.** The private directory now responds. The earlier HTTP 409 is historical. Do not enroll another workspace or change credentials. The owner approved the dedicated `lenlu_bm_cloud` database using the existing BM connection only. Check each edition against the deployed source. Cloud must have access to its own workspace collection. A database name alone cannot demonstrate read access. A successful response does not verify a specific password or storage write. The next version after preview 1.0.4 is 1.0.5. The earlier local 1.0.6 experiment was never published.
 
 ## 1. Native workspace and appearance
 
@@ -85,7 +85,7 @@ Start here for both editions. A check mark covers only the stated evidence. The 
 | macOS Intel | Workflow prepared | Workflow prepared | Same checks on Intel |
 | iPhone and iPad ARM64 | Workflow prepared | Workflow prepared | Xcode, distribution profiles, approved delivery and device checks |
 
-- [x] Prepare a read-only inspection workflow for both editions on all six targets. Calculate SHA-256 on each runner and require records for both editions at the same version and source. Upload metadata only, never the unsigned binaries. Remove the prior preview publication path from this candidate workflow.
+- [x] Prepare a read-only inspection workflow for both editions on all six targets. Calculate SHA-256 on each runner and require records for both editions at the same version and source. Upload metadata only on standard verification runs. The separate manual main dispatch can stage the complete unsigned set. Remove the prior preview publication path from this candidate workflow.
 - [x] Require both edition readiness responses before any future release. Simulate missing enrollment, a healthy Local endpoint with Cloud down, the legacy Sheets response, redirects and schema mismatches.
 - [x] Test the five-commit decision logic locally, including approval hold, a failed publication, retries, missing editions, mismatched versions, unsigned assets and version rollover. Verify the baseline and source against the local Git first-parent history. Exercise the four, five and six commit boundaries without creating commits or pushing. Release evidence is simulated.
 - [x] Run 52709928046 verified both editions on six targets at the #48 source (76ba387), including the metadata consistency check. The simulator now saves its encrypted snapshot before the restart assertion.
@@ -93,7 +93,7 @@ Start here for both editions. A check mark covers only the stated evidence. The 
 - [ ] Complete the OGD catalog, CLI, installer and update channel for each edition. Prevent cross-edition downloads and accidental data migration. Test prior-version upgrades and rollback on isolated profiles.
 - [ ] After explicit production approval, agree the baseline SHA, published version and protected branch. Count five genuine first-parent commits, including documentation on that branch. Use the fifth commit as the exact push and release source. Avoid artificial commits, skipped batches and tag replacement.
 - [ ] Connect the local batch check to protected branch enforcement and a trusted publisher. At commit five, freeze the next batch, increment the shared version and build number once, create and sign all twelve targets, verify provenance and checksums, publish the complete stable release and verify downloaded files. A failure keeps the freeze in place. Retry the same revision and version. Never substitute a partial release, draft or preview. Reconcile any partially published state before retry.
-- [x] Create the GitHub draft for 1.0.5 without binaries. Source integration and login deployments are approved. No signing, real enrollment, credential changes, Google access, release assets or public release are approved. Android stays unsigned for private inspection.
+- [x] Prepare the 1.0.5 draft and a manual unsigned GitHub distribution path. Require both editions on all six targets, explicit labeling, verified SHA-256 records and a matching source. Unsigned mobile packages need signing before installation. The temporary approval excludes signing, enrollment, credential changes, Google access and OGD catalog updates.
 
 ## Verification entry points
 

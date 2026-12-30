@@ -1,6 +1,12 @@
 name: BM native edition verification
 on:
   workflow_dispatch:
+    inputs:
+      stage_unsigned:
+        description: Prepare unsigned downloads for both editions on main
+        type: boolean
+        required: false
+        default: false
   push:
     branches: [feature/native-workspace, review/bm-desktop-licensing]
   pull_request:
@@ -18,6 +24,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.number.outputs.version }}
+      stage: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.stage_unsigned && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,6 +61,7 @@ jobs:
           npm ci
       - name: Check workspace and Qt resources
         run: |
+          python tests/unsigned-release.py
           qt="$RUNNER_TEMP/Qt/6.8.3/gcc_64"
           RCC="$qt/libexec/rcc" node native/pack-resources.mjs --check
           cmake -S native -B harness -DCMAKE_PREFIX_PATH="$qt" -DBM_INTEGRATION_TEST=ON -DBM_RELEASE_VERSION=${{ needs.version.outputs.version }}
@@ -70,14 +78,15 @@ jobs:
           npm run edge:check
 
   desktop:
-    needs: [version, verify]
+    needs: version
     uses: ./.github/workflows/bm-desktop.yml
     with:
       version: ${{ needs.version.outputs.version }}
+      stage_unsigned: ${{ needs.version.outputs.stage == 'true' }}
 
   windows:
     runs-on: windows-2022
-    needs: [version, verify]
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -121,15 +130,25 @@ jobs:
           ./native/installer/check-windows-signing.ps1 -Version $env:VERSION
           ./native/installer/verify-windows.ps1 -Version $env:VERSION
       - name: Calculate package digests on the build host
+        env:
+          BM_STAGE_UNSIGNED: ${{ needs.version.outputs.stage == 'true' }}
         run: python native/inspection-digests.py windows-x64
       - uses: actions/upload-artifact@v4
         with:
           name: bm-${{ matrix.edition }}-windows-x64
           path: inspection.json
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: needs.version.outputs.stage == 'true'
+        with:
+          name: unsigned-bm-${{ matrix.edition }}-windows-x64
+          path: unsigned-upload/
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
 
   android:
-    needs: [version, verify]
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -189,15 +208,25 @@ jobs:
             python3 ../../native/inspect-app.py "$apk" "$VERSION"
           fi
       - name: Calculate package digests on the build host
+        env:
+          BM_STAGE_UNSIGNED: ${{ needs.version.outputs.stage == 'true' }}
         run: python native/inspection-digests.py android-arm64
       - uses: actions/upload-artifact@v4
         with:
           name: bm-${{ matrix.edition }}-android-arm64
           path: inspection.json
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: needs.version.outputs.stage == 'true'
+        with:
+          name: unsigned-bm-${{ matrix.edition }}-android-arm64
+          path: unsigned-upload/
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
 
   ios:
-    needs: [version, verify]
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -231,20 +260,36 @@ jobs:
             python3 native/inspect-app.py out/Lenlu-BM-iOS-unsigned.zip "$VERSION"
           fi
       - name: Calculate package digests on the build host
+        env:
+          BM_STAGE_UNSIGNED: ${{ needs.version.outputs.stage == 'true' }}
         run: python native/inspection-digests.py ios-arm64
       - uses: actions/upload-artifact@v4
         with:
           name: bm-${{ matrix.edition }}-ios-arm64
           path: inspection.json
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: needs.version.outputs.stage == 'true'
+        with:
+          name: unsigned-bm-${{ matrix.edition }}-ios-arm64
+          path: unsigned-upload/
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
 
   complete:
-    needs: [version, windows, desktop, android, ios]
+    needs: [version, verify, windows, desktop, android, ios]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
           pattern: bm-*
@@ -257,4 +302,25 @@ jobs:
         with:
           name: inspection-checksums
           path: candidates/SHA256SUMS
+          if-no-files-found: error
+      - uses: actions/download-artifact@v4
+        if: needs.version.outputs.stage == 'true'
+        with:
+          pattern: unsigned-bm-*
+          path: packages
+      - name: Verify every staged file and assemble both editions
+        if: needs.version.outputs.stage == 'true'
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          BM_STAGE_UNSIGNED: 'true'
+        run: |
+          node native/release-ready.mjs
+          python3 native/inspection-digests.py assemble
+      - uses: actions/upload-artifact@v4
+        if: needs.version.outputs.stage == 'true'
+        with:
+          name: release-files-${{ needs.version.outputs.version }}
+          path: release-files/
+          compression-level: 0
+          retention-days: 5
           if-no-files-found: error
