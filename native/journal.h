@@ -27,7 +27,10 @@
     Obj readRequest(const QString &name) {
         QFile file(outbox().filePath(name));
         if(!file.open(QFile::ReadOnly)||file.size()>(name.startsWith("device-")?32:name==cacheFile()?12:1)*1024*1024+44)return {};
-        auto encoded=file.readAll();file.close();
+        return decodeRequest(name,file.readAll());
+    }
+    Obj decodeRequest(const QString &name,const QByteArray &encoded){
+        if(encoded.size()>(name.startsWith("device-")?32:name==cacheFile()?12:1)*1024*1024+44)return {};
         QByteArray bytes;
         bool legacy=name.endsWith(".json") && encoded.startsWith("{");
         if(legacy)bytes=encoded;

@@ -28,6 +28,7 @@
             }else if(type=="tier"){
                 inputs[name]=eventTiers(box);
                 inputs["questions"]=eventQuestions(box);
+                if(str("storage")=="local"){label(box,"Private event on this device","muted");continue;}
                 publish=new QCheckBox("Publish and open bookings");box->addWidget(publish);
                 inputs["publish"]=[=]{return publish->isChecked();};
             }else if(type=="unit"){
@@ -193,26 +194,32 @@
                 }
                 if(rows.toArray().isEmpty())label(box,page=="bills"?"Create your first bill.":"No records yet.","muted");
                 for(QJsonValue v:rows.toArray()){
-                    auto *r=width()<670?static_cast<QBoxLayout*>(box):row(box);
+                    auto *panel=new WorkspaceRow;box->addWidget(panel);
+                    panel->setAccessibleName(v["reference"].toString());
+                    auto *r=new QBoxLayout(width()<670?QBoxLayout::TopToBottom:QBoxLayout::LeftToRight,panel);
+                    r->setContentsMargins(0,0,0,0);
                     label(r,page=="bills"?v["reference"].toString()+" · "+v["document"]["customer"].toString():
                         v["name"].toString()+" · "+v["buyer"].toString()+" · "+v["state"].toString());
-                    if(r!=box)r->addStretch();
+                    if(width()>=670)r->addStretch();
                     label(r,money(v["total"].toDouble()));
                     if(page=="bills" && !v["paid_at"].isString())
                         button(r,"Edit bill",[=]{billForm(v.toObject());});
                     if(page=="bills"){
                         auto bill=v.toObject();
                         auto *open=button(r,"View bill",[=]{viewBill(bill);});
+                        auto live=[=]{return !waiting&&page=="bills"&&panel->isVisible()&&screens().contains("bills");};
                         open->setContextMenuPolicy(Qt::ActionsContextMenu);
                         open->addAction("Preview invoice",[=]{
-                            if(waiting||page!="bills")return;
+                            if(!live())return;
                             auto doc=bill["document"].toObject();
                             auto summary=invoiceQuote(doc,doc["couponPercent"].toDouble());
                             summary["reference"]=bill["reference"];summary["total"]=bill["total"];
                             previewDocument(summary,bill["paid_at"].isString()?"Paid":"Payment due","A4");
                         });
-                        open->addAction("Copy invoice number",[=]{if(!waiting&&page=="bills")QApplication::clipboard()->setText(text(bill,"reference"));});
-                        if(!bill["paid_at"].isString())open->addAction("Edit bill",[=]{if(!waiting&&page=="bills")billForm(bill);});
+                        open->addAction("Copy invoice number",[=]{if(live())QApplication::clipboard()->setText(text(bill,"reference"));});
+                        if(!bill["paid_at"].isString())open->addAction("Edit bill",[=]{if(live())billForm(bill);});
+                        panel->addActions(open->actions());
+                        auto *more=button(r,"…",[=]{panel->options();},"flat");more->setAccessibleName("Invoice options");
                     }
                     else button(r,"View booking",[=]{viewBooking(v.toObject());});
                 }

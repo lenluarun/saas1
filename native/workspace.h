@@ -165,7 +165,7 @@ class Workspace final : public QWidget {
         for(auto *preview:findChildren<QDialog*>("paperPreview"))preview->reject();
         if(!preserveGrant&&!profile.isEmpty())outbox().remove(cacheFile());
 #ifdef BM_DEVICE_ONLY
-        deviceState={};
+        deviceState={};loadedLots={};
 #endif
         resumeGrant.clear();
         if(!preserveGrant)saveSession({});
@@ -174,7 +174,7 @@ class Workspace final : public QWidget {
         disconnected=false; rejected.clear(); refresh.stop(); deadline.stop(); checkedSetup=false; unmount();
         net.setCookieJar(new QNetworkCookieJar(&net));
         account={}; packages={}; readyPackages={}; data={}; cart={}; packingRequest={}; page.clear(); profile.clear();
-        feedback.clear(); renewEmail.clear();coupon.clear();mobile.clear();customerId.clear();channel.clear();thumbnails.clear();productId.clear();inventoryTerm.clear();inventoryOffset=0;lowOnly=false;showDeleted=false;
+        feedback.clear(); renewEmail.clear();coupon.clear();mobile.clear();customerId.clear();channel.clear();thumbnails.clear();productId.clear();inventoryTerm.clear();pickedStock.clear();inventoryOffset=0;lowOnly=false;showDeleted=false;
         forgetBills();
         reportStaff.clear();reportChannel.clear();reportMethod.clear();reportDept.clear();
         forgetHistory();reportDays=7;reportTab=0;reportFrom={};reportTo={};

@@ -44,8 +44,7 @@
         });
         if(str("storage")=="local"){
             button(box,"Save PDF",[=]{savePaper(sale,text(sale,"status"),paper->currentText());});
-            finishForm(box);return;
-        }
+        }else{
         auto *formats=row(box);
         button(formats,"Save PDF",[=]{exportReceipt(sale,paper->currentText(),false);});
         button(formats,"ESC/POS",[=]{exportReceipt(sale,paper->currentText(),true);});
@@ -69,6 +68,7 @@
                 action(channel=="Email"?"emailReceipt":"whatsappReceipt",
                    {{"id",id},{"to",to->text().trimmed()},{"width","A4"}},request,"Receipt queued.");
             });
+        }
         }
         if(screens().contains("sale") && sale["channel"]=="Retail POS" && sale["status"]!="Refunded"
             && (str("role")=="owner"||str("role")=="cashier"))
@@ -209,8 +209,8 @@
                 auto *pass=reset(true);label(pass,"Pass issued","brand");label(pass,result["number"].toString());
                 label(pass,result["tier"].toString()+" · Admit "+number(result["admit"].toInt()));
                 showCode(pass,result["number"].toString(),"pass");
-                button(pass,"Copy private pass link",[=]{QApplication::clipboard()->setText(origin+"/pass/"+result["token"].toString());notice("Pass link copied.");});
-                button(pass,"Done",[this]{sync();});scroll->setWidget(shell->parentWidget());
+                if(str("storage")!="local")button(pass,"Copy private pass link",[=]{QApplication::clipboard()->setText(origin+"/pass/"+result["token"].toString());notice("Pass link copied.");});
+                button(pass,"Done",[this]{if(str("storage")=="local")showPage(page);else sync();});scroll->setWidget(shell->parentWidget());
             });
         },"primary");
         finishForm(box);

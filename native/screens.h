@@ -31,6 +31,7 @@
             else if(str("role")=="floor")key="scanner";
             else if(entries.contains("inventory"))key="inventory";
         }
+        if(key!="inventory")pickedStock.clear();
         page=entries.contains(key)?key:entries.contains("home")?"home":entries.first();
         if(page!="receipts"&&historyLoaded.isValid()){forgetHistory();reportDays=7;}
         notice(feedback);feedback.clear();
@@ -43,11 +44,15 @@
         navigation->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         navigation->setWidget(rail);sidebar=navigation;
         navigation->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-        auto *v=new QVBoxLayout(rail);int gutter=width()<=1180?12:15;v->setContentsMargins(gutter,19,gutter,20);v->setSpacing(0);
+        auto *v=new QVBoxLayout(rail);int gutter=width()<=1180?12:15;v->setContentsMargins(gutter,21,gutter,20);v->setSpacing(0);
         line->addWidget(navigation);
-        auto *mark=row(v);mark->addSpacing(9);brand(mark);mark->addStretch();v->addSpacing(26);
+        auto *mark=row(v);mark->addSpacing(9);brand(mark);mark->addStretch();v->addSpacing(24);
         auto *tenant=button(v,fontMetrics().elidedText(str("name"),Qt::ElideRight,railWidth()-95)+"\n"+str("roleLabel"),[this]{showPage("plan");});
-        tenant->setIcon(glyph("store"));tenant->setIconSize(QSize(23,23));tenant->setMinimumHeight(57);tenant->setToolTip(str("name"));
+        QPixmap tile(34,34);tile.fill(QColor("#ff563c"));{
+            QPainter brush(&tile);glyph("store").paint(&brush,8,8,18,18);
+        }
+        tenant->setIcon(QIcon(tile));tenant->setIconSize(QSize(34,34));tenant->setFixedHeight(57);
+        tenant->setStyleSheet("font-size:12px;text-align:left;padding:9px 10px;");tenant->setToolTip(str("name"));
         auto nav=[&](QString entry){
             if(!entries.contains(entry))return;
             auto *b=button(v,titles[entry],[=]{showPage(entry);},entry==page?"active":"nav");
@@ -134,8 +139,9 @@
             label(r,(str("license")=="last-day"?"Last day of your license":"Your license ends within two days")+QString("  ·  ")+date(str("expires")));
             if(owner()&&page!="plan")button(r,"Review renewal",[this]{showPage("plan");},"primary");
         }
-        auto *heading=width()<1050?static_cast<QBoxLayout*>(body):row(body);
-        auto *copy=new QVBoxLayout;copy->setSpacing(1);heading->addLayout(copy,width()<1050?0:1);
+        const bool stackHeading=width()<1050||(page=="inventory"&&width()<1200);
+        auto *heading=stackHeading?static_cast<QBoxLayout*>(body):row(body);
+        auto *copy=new QVBoxLayout;copy->setSpacing(1);heading->addLayout(copy,stackHeading?0:1);
         auto *titleLine=row(copy);
         auto *title=label(titleLine,page=="home"?"Business overview":titles[page],"title");
         if(page=="home"&&width()>=1230&&!disconnected&&str("storage")=="cloud"){
@@ -165,10 +171,14 @@
         footer->addStretch();
         if(width()>=600){
             QString now=text(data,"syncedAt");
-            label(footer,now.isEmpty()?"Lenlu BM workspace":"Last sync · "+date(now),"muted");
+            label(footer,now.isEmpty()||str("storage")=="local"?"Lenlu BM workspace":"Last sync · "+date(now),"muted");
             footer->addStretch();
         }
-        auto *brandMark=new QLabel;brandMark->setPixmap(QIcon(":/brand/lenlu-groups-lockup.svg").pixmap(78,29));
+        if(width()>=1200){
+            auto *partner=label(footer,"Lenlu (Bill Mark)\nA digital product by");
+            partner->setStyleSheet("font-size:11px;font-weight:600");
+        }
+        auto *brandMark=new QLabel;brandMark->setPixmap(QIcon(":/brand/lenlu-groups-lockup.svg").pixmap(width()>=1200?104:78,width()>=1200?36:29));
         if(dark())brandMark->setStyleSheet("background:#fffefa;padding:4px");
         footer->addWidget(brandMark);
         section->setWidget(content);
@@ -419,7 +429,7 @@
 #include "account.h"
 
     void action(QString kind,Obj input,QString id,QString success){
-        if(kind=="putAway"){sendEdit("/action/putAway",input,id,success);return;}
+        if(kind=="putAway"&&str("storage")!="local"){sendEdit("/action/putAway",input,id,success);return;}
         api("/action/"+kind,{{"actor",str("actor")},{"tenant",str("tenant")},{"id",id},{"input",input}},[=](QJsonValue result){
             if(kind=="sale"||kind=="hold"){cart={};coupon.clear();mobile.clear();customerId.clear();}
             if(kind=="resume")cart=result["items"].toArray();

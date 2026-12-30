@@ -148,7 +148,8 @@
                 saving=std::floor(n/count)*qMax(0.,price*count-promo["price"].toDouble());
             double net=gross-qMin(gross,saving+std::round((gross-saving)*percent/100));
             double vat=std::round(net*product["tax"].toDouble()/10000);
-            items.append(Obj{{"name",product["name"]},{"qty",n},{"price",price},{"total",net+vat}});
+            items.append(Obj{{"name",product["name"]},{"qty",n},{"price",price},{"total",net+vat},
+                {"unit",product["unit"]},{"tax_amount",vat},{"discount",gross-net},{"tax",product["tax"]}});
             subtotal+=gross;discount+=gross-net;
             tax+=vat;total+=net+vat;
         }

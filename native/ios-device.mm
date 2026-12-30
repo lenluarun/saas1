@@ -31,6 +31,29 @@ std::string loadIOSSession() {
 }
 
 #if TARGET_OS_IOS
+bool iosExportCopy(const char *path) {
+    if (@available(iOS 14.0, *)) {
+        UIWindow *window = nil;
+        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+            if (scene.activationState != UISceneActivationStateForegroundActive ||
+                ![scene isKindOfClass:[UIWindowScene class]]) continue;
+            for (UIWindow *w in ((UIWindowScene *)scene).windows) if (w.isKeyWindow) window = w;
+        }
+        UIViewController *root = window.rootViewController;
+        while (root.presentedViewController) root = root.presentedViewController;
+        if (!root || !root.view.window) return false;
+        NSURL *file = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+        UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+            initForExportingURLs:@[file] asCopy:YES];
+        if (!picker) return false;
+        [root presentViewController:picker animated:YES completion:nil];
+#if !__has_feature(objc_arc)
+        [picker release];
+#endif
+        return true;
+    }
+    return false;
+}
 void iosScanFeedback() {
     UIImpactFeedbackGenerator *tap = [[UIImpactFeedbackGenerator alloc]
         initWithStyle:UIImpactFeedbackStyleLight];

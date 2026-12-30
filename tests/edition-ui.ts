@@ -40,6 +40,11 @@ try{
   const cwd=mkdtempSync(resolve(".data/edition-"+mode+"-"));
   console.log("Testing",mode,cwd);
   for(const phase of [1,2,3]){
+    if(phase===3&&mode==="local"){
+      const update=await db.collection("tenants").updateOne({id:"shop"},
+        {$set:{plan:"Enterprise",status:"active",features:{retail:true,commerce:true,events:true}}});
+      assert.equal(update.matchedCount,1);
+    }
     const child=spawn(resolve(exe),[],{cwd,windowsHide:true,stdio:"inherit",env:{...process.env,
       QT_FORCE_STDERR_LOGGING:"1",QT_LOGGING_TO_CONSOLE:"1",QT_QPA_PLATFORM:"offscreen",BM_TEST_EDITION:String(phase),BM_TEST_PASSWORD:password}});
     const [code]=await once(child,"exit");
@@ -70,6 +75,9 @@ try{
   assert.equal(sample.rows[1][0],"Private sample");
   assert.ok(!JSON.stringify(sample).includes(password));
   const files=readdirSync(cwd);
+  const inventory=files.filter(f=>f.endsWith(".xlsx"));
+  assert.equal(inventory.length,1);
+  assert.equal(readFileSync(resolve(cwd,inventory[0])).subarray(0,2).toString(),"PK");
   assert.equal(files.filter(f=>f.endsWith(".pdf")).length,6);
   assert.equal(files.filter(f=>f.endsWith(".csv")).length,4);
   for(const paper of ["58mm","80mm","A4"])

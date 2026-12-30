@@ -1,6 +1,7 @@
         const int phase=qEnvironmentVariableIntValue("BM_TEST_EDITION");
         const bool local=QStringLiteral(BM_EDITION)=="local";
         refresh.setInterval(60000);
+#include "deviceChecks.h"
         connect(timer,&QTimer::timeout,this,[=]()mutable{
             if(waiting)return;
             auto check=[=](bool ok){
@@ -18,7 +19,14 @@
                 check(click("Accept and continue")||click("Sign in"));break;
             case 1:
                 if(!check(!profile.isEmpty()&&str("storage")==BM_EDITION))return;
-                if(phase==3){stage=8;break;}
+                if(phase==3){
+                    if(local&&!readyPackages.isEmpty()){
+                        showPage("plan");
+                        if(!check(click("Install "+readyPackages.at(0)["id"].toString())))return;
+                        stage=1;break;
+                    }
+                    stage=8;break;
+                }
                 if(page=="setup")check(click("Set up later"));
                 break;
             case 2:
@@ -41,7 +49,40 @@
                 stage=5;
                 grab().save("inventory.png");
                 auto products=data["products"].toArray();
+                QCheckBox *select=nullptr;
+                for(auto *candidate:scroll->widget()->findChildren<QCheckBox*>())
+                    if(candidate->accessibleName()=="Select Private sample")select=candidate;
+                if(!check(select&&select->parentWidget()->actions().size()>=5))return;
+                for(int key:{Qt::Key_Menu,Qt::Key_F10}){
+                    auto *panel=select->parentWidget();
+                    QKeyEvent press(QEvent::KeyPress,key,key==Qt::Key_Menu?Qt::NoModifier:Qt::ShiftModifier);
+                    QApplication::sendEvent(panel,&press);
+                    bool shown=false;
+                    for(auto *menu:panel->findChildren<QMenu*>())if(menu->isVisible()){shown=true;menu->close();}
+                    if(!check(shown))return;
+                }
+                select->click();
+                if(!check(currentProducts(true).size()==1&&click("Download selected")&&click("Back")&&click("Clear selection")))return;
+                auto cancel=std::make_shared<std::atomic_bool>(false);
+                auto png=stockDownload(products,"png",cancel),svg=stockDownload(products,"svg",cancel);
+                auto bundle=stockDownload(products,"all",cancel),pdf=stockDownload(products,"pdf",cancel);
+                if(!check(decodeCode(QImage::fromData(png.second))=="item:7891234567890"&&svg.second.startsWith("<svg")&&
+                    bundle.second.startsWith("PK")&&pdf.second.startsWith("%PDF-")))return;
+                cancel->store(true);if(!check(stockDownload(products,"all",cancel).second.isEmpty()))return;
+                if(!check(entry("Search inventory","not-a-product")&&currentProducts().isEmpty()&&entry("Search inventory","TEST01")&&currentProducts().size()==1))return;
+                bool exported=false;
+                for(auto *combo:scroll->widget()->findChildren<QComboBox*>())if(combo->accessibleName()=="Export items"){
+                    combo->setCurrentIndex(2);emit combo->activated(2);exported=true;
+                }
+                if(!check(exported&&click("Scan to add or edit")&&entry("Product code","item:7891234567890")&&click("Continue")))return;
+                if(!check(click("Cancel")))return;
+                if(!check(click("Scan to add or edit")&&entry("Product code","new-code")&&click("Continue")&&click("Cancel")))return;
+                inventoryTerm.clear();showPage("inventory");
+                qInfo()<<"Verified native selection, search, scan, Excel, QR PNG, SVG, PDF, ZIP and cancellation";
                 if(local){
+                    if(!check(click("Starter catalog")&&entry("Workspace ID",str("tenant"))&&click("Load starter catalog")
+                              &&data["products"].toArray().size()==50&&click("Starter catalog")&&click("Restore previous catalog")
+                              &&data["products"].toArray()==products))return;
                     auto id=products.at(0)["id"];
                     Obj input{{"items",Arr{Obj{{"product_id",id},{"qty",2}}}},{"payments",Arr{Obj{{"method","Cash"},{"amount",2000}}}}};
                     auto op=uuid();submitSale(input,op,{});submitSale(input,op,{});
@@ -96,7 +137,22 @@
                     &&message->text().contains("approval")))return;
                 for(auto *c:scroll->widget()->findChildren<QCheckBox*>())c->setChecked(true);
                 if(!check(click("Send to Google Sheets")&&message->text().contains("Simulated")))return;
+                if(phase==3){
+#ifdef BM_DEVICE_ONLY
+                    if(!check(deviceChecks()))return;
+#endif
+                    showPage("inventory");
+                    if(!check(click("Import items")))return;
+                    auto *editor=scroll->widget()->findChild<QPlainTextEdit*>();
+                    if(!check(editor!=nullptr))return;
+                    editor->setPlainText(R"([{"name":"Other","sku":"I002","barcode":"002233","price":12.30,"stock":2}])");
+                    stage=13;check(click("Import products"));break;
+                }
                 showPage("home");check(click("Sign out"));break;
+            case 13:
+                if(!check(data["products"].toArray().size()==2&&exactProduct("002233").value("price")==1230))return;
+                qInfo()<<"Verified import in"<<BM_EDITION;
+                stage=11;showPage("home");check(click("Sign out"));break;
             case 11:
                 if(check(profile.isEmpty()&&loadSession().isEmpty()))QCoreApplication::exit(0);
                 break;

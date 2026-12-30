@@ -116,7 +116,7 @@
         left->addWidget(list);
         auto *add=button(filters,"Add to cart",[=]{
             auto raw=query->text().trimmed();
-            if(!list->currentItem()&&raw.startsWith("tm1.")){
+            if(!list->currentItem()&&(raw.startsWith("tm1.")||(str("storage")=="local"&&raw.startsWith("bm-member:")))){
                 api("/loyalty",{{"token",raw}},[=](QJsonValue reply){
                     auto id=reply["id"].toString();
                     int i=registerCustomer?registerCustomer->findData(id):-1;
@@ -219,7 +219,7 @@
         exchange->setAccessibleName("Exchange credit note");
         exchange->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         exchange->addItem("New sale without exchange");
-        if(!disconnected && (str("role")=="owner" || str("role")=="cashier")){
+        if((!disconnected||str("storage")=="local") && (str("role")=="owner" || str("role")=="cashier")){
             for(QJsonValue sale:data["sales"].toArray()){
                 if(sale["channel"]!="Retail POS")continue;
                 for(QJsonValue note:sale["credits"].toArray()){
@@ -261,7 +261,7 @@
             if(second>0)pay.append(Obj{{"method",split->currentText()},{"amount",second}});
             Obj input{{"items",cart},{"payments",pay},{"coupon",coupon}};
             if(exchange->currentIndex()>0){
-                if(disconnected){notice("Reconnect to verify the exchange.");return;}
+                if(disconnected&&str("storage")!="local"){notice("Reconnect to verify the exchange.");return;}
                 input["exchange"]=exchange->currentData().value<Obj>();
             }
             if(!customerId.isEmpty())input["customer_id"]=customerId;

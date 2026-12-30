@@ -195,6 +195,7 @@
         if(!text(booking,"review_note").isEmpty())label(box,text(booking,"review_note"));
         auto reference=text(booking,"upi_ref");
         if(!reference.isEmpty())label(box,"UPI · "+text(booking,"upi_payee")+" · "+reference);
+        if(str("storage")=="local"&&booking["number"].isString())showCode(box,text(booking,"number"),"pass");
         if(owner() && booking["state"]=="reserved"){
             auto review=[=](Obj payload){
                 payload["id"]=booking["id"];

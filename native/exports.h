@@ -8,6 +8,19 @@
 #endif
         name=name.left(64).replace(QRegularExpression("[^a-zA-Z0-9_-]"),"-");
         auto path=target.filePath("Lenlu-"+name+"-"+uuid().left(8)+"."+suffix);
+#if defined(Q_OS_ANDROID) && !defined(BM_INTEGRATION_TEST) && !defined(BM_LOCAL_STAGE)
+        if(bytes.isEmpty()){notice("No export data available.");return;}
+        path=QFileDialog::getSaveFileName(this,"Save workspace export",QFileInfo(path).fileName(),"*."+suffix);
+        if(path.isEmpty())return;
+        if(path.startsWith("content:")){
+            QFile destination(path);
+            if(!destination.open(QIODevice::WriteOnly|QIODevice::Truncate)||destination.write(bytes)!=bytes.size()||
+               !destination.flush()){notice("Could not finish writing the selected document. Check free space.");return;}
+            destination.close();
+            if(destination.error()!=QFileDevice::NoError){notice("Could not close the selected document.");return;}
+            notice("Export saved to the selected location.");return;
+        }
+#endif
 #if !defined(BM_INTEGRATION_TEST) && !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS) && !defined(BM_LOCAL_STAGE)
         path=QFileDialog::getSaveFileName(this,"Save workspace export",path,"*."+suffix);
         if(path.isEmpty())return;
@@ -20,6 +33,11 @@
            !out.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner)||out.write(bytes)!=bytes.size()||!out.commit()){
             notice("Export failed. Check available storage.");return;
         }
+#ifdef Q_OS_IOS
+        if(iosExportCopy(path.toUtf8().constData())){
+            notice("Saved a private device copy. Choose a destination for the exported copy.");return;
+        }
+#endif
         notice("Saved "+QDir::toNativeSeparators(path));
     }
     void exportReceipt(Obj sale,QString paper,bool printer,QString queue={}){
@@ -115,6 +133,7 @@
             api("/studio/bills",{},[this](QJsonValue rows){exportBillList(rows.toArray());});
         });
 #ifdef BM_DEVICE_ONLY
+        button(options,"Restore encrypted device data",[this]{restoreScreen();});
         button(options,"Export encrypted device data",[this]{
             QFile file(outbox().filePath(deviceFile()));
             if(!owner()||deviceState.isEmpty()||readRequest(deviceFile())["input"]!=deviceState||

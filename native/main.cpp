@@ -1,4 +1,6 @@
 #include <QtWidgets>
+#include "stockFiles.h"
+#include "rowMenu.h"
 #include <QtNetwork>
 #include <QSvgRenderer>
 #include <QPermissions>
@@ -12,6 +14,7 @@
 #include <QCoreApplication>
 #elif defined(Q_OS_IOS)
 void iosScanFeedback();
+bool iosExportCopy(const char *path);
 #endif
 #include <ReadBarcode.h>
 #include <MultiFormatWriter.h>
