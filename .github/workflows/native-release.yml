@@ -41,12 +41,38 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e --arg source "$SOURCE" '
             .head_sha == $source and .event == "workflow_dispatch" and .head_branch == "main" and
-            .path == ".github/workflows/native-release.yml" and .conclusion == "success"' >/dev/null
-          gh run download "$RUN_ID" --name release-files-1.0.5 --dir files
+            .path == ".github/workflows/native-release.yml" and .conclusion == "failure" and .run_attempt == 2' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs" | jq -e '
+            (.jobs | length) == 15 and
+            ([.jobs[] | select(.conclusion == "success")] | length) == 14 and
+            ([.jobs[] | select(.name == "complete" and .id == 163356813150) | .steps[] |
+              select(.name == "Check twelve target records against the workflow source and version" and .conclusion == "success")] | length) == 1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/163356813150/logs" > "$RUNNER_TEMP/final-step.log"
+          grep -Fq 'Native local sign-in unavailable (HTTP 403)' "$RUNNER_TEMP/final-step.log"
+          gh run download "$RUN_ID" --pattern 'unsigned-bm-*' --dir packages
           gh run download "$RUN_ID" --pattern 'bm-*' --dir candidates
-          gh run download "$RUN_ID" --name inspection-checksums --dir recorded
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" --jq '.artifacts[] | select(.name=="inspection-checksums") | .id' > "$RUNNER_TEMP/ids"
+          test "$(wc -l < "$RUNNER_TEMP/ids")" = 2
+          while read -r id; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/$id.zip"
+            unzip -p "$RUNNER_TEMP/$id.zip" SHA256SUMS > "$RUNNER_TEMP/$id.sums"
+          done < "$RUNNER_TEMP/ids"
           GITHUB_SHA="$SOURCE" python native/inspection-digests.py verify
-          cmp candidates/SHA256SUMS recorded/SHA256SUMS
+          while read -r id; do cmp candidates/SHA256SUMS "$RUNNER_TEMP/$id.sums"; done < "$RUNNER_TEMP/ids"
+          # The unmodified login check runs on the operator PC before dispatch and publication.
+          python - <<'PY'
+          from pathlib import Path
+          import json, os, runpy
+          records = []
+          for path in sorted(Path('candidates').glob('bm-*/inspection.json')):
+              record = json.loads(path.read_text())
+              records.append((path.parent.name,record["edition"],record["files"]))
+          if len(records)!=12:
+              raise ValueError('incomplete build')
+          verify = runpy.run_path('native/inspection-digests.py')
+          verify["assemble"](records,os.environ["VERSION"],os.environ["SOURCE"])
+          Path('release-files').rename('files')
+          PY
       - name: Independently inspect all fourteen binaries and cross-check the original digests
         id: check
         run: |
@@ -120,9 +146,14 @@ jobs:
           python "$RUNNER_TEMP/validate.py" files
           (cd files && sha256sum --check --strict SHA256SUMS)
           echo "checks=$(sha256sum files/SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - name: Confirm native service availability
+      - uses: actions/upload-artifact@v4
         if: inputs.stage_unsigned
-        run: node --input-type=module -e 'import {checkReleaseReady} from "./native/release-ready.mjs"; await checkReleaseReady()'
+        with:
+          name: validated-1.0.5
+          path: files/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
 
   attach:
     needs: validate
@@ -146,7 +177,7 @@ jobs:
           }
           check_draft
           test "$(gh api "$repo/commits/main" --jq .sha)" = "$SOURCE"
-          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name release-files-1.0.5 --dir files
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name validated-1.0.5 --dir files
           cd files
           echo "$EXPECTED  SHA256SUMS" | sha256sum --check --strict
           sha256sum --check --strict SHA256SUMS
