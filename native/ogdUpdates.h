@@ -7,7 +7,7 @@ struct Package {
 inline Package package(const QByteArray &bytes) {
     const auto json=QJsonDocument::fromJson(bytes).object();
     Package p{json["version"].toString(),json["sha256"].toString(),json["size"].toInteger()};
-    if (bytes.size()>8192 || json["product"]!="Lenlu BM" || json["platform"]!=platform || !hexId(p.hash) ||
+    if (bytes.size()>8192 || json["edition"]!=BM_EDITION || json["product"]!="Lenlu BM" || json["platform"]!=platform || !hexId(p.hash) ||
         (json.contains("channel") && json["channel"]!="stable") ||
         (json.contains("draft") && json["draft"]!=false) ||
         (json.contains("prerelease") && json["prerelease"]!=false) ||
@@ -74,7 +74,7 @@ inline void Desktop::checkUpdates(QWidget *parent,bool manual) {
             [=](QString msg){return QMessageBox::question(parent,"App updates",msg,
                 QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes;}) || locked)return;
         const QString cache=folder()+"/packages";
-        QString name="bm-"+platform+"-"+p.version;
+        QString name="bm-"+QStringLiteral(BM_EDITION)+"-"+platform+"-"+p.version;
 #ifdef Q_OS_WIN
         name+=".exe";
 #endif

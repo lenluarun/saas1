@@ -101,6 +101,11 @@
                 input["offlineAt"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
             }
             Obj request{{"actor",str("actor")},{"tenant",str("tenant")},{"id",id},{"input",input}};
+            if(str("storage")=="local"){
+                api("/action/checkin",request,[=](QJsonValue result){
+                    dismiss();notice(result["status"]=="valid"?"Admitted · "+reviewedGate:"Do not admit · "+result["status"].toString());
+                });return;
+            }
             auto name="entry-"+QString::number(QDateTime::currentMSecsSinceEpoch())+"-"+id+".bm";
             if(!saveRequest(name,request)){notice("Unable to save admission. Do not admit.");return;}
             if(offline){
@@ -125,7 +130,8 @@
         event->setAccessibleName("Event");
         event->setCurrentIndex(qMax(0,event->findData(gateEvent)));
         connect(event,&QComboBox::currentIndexChanged,this,[=]{gateEvent=event->currentData().toString();});
-        button(box,"Sync offline pass list",[=]{
+        if(str("storage")=="local")label(box,"This device verifies passes issued here. Use the same device for admission.","muted");
+        else button(box,"Sync offline pass list",[=]{
             auto key=event->currentData().toString();
             if(key.isEmpty()){notice("Choose an event.");return;}
             api("/passlist/"+QUrl::toPercentEncoding(key),{},[=](QJsonValue rows){
@@ -146,7 +152,7 @@
                 auto pass=offlinePass(key,code);
                 if(!pass.isEmpty())reviewPass(pass,key,code,true,box,second);
             };
-            if(disconnected){local();return;}
+            if(disconnected&&str("storage")!="local"){local();return;}
             api("/verify-ticket",{{"token",code},{"event_id",key}},[=](QJsonValue result){
                 if(result["status"]!="review"){
                     notice("Do not admit · "+result["status"].toString()+" "+result["gate"].toString());return;

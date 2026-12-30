@@ -1,3 +1,4 @@
+import { edition, openCloud } from "./nativeEdition";
 import type { RequestHandler } from "express";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -28,7 +29,7 @@ export async function nativeDirectoryBlocked(res: import("express").Response) {
   }
   return res.set("Cache-Control", "no-store").status(409).json({
     code: "BM_SETUP_REQUIRED",
-    error: "The OGD owner must create the first BM workspace in Owner tools → Desktop licenses → Lenlu BM.",
+    error: "The OGD owner must create the first BM workspace before private sign-in.",
   });
 }
 
@@ -56,6 +57,11 @@ export const nativeControl: RequestHandler = (req,res,next) => {
   if (!process.env.BM_CONTROL_URI || !process.env.BM_CONTROL_DB) return directoryUnavailable(res);
   if (!/^\/(?:login|logout|auth|native|data|action|studio|team|security|register|settings|lots|passlist|tokens|verify-ticket|loyalty|barcode)(?:\/|$)/.test(req.path))
     return res.status(404).json({error:"Unavailable in the private workspace"});
+  const mode = req.get("X-BM-Edition");
+  if (mode && mode !== "local" && mode !== "cloud")
+    return res.status(400).json({error:"Unknown workspace edition"});
+  if (mode === "local" && !/^\/(?:login|logout|security(?:\/(?:enroll|verify|password|revoke))?|native\/(?:ready|manifest|resume|auth\/(?:forgot|reset)|(?:packages|resources)\/[a-z]{1,24}))$/.test(req.path))
+    return res.status(403).json({error:"Use device storage for this workspace"});
   try {
     return withControl(next);
   } catch {
@@ -141,6 +147,15 @@ export const nativeBusiness: RequestHandler = async (req,res,next) => {
   if (!connection().control || !/^\/(?:data|action|lots|native\/(?:quote|hsn|report-history|return-quote|document)|studio|register|passlist|tokens|verify-ticket|loyalty|barcode)(?:\/|$)/.test(req.path) ||
       req.path.toLowerCase() === "/action/staff") return next();
   const {tenant:t,user:u} = res.locals;
+  if (edition(req) === "cloud") {
+    try {
+      const store = await openCloud(t.id);
+      res.locals.sheetStore = true;
+      return sheetScope.run(store,next);
+    } catch {
+      return res.status(503).json({error:"Cloud workspace unavailable. Keep local changes and retry."});
+    }
+  }
   const binding = (await database().collection("integrations").findOne({tenant_id:t.id}))?.nativeSheet;
   const enabled = googleAllowance(t.plan,t.google_extras) !== 0;
   if (!binding || !enabled) {

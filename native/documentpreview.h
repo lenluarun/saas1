@@ -81,6 +81,28 @@
         view->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
         return view;
     }
+    void savePaper(Obj doc,QString state,QString size){
+        QBuffer file;
+        if(!file.open(QIODevice::WriteOnly)){notice("Cannot prepare PDF.");return;}
+        {
+            QPdfWriter pdf(&file);
+            pdf.setResolution(96);
+            pdf.setCreator(BM_APP_NAME);
+            if(size=="A4")pdf.setPageSize(QPageSize(QPageSize::A4));
+            else pdf.setPageSize(QPageSize(QSizeF(size=="58mm"?58:80,210),QPageSize::Millimeter));
+            pdf.setPageMargins(QMarginsF(3,5,3,5),QPageLayout::Millimeter);
+            QTextDocument content;
+            // Set an explicit printable area. QTextDocument's automatic
+            // print margins would consume most of a 58 mm roll.
+            content.documentLayout()->setPaintDevice(&pdf);
+            content.setPageSize(QSizeF(pdf.width(),pdf.height()));
+            content.setDocumentMargin(0);
+            content.setDefaultFont(qApp->font());
+            content.setHtml(paperHtml(doc,state,size=="58mm"));
+            content.print(&pdf);
+        }
+        saveExport(doc["reference"].toString("preview")+"-"+size,"pdf",file.data());
+    }
     void previewDocument(Obj doc,QString state,QString paper="80mm"){
         auto *sheet=new QDialog(this);
         sheet->setWindowTitle("Document preview");sheet->setObjectName("paperPreview");
@@ -101,6 +123,7 @@
         connect(widths,&QComboBox::currentTextChanged,sheet,update);update(paper);
         if(state.contains("draft",Qt::CaseInsensitive)||state.contains("unpaid",Qt::CaseInsensitive))
             label(frame,"Preview only. No payment or invoice number has been issued.","muted");
+        button(frame,"Save preview PDF",[=]{savePaper(doc,state,widths->currentText());});
         auto *back=button(frame,"Close preview",[sheet]{sheet->accept();},"primary");
         back->setDefault(true);
         sheet->resize(qMin(670,qMax(275,width()-22)),qMin(770,qMax(340,height()-32)));

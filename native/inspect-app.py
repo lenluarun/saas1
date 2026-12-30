@@ -17,6 +17,8 @@ def contains(binary, value):
 
 
 def check(path, version):
+    edition = os.environ.get("BM_EDITION", "cloud")
+    require(edition in ("cloud", "local"), "Invalid edition")
     with zipfile.ZipFile(path) as archive:
         files = archive.namelist()
         require(not archive.testzip() and len(set(files)) == len(files), "Damaged or ambiguous archive")
@@ -27,7 +29,7 @@ def check(path, version):
         elif "iOS" in path.name:
             exe = "LenluBM.app/LenluBM"
             info = plistlib.loads(archive.read("LenluBM.app/Info.plist"))
-            require(info["CFBundleIdentifier"] == "me.lenlu.bm", "Invalid bundle ID")
+            require(info["CFBundleIdentifier"] == "me.lenlu.bm." + edition, "Invalid bundle ID")
             require(info["CFBundleShortVersionString"] == version, "Invalid iOS version")
             require(info["CFBundleVersion"] == version.replace(".", ""), "Invalid iOS build number")
             require(info["NSCameraUsageDescription"].strip(), "Missing camera description")
@@ -42,7 +44,8 @@ def check(path, version):
                     "Incomplete runtime")
         binary = archive.read(exe)
         require(contains(binary, "https://bm.lenlu.me"), "Missing production origin")
-        for value in ("127.0.0.1:37127", "127.0.0.1:37128", "BM_TEST_RESUME"):
+        require(contains(binary, "Lenlu BM " + edition.title()), "Unexpected edition")
+        for value in ("WebView2", "--private-sheets", "BM_TEST_EDITION", "127.0.0.1:37127", "127.0.0.1:37128", "BM_TEST_RESUME"):
             require(not contains(binary, value), "Unexpected simulator or test harness")
     with path.open("rb") as source:
         digest = hashlib.file_digest(source, "sha256").hexdigest()

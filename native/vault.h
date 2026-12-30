@@ -23,7 +23,7 @@ static bool linuxSession(const QString &operation,QByteArray &bytes) {
     QProcess tool;
     QStringList args{operation};
     if(operation=="store") args<<"--label=Lenlu BM workspace session";
-    args<<"application"<<"me.lenlu.bm"<<"account"<<"staff";
+    args<<"application"<<BM_APP_ID<<"account"<<"staff";
     tool.start("/usr/bin/secret-tool",args);
     if(!tool.waitForStarted(1500))return false;
     if(operation=="store")tool.write(bytes.toBase64());
@@ -38,10 +38,13 @@ static bool linuxSession(const QString &operation,QByteArray &bytes) {
 static QByteArray testSession;
 #endif
 static bool saveSession(const QByteArray &data){
-#if defined(BM_INTEGRATION_TEST)
+#if defined(BM_INTEGRATION_TEST) && !defined(Q_OS_WIN)
     testSession=data;
     return true;
 #elif defined(Q_OS_WIN)
+#ifdef BM_INTEGRATION_TEST
+    if(!qEnvironmentVariableIsSet("BM_TEST_EDITION")){testSession=data;return true;}
+#endif
     QSettings prefs;
     auto encrypted=protectSession(data,true);
     if(encrypted.isEmpty())prefs.remove("session/v1");
@@ -63,9 +66,12 @@ static bool saveSession(const QByteArray &data){
 #endif
 }
 static QByteArray loadSession(){
-#if defined(BM_INTEGRATION_TEST)
+#if defined(BM_INTEGRATION_TEST) && !defined(Q_OS_WIN)
     return testSession;
 #elif defined(Q_OS_WIN)
+#ifdef BM_INTEGRATION_TEST
+    if(!qEnvironmentVariableIsSet("BM_TEST_EDITION"))return testSession;
+#endif
     return protectSession(QSettings().value("session/v1").toByteArray(),false);
 #elif defined(Q_OS_ANDROID)
     auto context=QNativeInterface::QAndroidApplication::context();

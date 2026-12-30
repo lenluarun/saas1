@@ -62,14 +62,14 @@ export async function verifyFactor(user: any, code: string) {
     )
   ).modifiedCount;
 }
-async function change(u: any, password: string) {
+export async function changePassword(u: any, password: string, checks: Record<string, unknown> = {}) {
   const hash = await hashPassword(password);
   await connection().client.withSession((s) =>
     s.withTransaction(async () => {
       const result = await database()
         .collection("staff")
         .updateOne(
-          { tenant_id: u.tenant_id, id: u.id, password: u.password },
+          { ...checks, tenant_id: u.tenant_id, id: u.id, password: u.password },
           { $set: { password: hash } },
           { session: s },
         );
@@ -140,7 +140,7 @@ resets.post("/reset", async (req, res) => {
   const u = reset && (await query.find("staff", { email: reset.email }))[0];
   if (!reset || !u || digest(u.password) !== reset.version)
     throw Error("Invalid or expired link");
-  await change(u, password);
+  await changePassword(u, password);
   res.json({ ok: true });
 });
 export const security = Router();
@@ -201,7 +201,7 @@ security.post("/revoke", async (req, res) => {
   res.json({ ok: true });
 });
 security.post("/password", async (req, res) => {
-  await change(res.locals.account, pass.parse(req.body.password));
+  await changePassword(res.locals.account, pass.parse(req.body.password));
   res.json({ ok: true });
 });
 security.post("/enroll", async (_req, res) => {

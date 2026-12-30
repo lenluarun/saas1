@@ -3,7 +3,10 @@ param([Parameter(Mandatory)][ValidatePattern('^[1-9]\d{0,7}\.\d\.\d$')][string]$
       [string]$Publisher,[string]$SignedAppHash)
 $ErrorActionPreference='Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Use an isolated Windows runner' }
-$name="Lenlu-BM-$Version-Windows-x64-Setup.exe"
+$edition=$env:BM_EDITION
+if($edition -cnotin @('cloud','local')){throw 'Choose a native edition'}
+$title=$edition.Substring(0,1).ToUpperInvariant()+$edition.Substring(1)
+$name="Lenlu-BM-$edition-$Version-Windows-x64-Setup.exe"
 . "$PSScriptRoot/windows-signature.ps1"
 if ($Publisher -or $SignedAppHash) {
     if (!$Publisher -or $SignedAppHash -notmatch '^[0-9a-f]{64}$') {throw 'Expected publisher and signed application digest'}
@@ -15,19 +18,18 @@ if ($Publisher -or $SignedAppHash) {
     if ((Get-AuthenticodeSignature -LiteralPath $setup).Status -ne 'NotSigned') { throw 'Expected an unsigned inspection installer' }
     $expectedApp=(Get-FileHash 'build/LenluBM.exe').Hash
 }
-$root=Join-Path $env:LOCALAPPDATA 'Programs\Lenlu Groups\Lenlu BM'
+$root=Join-Path $env:LOCALAPPDATA "Programs\Lenlu Groups\Lenlu BM $title"
 $app=Join-Path $root 'LenluBM.exe'
-$link=Join-Path ([Environment]::GetFolderPath('Programs')) 'Lenlu BM.lnk'
-$privateLink=Join-Path ([Environment]::GetFolderPath('Programs')) 'Lenlu BM (Private Sheets).lnk'
-$desk=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Lenlu BM.lnk'
-foreach ($file in $root,$desk,$link,$privateLink) { if (Test-Path -LiteralPath $file) {throw 'Expected a clean profile'} }
+$link=Join-Path ([Environment]::GetFolderPath('Programs')) "Lenlu BM $title.lnk"
+$desk=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) "Lenlu BM $title.lnk"
+foreach ($file in $root,$desk,$link) { if (Test-Path -LiteralPath $file) {throw 'Expected a clean profile'} }
 $terms=[IO.File]::ReadAllText("$PSScriptRoot/../terms.txt").Replace("`r`n","`n")
 $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($terms)))
 $flags="/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-"
 $accepted="$flags /TASKS=desktopicon /AcceptLicense=$hash"
 $env:PATH="$env:WINDIR\System32;$env:WINDIR"
 function Invoke-CheckedProcess([string]$Name,[string]$File,[string]$Options,[bool]$ExpectSuccess=$true) {
-    $proc=Start-Process -FilePath $File -ArgumentList $Options -PassThru
+    $proc=Start-Process -WindowStyle Hidden -FilePath $File -ArgumentList $Options -PassThru
     if (!$proc.WaitForExit(150000)) { $proc.Kill(); throw "$Name timed out" }
     if (($proc.ExitCode -eq 0) -ne $ExpectSuccess) { throw "$Name returned $($proc.ExitCode)" }
     Write-Host "Passed $Name"
@@ -37,7 +39,7 @@ Invoke-CheckedProcess 'Reject wrong terms' $setup "$flags /AcceptLicense=incorre
 if (Test-Path -LiteralPath $app) { throw 'Setup proceeded without consent' }
 Invoke-CheckedProcess 'First installation' $setup $accepted
 $shell=New-Object -ComObject WScript.Shell
-foreach ($item in $link,$desk,$privateLink) {
+foreach ($item in $link,$desk) {
     if (!(Test-Path -LiteralPath $item) -or $shell.CreateShortcut($item).TargetPath -ne $app) { throw 'Shortcut target failed' }
 }
 if ((Get-Content "$root/version.txt" -Raw).Trim() -ne $Version -or (Get-FileHash "$root/terms.txt").Hash -ne $hash) {throw 'Invalid installed version or terms'}
@@ -46,8 +48,8 @@ function Confirm-InstalledApp {
     if ($Publisher) { Assert-BmSignature -File $app -Publisher $Publisher }
 }
 Confirm-InstalledApp
-if ($shell.CreateShortcut($privateLink).Arguments -ne '--private-sheets' -or $shell.CreateShortcut($link).Arguments) {throw 'Wrong workspace shortcut'}
-Invoke-CheckedProcess 'Installed WebView2 runtime' $app '--verify-web'
+if ($shell.CreateShortcut($link).Arguments) {throw 'Unexpected workspace shortcut arguments'}
+Invoke-CheckedProcess 'Installed native edition' $app "--verify-edition $edition"
 Invoke-CheckedProcess 'Installed startup and TLS' $app '--verify-ogd'
 $plugin=Join-Path $root 'platforms\qwindows.dll'
 $expected=(Get-FileHash $plugin).Hash
@@ -61,5 +63,5 @@ Invoke-CheckedProcess 'Reject simulated newer version' $setup $accepted $false
 if ((Get-Content "$root/version.txt" -Raw).Trim() -ne '65000.9.9') {throw 'Newer marker overwritten'}
 Invoke-CheckedProcess 'Uninstall' "$root/unins000.exe" $flags
 for ($i=0;$i -lt 100 -and (Test-Path -LiteralPath $app);$i++) {Start-Sleep -Milliseconds 100}
-foreach ($file in $app,$link,$desk,$plugin,$privateLink) { if(Test-Path -LiteralPath $file){throw "Uninstall left $file"} }
+foreach ($file in $app,$link,$desk,$plugin) { if(Test-Path -LiteralPath $file){throw "Uninstall left $file"} }
 Write-Host "Verified Windows x64 installer $Version in a clean profile"

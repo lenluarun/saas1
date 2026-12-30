@@ -50,6 +50,10 @@
             });
         }
         label(box,code);
+        auto *copies=width()<440?box:static_cast<QBoxLayout*>(row(box));
+        for(QString key:{"sku","barcode"})button(copies,key=="sku"?"Copy SKU":"Copy barcode",[=]{
+            QApplication::clipboard()->setText(text(p,key));notice("Copied.");
+        });
         showCode(box,"item:"+code,text(p,"sku")+"-qr");
         finishForm(box);
     }
@@ -58,7 +62,7 @@
         api("/tokens/order/"+QUrl::toPercentEncoding(text(order,"id")),{},[=](QJsonValue v){
             auto token=v["token"].toString();
             auto linear=codeImage(tracking,800,ZXing::BarcodeFormat::Code128);
-            auto url=origin+"/track/"+token;
+            auto url=str("storage")=="local"?tracking:origin+"/track/"+token;
             auto qr=codeImage(url,340);
             if(token.isEmpty()||decodeCode(qr)!=url||decodeCode(linear)!=tracking){
                 notice("Could not verify shipping codes.");return;
@@ -81,7 +85,7 @@
                 line(str("name"),34,true);line(ref+"   ·   Packing slip",26,true);
                 line(text(order,"customer"));line(text(order,"address"));
                 painter.drawImage(0,y,linear);y+=linear.height()+5;line(tracking);
-                painter.drawImage(0,y,qr);y+=qr.height()+5;line("Track this order",19);
+                painter.drawImage(0,y,qr);y+=qr.height()+5;line(str("storage")=="local"?"Scan to pack this order":"Track this order",19);
                 line("Items",26,true);
                 for(QJsonValue part:order["items"].toArray()){
                     auto name=part["product_id"].toString();

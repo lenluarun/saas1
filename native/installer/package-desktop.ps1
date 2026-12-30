@@ -5,9 +5,12 @@ param([string]$Build='build',[string]$Output='out',[string]$Certificate,
 $ErrorActionPreference = 'Stop'
 $version = (Get-Content -LiteralPath "$Build/ogd-version.txt" -Raw).Trim()
 if ($version -notmatch '^[1-9]\d{0,7}\.\d\.\d$' -or [version]$version -lt [version]'1.0.5') { throw 'Invalid desktop version' }
+$edition = (Get-Content -LiteralPath "$Build/bm-edition.txt" -Raw).Trim()
+if ($edition -cnotin @('local','cloud')) {throw 'Unknown edition'}
+$title = $edition.Substring(0,1).ToUpperInvariant() + $edition.Substring(1)
 $Build = (Resolve-Path -LiteralPath $Build).Path
 $Output = (New-Item -ItemType Directory -Force $Output).FullName
-$stage = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
+$stage = Join-Path $Build ('package-' + [guid]::NewGuid().ToString('N'))
 try {
     $runtime = Join-Path $stage 'runtime'
     if ($FromRuntime) {
@@ -29,18 +32,18 @@ try {
         if ((Get-Content -LiteralPath "$runtime/version.txt" -Raw).Trim() -ne $version) { throw 'Staged version mismatch' }
     } else {
         & "$PSScriptRoot/package.ps1" -Build $Build -Ogd bundled -Output $stage -InspectOnly
-        $check = Start-Process -FilePath "$runtime/LenluBM.exe" -ArgumentList '--verify-ogd' -PassThru -Wait
+        $check = Start-Process -WindowStyle Hidden -FilePath "$runtime/LenluBM.exe" -ArgumentList '--verify-ogd' -PassThru -Wait
         if ($check.ExitCode -ne 0) { throw 'The staged executable does not support desktop licensing' }
-        $web = Start-Process -FilePath "$runtime/LenluBM.exe" -ArgumentList '--verify-web' -PassThru -Wait
-        if ($web.ExitCode -ne 0) { throw 'Windows desktop requires the MSVC website build and WebView2 Runtime' }
+        $identity = Start-Process -WindowStyle Hidden -FilePath "$runtime/LenluBM.exe" -ArgumentList "--verify-edition $edition" -PassThru -Wait
+        if ($identity.ExitCode -ne 0) { throw 'Wrong native edition' }
     }
     if ($SaveRuntime) {
         if ($Certificate -or (Test-Path -LiteralPath $SaveRuntime)) { throw 'Expected a fresh staging folder' }
         New-Item -ItemType Directory -Path $SaveRuntime | Out-Null
-        Copy-Item -LiteralPath "$Build/ogd-version.txt" -Destination $SaveRuntime
+        Copy-Item -LiteralPath "$Build/ogd-version.txt","$Build/bm-edition.txt" -Destination $SaveRuntime
         Copy-Item -LiteralPath $runtime -Destination $SaveRuntime -Recurse
     }
-    $name = "Lenlu-BM-$version-Windows-x64-Setup"
+    $name = "Lenlu-BM-$edition-$version-Windows-x64-Setup"
     if ($Certificate) {
         node "$PSScriptRoot/../check-windows-login.mjs"
         if ($LASTEXITCODE) { throw 'Website sign-in readiness failed' }
@@ -58,7 +61,7 @@ try {
     $hash = (Get-FileHash -LiteralPath "$runtime/terms.txt" -Algorithm SHA256).Hash
     $compiler = if ($env:BM_ISCC) { $env:BM_ISCC } else { "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
     if (!(Test-Path -LiteralPath $compiler)) { $compiler = (Get-Command ISCC.exe).Source }
-    & $compiler /Q "/O$stage" "/DRuntime=$runtime" "/DVersion=$version" "/DIcon=$icon" "/DLicenseHash=$hash" "/DOutputName=$name" /DOgdDesktop=1 "$PSScriptRoot/preview.iss"
+    & $compiler /Q "/O$stage" "/DRuntime=$runtime" "/DVersion=$version" "/DIcon=$icon" "/DLicenseHash=$hash" "/DOutputName=$name" /DOgdDesktop=1 "/DEdition=$title" "$PSScriptRoot/preview.iss"
     if ($LASTEXITCODE) { throw 'Inno Setup compilation failed' }
     if ($Certificate) {
         Set-BmSignature -File "$stage/$name.exe" -Publisher $Certificate
@@ -67,7 +70,7 @@ try {
             (Get-FileHash -LiteralPath "$runtime/LenluBM.exe").Hash | Set-Content -LiteralPath "$Build/signed-app.sha256"
         }
     }
-    Move-Item -LiteralPath "$stage/$name.exe" -Destination $Output
+    Copy-Item -LiteralPath "$stage/$name.exe" -Destination $Output
 } finally {
-    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+    Write-Verbose "Inspection staging folder retained under $Build."
 }

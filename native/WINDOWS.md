@@ -1,4 +1,8 @@
-# Lenlu BM on Windows
+# Windows workspace history
+
+The [current Cloud and Local builds](WORKSPACE-TODO.md) start native Qt directly. Each has its own installer, app directory and shortcuts. The old WebView2 host and Private Sheets shortcut described below apply only to the earlier build.
+
+## Previous Windows release
 
 ## Choose a workspace
 

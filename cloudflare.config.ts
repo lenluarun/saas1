@@ -37,6 +37,9 @@ export default defineConfig(({ mode, isPreview }) => ({
           ...(process.env.ENABLE_R2 === "1"
             ? { MEDIA: bindings.r2({ name: "lenlu-bm-media" }) }
             : {}),
+          ...(mode !== "localtest" ? {
+            OGD_RESET_MAIL: bindings.worker({worker: "ogd", exportName: "BmResetMail"}),
+          } : {}),
           JOBS: bindings.queue({ name: "lenlu-bm-jobs" }),
           NODE_ENV: bindings.text(
             mode === "localtest" ? "development" : "production",
@@ -49,6 +52,7 @@ export default defineConfig(({ mode, isPreview }) => ({
           ...(mode !== "localtest" ? {
             BM_CONTROL_URI: bindings.secret(),
             BM_CONTROL_DB: bindings.text("lenlu_bm_control"),
+            ...(process.env.BM_CLOUD_DB ? {BM_CLOUD_DB: bindings.text(process.env.BM_CLOUD_DB)} : {}),
           } : {}),
           QR_SECRET: bindings.secret(),
           // The hosted database URI contains only a username. Both native

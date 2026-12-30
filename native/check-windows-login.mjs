@@ -18,9 +18,10 @@ async function check(path, expected) {
 
 try {
   await checkReleaseReady();
-  console.log("Private Sheets directory ready");
+  console.log("Local and Cloud directories ready");
 } catch (error) {
-  console.warn("Private Sheets directory:", error.message);
+  process.exitCode = 1;
+  console.warn("Native edition check failed", error.message);
   console.warn("Private sign-in and private release approval remain unverified.");
 }
 assert.equal((await (await check("/health/ready", 200)).text()).trim(), "OK");

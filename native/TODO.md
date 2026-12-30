@@ -1,5 +1,16 @@
 # Lenlu BM pending work
 
+**29 December 2026 · Start with the [two-edition checklist](WORKSPACE-TODO.md) and [continuation prompt](CONTINUE.md).** The following detailed tasks are retained for regression testing. The new checklist supersedes old branches, site-wrapper instructions, mandatory spreadsheet pairing and preview release instructions.
+
+**28 December 2026 · Local login and reset candidate · Live enrollment pending approval**
+
+- [x] Rechecked the native handshake without credentials. HTTP 409 with BM_SETUP_REQUIRED supersedes the earlier HTTP 503. The first private business is missing.
+- [x] Tested separate app login, OGD-only recovery, expiry, single use, revoked sessions, retained two-factor verification and independent site credentials. Rehearsed first-owner enrollment and logout using a disposable directory. See [the app guide](WORKSPACE.md).
+- [ ] Get approval for the first business, owner, plan and operator. Confirm a protected provisioning procedure. The latest OGD panel supports first-owner setup. Confirm the exact owner, business and plan before enrollment.
+- [ ] After separate approval, verify OGD mail binding, owner enrollment, actual delivery, phone and desktop sign-in, sign-out, revocation on reconnect and role isolation. Keep public releases, real accounts and Google changes on hold.
+
+**Historical checkpoint · 26 December 2026 · Production build inspection · Publication blocked**
+
 **Checkpoint · 29 December 2026 · Candidate 1.0.5 · Verification only**
 
 ## Recovery and workspace checks · 29 December
@@ -186,9 +197,11 @@ These items require separate authorization. The checklist itself grants no permi
 
 ## Test entry points
 
-Use [the workspace guide](WORKSPACE.md) for the simulator and [the native build notes](README.md) for the Qt harness, backend, browser and Worker tests. Use `review/bm-desktop-licensing` for the approved verification. Inspect the [native workflow](https://github.com/lenluarun/saas1/actions/workflows/native-release.yml) and [desktop workflow](https://github.com/lenluarun/saas1/actions/workflows/bm-desktop.yml) at the same source revision.
+Use [the workspace guide](WORKSPACE.md) for the simulator and [the native build notes](README.md) for the Qt harness, backend, browser and Worker tests. Use the branch in [the handoff](CONTINUE.md) for verification. Inspect the [native workflow](https://github.com/lenluarun/saas1/actions/workflows/native-release.yml) and [desktop workflow](https://github.com/lenluarun/saas1/actions/workflows/bm-desktop.yml) at the same source revision.
 
-## Continuation prompt
+## Historical continuation prompt
+
+Use [CONTINUE.md](CONTINUE.md) for current instructions.
 
 ```text
 Continue Lenlu BM from review/bm-desktop-licensing in lenluarun/saas1.

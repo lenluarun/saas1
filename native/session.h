@@ -1,5 +1,31 @@
 bool rememberDevice=false, restoring=false;
     Obj savedLogin;
+    QString resumeGrant;
+    void renewWorkspace(){
+        api("/native/resume",{{"resume",resumeGrant}},[this](QJsonValue result){
+            resumeGrant=result["resume"].toString();
+            if(!QRegularExpression("^[a-f0-9]{64}$").match(resumeGrant).hasMatch()){
+                signedOut("Sign in to verify your device.");return;
+            }
+            sessionEnd={};
+            // Save the rotated grant before any module or data fetch can fail.
+            auto saved=QJsonDocument::fromJson(loadSession()).object();
+            if(!saved.isEmpty()){
+                saved["resume"]=resumeGrant;
+                saved["until"]=QDateTime::currentDateTimeUtc().addSecs(-1).toString(Qt::ISODate);
+                if(!saveSession(QJsonDocument(saved).toJson(QJsonDocument::Compact))){
+                    signedOut("Secure storage unavailable. Sign in again.");return;
+                }
+            }
+            sync();
+        },false,[this](int status,QString){
+            if(status==401||status==403)return;
+            if(sessionEnd<=QDateTime::currentDateTimeUtc()){
+                // A temporary outage must never destroy the saved grant or grant offline access.
+                signedOut("Reconnect and reopen the app to verify your saved sign-in.",true);
+            }else notice("Reconnect to refresh sign-in.");
+        });
+    }
     QDateTime sessionEnd, offlineEnd;
     const QString cacheId="00000000-0000-4000-8000-000000000001";
     QString cacheFile() const {return "workspace-"+cacheId+".bm";}
@@ -15,7 +41,7 @@ bool rememberDevice=false, restoring=false;
         for(const auto &cookie:net.cookieJar()->cookiesForUrl(QUrl(origin+"/api/"))){
             if(cookie.name()!="tm_session"||!cookie.isHttpOnly())continue;
 #if defined(BM_INTEGRATION_TEST)
-            if(!qEnvironmentVariableIsSet("BM_TEST_SAVE_SESSION") || QUrl(origin).host()!="127.0.0.1")return;
+            if((!qEnvironmentVariableIsSet("BM_TEST_SAVE_SESSION") && !qEnvironmentVariableIsSet("BM_TEST_EDITION")) || QUrl(origin).host()!="127.0.0.1")return;
 #elif !defined(BM_LOCAL_STAGE)
             if(!cookie.isSecure())continue;
 #endif
@@ -23,6 +49,8 @@ bool rememberDevice=false, restoring=false;
             if(!sessionEnd.isValid() || sessionEnd<=QDateTime::currentDateTimeUtc())return;
             Obj login{{"origin",origin},{"token",QString::fromLatin1(cookie.value())},
                       {"until",sessionEnd.toString(Qt::ISODate)},{"tenant",str("tenant")},{"actor",str("actor")}};
+            login["edition"]=BM_EDITION;
+            if(!resumeGrant.isEmpty())login["resume"]=resumeGrant;
             auto now=QDateTime::currentDateTimeUtc();
             offlineEnd=offlineLimit(now,sessionEnd,str("expires"));
             if(journalKey.size()==32){
@@ -51,10 +79,17 @@ bool rememberDevice=false, restoring=false;
         auto token=text(saved,"token");
         sessionEnd=QDateTime::fromString(text(saved,"until"),Qt::ISODate);
         QFile license(":/terms.txt");if(!license.open(QFile::ReadOnly))return;
-        if(saved["origin"]!=origin || !settings.contains("terms/"+hashOf(license.readAll())) ||
-           !sessionEnd.isValid() || sessionEnd<=QDateTime::currentDateTimeUtc() ||
+        if(saved["origin"]!=origin || saved["edition"]!=BM_EDITION || !settings.contains("terms/"+hashOf(license.readAll())) ||
+           !sessionEnd.isValid() ||
            !QRegularExpression("^[a-f0-9]{64}$").match(token).hasMatch()){
             saveSession({});return;
+        }
+        resumeGrant=text(saved,"resume");
+        if(sessionEnd<=QDateTime::currentDateTimeUtc().addSecs(90)){
+            if(!QRegularExpression("^[a-f0-9]{64}$").match(resumeGrant).hasMatch()){
+                saveSession({});return;
+            }
+            savedLogin=saved;rememberDevice=true;renewWorkspace();return;
         }
         QNetworkCookie cookie("tm_session",token.toLatin1());
         cookie.setHttpOnly(true);cookie.setSecure(origin.startsWith("https://"));cookie.setPath("/");cookie.setExpirationDate(sessionEnd);

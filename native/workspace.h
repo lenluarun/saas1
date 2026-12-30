@@ -1,9 +1,10 @@
 #pragma once
 #include "updates.h"
 #include "charts.h"
+#include "workspaceNetwork.h"
 
 class Workspace final : public QWidget {
-    QNetworkAccessManager net;
+    WorkspaceNetwork net;
     QSettings settings;
     // Register only the bytes that were checked against the authenticated manifest.
     // Qt requires this storage to stay alive until the resource is unmounted.
@@ -24,6 +25,8 @@ class Workspace final : public QWidget {
     QBoxLayout *shell = nullptr;
     QBoxLayout *actions = nullptr;
     QWidget *sidebar = nullptr;
+    QPointer<QWidget> panelToggle;
+    bool railCollapsed=false;
     QComboBox *menu = nullptr;
     Obj account, data, packingRequest;
     Arr cachedBills;
@@ -83,7 +86,13 @@ class Workspace final : public QWidget {
 
     void api(QString path, Obj post, Callback done, bool background=false, std::function<void(int,QString)> failed={}) {
         if(waiting) return;
+#ifdef BM_DEVICE_ONLY
+        if(!WorkspaceNetwork::permits(path)){
+            deviceRequest(path,post,done,failed);return;
+        }
+#endif
         QNetworkRequest request{QUrl(origin+"/api"+path)};
+        if(QStringLiteral(BM_EDITION)!="sheets")request.setRawHeader("X-BM-Edition",BM_EDITION);
         const bool probe=path=="/native/ready" || path.startsWith("/native/ready?");
         if(probe){
             request.setAttribute(QNetworkRequest::CookieLoadControlAttribute,QNetworkRequest::Manual);
@@ -151,7 +160,7 @@ class Workspace final : public QWidget {
                     disconnected=true;notice("Offline · Saved transactions will sync after reconnecting.");return;
                 }
                 if(path.startsWith("/native/packages/") || path=="/data" || path=="/native/manifest")
-                    signedOut(error);
+                    signedOut(error,(!status||status>=500)&&!resumeGrant.isEmpty());
                 else notice(error);
                 return;
             }
@@ -161,15 +170,20 @@ class Workspace final : public QWidget {
             else done(obj);
         });
     }
-    void signedOut(QString why={}) {
-        if(auto *preview=findChild<QDialog*>("paperPreview"))preview->reject();
-        if(!profile.isEmpty())outbox().remove(cacheFile());
-        saveSession({});rememberDevice=false;restoring=false;savedLogin={};sessionEnd={};offlineEnd={};
+    void signedOut(QString why={},bool preserveGrant=false) {
+        for(auto *preview:findChildren<QDialog*>("paperPreview"))preview->reject();
+        if(!preserveGrant&&!profile.isEmpty())outbox().remove(cacheFile());
+#ifdef BM_DEVICE_ONLY
+        deviceState={};loadedLots={};
+#endif
+        resumeGrant.clear();
+        if(!preserveGrant)saveSession({});
+        rememberDevice=false;restoring=false;savedLogin={};sessionEnd={};offlineEnd={};
         forgetKey();passLists.clear();gateEvent.clear();gateName.clear();gateConflicts.clear();
         disconnected=false; rejected.clear(); refresh.stop(); deadline.stop(); checkedSetup=false; unmount();
         net.setCookieJar(new QNetworkCookieJar(&net));
         account={}; packages={}; readyPackages={}; data={}; cart={}; packingRequest={}; page.clear(); profile.clear();
-        feedback.clear(); renewEmail.clear();coupon.clear();mobile.clear();customerId.clear();channel.clear();thumbnails.clear();productId.clear();inventoryTerm.clear();inventoryOffset=0;lowOnly=false;showDeleted=false;
+        feedback.clear(); renewEmail.clear();coupon.clear();mobile.clear();customerId.clear();channel.clear();thumbnails.clear();productId.clear();inventoryTerm.clear();pickedStock.clear();inventoryOffset=0;lowOnly=false;showDeleted=false;
         forgetBills();
         reportStaff.clear();reportChannel.clear();reportMethod.clear();reportDept.clear();
         forgetHistory();reportDays=7;reportTab=0;reportFrom={};reportTo={};
@@ -283,19 +297,21 @@ class Workspace final : public QWidget {
     // success response. Never retry a password or send it to a website workspace.
     void preparePrivateLogin(Action authenticate,bool retry=false) {
         auto path=QString("/native/ready");
+#ifndef BM_DEVICE_ONLY
         if(retry)path+="?check="+QUuid::createUuid().toString(QUuid::WithoutBraces);
+#endif
         api(path,{},[=](QJsonValue status){
-            if(status["storage"]=="sheets" && status["schema"].isDouble() && status["schema"].toDouble()==1){
+            if(status["storage"]==BM_EDITION && status["schema"].isDouble() && status["schema"].toDouble()==1){
                 authenticate();return;
             }
             if(!retry){preparePrivateLogin(authenticate,true);return;}
             if(status["storage"]=="site")
                 notice("This is the website workspace. Use standard BM sign-in. No credentials were sent.");
             else
-                notice("Private Sheets could not be verified. Check your connection and app version, then try again. No credentials were sent.");
+                notice("This workspace edition could not be verified. Check your connection and app version, then try again. No credentials were sent.");
         },false,[this](int status,QString code){
             if(status==409 && code=="BM_SETUP_REQUIRED"){
-                notice("The OGD owner must create the first BM workspace in Owner tools → Desktop licenses → Lenlu BM. Your credentials were not sent.");
+                notice("Ask the OGD owner to create the first BM workspace. Your credentials were not sent.");
                 return;
             }
 #ifdef BM_LOCAL_STAGE
@@ -311,27 +327,69 @@ class Workspace final : public QWidget {
 #endif
         });
     }
+#ifndef BM_LOCAL_STAGE
+    void resetWorkspacePassword(QString address, bool enterCode=false) {
+        auto *box=reset(true);
+        auto *heading=label(box,"Reset password","title");
+        if(width()<500)heading->setStyleSheet("font-size:32px");
+        label(box,"Lenlu BM · Private workspace","muted");
+        if(!enterCode){
+            label(box,"Enter your business email. If the account is eligible, OGD will send an eight-digit code.","muted");
+            auto *email=field(box,"Business email",address);
+            email->setInputMethodHints(Qt::ImhEmailCharactersOnly);
+            auto *send=button(box,"Send reset code",[=]{
+                const auto to=email->text().trimmed();
+                if(!to.contains('@')){notice("Enter your business email.");return;}
+                api("/native/auth/forgot",{{"email",to}},[this,to](QJsonValue result){
+                    if(result["ok"]!=true){notice("Reset service unavailable. Please try later.");return;}
+                    resetWorkspacePassword(to,true);
+                });
+            },"primary");
+            connect(email,&QLineEdit::returnPressed,send,&QPushButton::click);
+            button(box,"I already have a code",[=]{
+                const auto to=email->text().trimmed();
+                if(!to.contains('@')){notice("Enter the email used to request the code.");return;}
+                resetWorkspacePassword(to,true);
+            },"flat");
+        }else{
+            label(box,"Check your inbox for a code from OGD. Use the latest code within 10 minutes.","muted");
+            auto *accountEmail=field(box,"Business email",address);
+            accountEmail->setReadOnly(true);
+            auto *code=field(box,"Eight-digit reset code");
+            code->setInputMethodHints(Qt::ImhDigitsOnly|Qt::ImhSensitiveData);
+            code->setMaxLength(8);
+            code->setValidator(new QRegularExpressionValidator(QRegularExpression("[0-9]{0,8}"),code));
+            auto *next=field(box,"New password · 12+ characters");
+            auto *confirm=field(box,"Confirm new password");
+            for(auto *input:{next,confirm}){
+                input->setEchoMode(QLineEdit::Password);
+                input->setMaxLength(128);
+            }
+            auto *save=button(box,"Save new password",[=]{
+                if(code->text().size()!=8){notice("Enter the eight-digit reset code.");return;}
+                if(next->text().size()<12){notice("Use at least 12 characters.");return;}
+                if(next->text()!=confirm->text()){notice("Passwords do not match.");return;}
+                Obj payload{{"email",address},{"code",code->text()},{"password",next->text()}};
+                next->clear();confirm->clear();code->clear();
+                api("/native/auth/reset",payload,[this](QJsonValue result){
+                    if(result["ok"]!=true){notice("Reset could not be confirmed. Try signing in.");return;}
+                    signedOut("Password updated. Sign in with your new password.");
+                });
+            },"primary");
+            connect(confirm,&QLineEdit::returnPressed,save,&QPushButton::click);
+            button(box,"Change email or request a new code",[=]{resetWorkspacePassword(address);},"flat");
+        }
+        button(box,"Back to sign-in",[this]{login();notice({});},"flat");
+        scroll->setWidget(shell->parentWidget());
+        notice({});
+    }
+#endif
     void login() {
         auto *box=reset(true);
         bool expired=!renewEmail.isEmpty();
         auto *heading=label(box,expired?"Renew license":"Staff sign-in","title");
         if(width()<500)heading->setStyleSheet("font-size:32px");
-#ifdef BM_WINDOWS_WEB
-        label(box,"Private Sheets · Use the BM email and password set up by your business. Your OGD account activates the installer.","muted");
-        if(!expired){
-            button(box,"Open standard BM sign-in",[this]{
-                // Start the licensed WebView2 entry point without --private-sheets,
-                // tokens, form fields or any other arguments from this process.
-                if(QProcess::startDetached(QCoreApplication::applicationFilePath(),QStringList{}))close();
-                else notice("Open Lenlu BM from Windows Start or sign in at bm.lenlu.me/staff.");
-            },"flat");
-            button(box,"Create a business account",[]{
-                QDesktopServices::openUrl(QUrl("https://bm.lenlu.me/signup"));
-            },"flat");
-        }
-#else
         label(box,"Your commerce workspace","muted");
-#endif
         box->addSpacing(6);
 #ifdef BM_LOCAL_STAGE
         auto *statusLine=row(box);
@@ -376,8 +434,8 @@ class Workspace final : public QWidget {
         code->setMaxLength(32);code->setEchoMode(QLineEdit::Password);
 #ifndef BM_LOCAL_STAGE
         button(box,"Forgot password?",[=]{
-            if(email->text().isEmpty()){notice("Enter your email first.");return;}
-            api("/auth/forgot",{{"email",email->text().trimmed()}},[this](QJsonValue){notice("Check your email for reset instructions.");});
+            pw->clear();code->clear();
+            resetWorkspacePassword(email->text().trimmed());
         },"flat");
 #endif
         QFile file(":/terms.txt");
@@ -402,7 +460,7 @@ class Workspace final : public QWidget {
                 pw->clear();code->clear();
                 api("/login",payload,[=](QJsonValue answer){
                     if(answer["renewal"].toBool())signedOut("Renewal requested. Sign in after the owner renews your plan.");
-                    else {renewEmail.clear();sync();}
+                    else {renewEmail.clear();resumeGrant=answer["resume"].toString();sync();}
                 });
             });
         },"primary");
@@ -419,6 +477,9 @@ class Workspace final : public QWidget {
 #include "offline.h"
 #include "gate.h"
 #include "session.h"
+#ifdef BM_DEVICE_ONLY
+#include "deviceStore.h"
+#endif
     void restoreSetup(Obj progress){
         if(progress.isEmpty())return;
         QStringList missed,completed;
@@ -435,7 +496,7 @@ class Workspace final : public QWidget {
     }
     static bool validManifest(const Obj &m){
 #ifndef BM_INTEGRATION_TEST
-        if(m["storage"]!="sheets" || !m["paired"].isBool())return false;
+        if(m["storage"]!=BM_EDITION || !m["paired"].isBool())return false;
 #endif
         const auto role=m["role"].toString();
         const bool manager=role=="owner" || role=="manager";
@@ -466,7 +527,8 @@ class Workspace final : public QWidget {
         if(!automatic){rejected.clear();gateConflicts.clear();}
         api("/native/manifest",{},[=](QJsonValue answer){
             Obj next=answer.toObject();
-            if(!validManifest(next)){
+            if(!validManifest(next) || (QStringLiteral(BM_EDITION)!="sheets" &&
+                text(next,"storage")!=QStringLiteral(BM_EDITION))){
                 signedOut("Invalid workspace access or license. Sign in again to refresh your permissions.");return;
             }
             auto identity=next["tenant"].toString()+"/"+next["actor"].toString();
@@ -488,6 +550,9 @@ class Workspace final : public QWidget {
             account=next;
             next.remove("now");
             if(automatic && old==next && !recovered){
+#ifdef BM_DEVICE_ONLY
+                rememberWorkspace();return;
+#endif
                 replayPending();if(waiting)return;
                 if(section)api("/data",{},[this](QJsonValue result){
                     if(result["tenant"]["id"]!=str("tenant")||result["user"]["id"]!=str("actor")){
@@ -517,7 +582,7 @@ class Workspace final : public QWidget {
             }
             settings.setValue(keyName,keep);
             if(!readyPackages.isEmpty())feedback="Approved packages available in Plan & add-ons.";
-            if(owner())restoreSetup(account["setup"].toObject());
+            if(owner()&&str("storage")!="local")restoreSetup(account["setup"].toObject());
             deadline.stop();
             qint64 ms=QDateTime::fromString(str("now"),Qt::ISODate).msecsTo(QDateTime::fromString(str("expires"),Qt::ISODate));
             if(!str("expires").isEmpty())
@@ -548,8 +613,14 @@ class Workspace final : public QWidget {
         }
         if(index==list.size()){
             if(restoring){
+#ifdef BM_DEVICE_ONLY
+                if(!loadDevice()){signedOut("Cannot verify the saved device workspace.");return;}
+                setSnapshot(deviceSnapshot());
+                restoring=false;refresh.start();showPage({});notice("Offline · Device storage");return;
+#else
                 restoring=false;refresh.start();showPage({});
                 notice("Offline · Cached workspace · Pending changes will sync on reconnect.");return;
+#endif
             }
             api("/data",{},[this](QJsonValue result){
                 setSnapshot(result.toObject());
@@ -631,11 +702,12 @@ protected:
         QWidget::resizeEvent(event);
         if(sidebar){
             sidebar->setFixedWidth(railWidth());
-            sidebar->setVisible(width()>760);
+            sidebar->setVisible(width()>760&&!railCollapsed);
+            if(panelToggle)panelToggle->setVisible(width()>760);
         }
-        if(menu)menu->setVisible(width()<=760);
+        if(menu)menu->setVisible(width()<=760||railCollapsed);
         if(searchBar)searchBar->setVisible(width()>760);
-        if(breadcrumb)breadcrumb->setVisible(width()>760);
+        updateBreadcrumb();
         if(!sidebar&&scroll->widget()){
             if(auto *live=scroll->widget()->findChild<QTextBrowser*>("invoiceDraft")){
                 live->setVisible(width()>=940);
@@ -649,7 +721,7 @@ protected:
 public:
     ~Workspace() override {forgetKey();unmount();}
     Workspace(){
-        setObjectName("window");setWindowTitle("Lenlu BM");
+        setObjectName("window");setWindowTitle(BM_APP_NAME);
         root->setContentsMargins(0,0,0,0);root->setSpacing(0);
         message->setObjectName("notice");message->setTextFormat(Qt::PlainText);message->setWordWrap(true);
         root->addWidget(message);message->hide();root->addWidget(scroll);
@@ -665,6 +737,9 @@ public:
         connect(&refresh,&QTimer::timeout,this,[this]{
             if(waiting)return;
             auto now=QDateTime::currentDateTimeUtc();
+            if(sessionEnd.isValid() && now>=sessionEnd.addSecs(-90) && !resumeGrant.isEmpty() && !disconnected){
+                renewWorkspace();return;
+            }
             if((sessionEnd.isValid() && now>=sessionEnd) || (disconnected&&offlineEnd.isValid()&&now>=offlineEnd)){
                 signedOut("Reconnect and sign in to continue.");return;
             }
@@ -678,7 +753,11 @@ public:
             signedOut("License ended. Sign in to check renewal.");
         });
         connect(qApp,&QGuiApplication::applicationStateChanged,this,[this](Qt::ApplicationState s){
-            if(s==Qt::ApplicationActive&&!profile.isEmpty()&&!waiting)sync(true);
+            if(s==Qt::ApplicationActive&&!profile.isEmpty()&&!waiting){
+                if(sessionEnd.isValid() && sessionEnd<=QDateTime::currentDateTimeUtc().addSecs(90) && !resumeGrant.isEmpty())
+                    renewWorkspace();
+                else sync(true);
+            }
         });
         theme();login();
 #ifndef BM_INTEGRATION_TEST

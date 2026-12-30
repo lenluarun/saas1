@@ -20,7 +20,7 @@ inline QString folder() {
     return QDir::homePath()+"/.lenlu/ogd";
 #endif
 }
-inline QString path(const QString &kind) { return folder()+"/bm-"+platform+"."+kind; }
+inline QString path(const QString &kind) { return folder()+"/bm-"+QStringLiteral(BM_EDITION)+"-"+platform+"."+kind; }
 inline QByteArray read(const QString &kind) {
     QFile file(path(kind));
     if (QFileInfo(file).isSymLink() || !file.open(QIODevice::ReadOnly)) return {};

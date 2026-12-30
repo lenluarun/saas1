@@ -21,8 +21,9 @@ import { agreements } from "./agreements";
 import { homepage, media } from "./homepage";
 import { owner, plans } from "./owner";
 import { native, billingOwner, requestPlan } from "./native";
-import { nativeControl, nativeBusiness, pairSheet, isSheetFailure, nativeStaffAvailable, nativeDirectoryBlocked, directoryUnavailable } from "./nativeSheets";
-import { sessions } from "./sessions";
+import { nativeControl, nativeBusiness, pairSheet, isSheetFailure, nativeStaffAvailable, nativeDirectoryBlocked } from "./nativeSheets";
+import { sessions, readDevice, renewDevice } from "./sessions";
+import { cloudDatabase, edition } from "./nativeEdition";
 import { security, resets, verifyFactor, limited, ip } from "./security";
 
 import express, {
@@ -42,11 +43,12 @@ import {
   cookieToken,
   sessionOptions,
 } from "./sessions";
-import { randomUUID, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 
 import { z, ZodError } from "zod";
 import bwipjs from "bwip-js/node";
-import { database, query, transaction, audit } from "./db";
+import { nativeResets, privateAccess } from "./nativeReset";
+import { connection, database, query, transaction, audit } from "./db";
 import { seed, createTenant, demo, needsSetup } from "./seed";
 import { hashPassword, checkPassword, digest, open, seal } from "./crypto";
 import { perform, snapshot, salesChannels, allow, base } from "./operations";
@@ -180,14 +182,17 @@ app.use("/api/portal", bookingRoutes());
 type Context = { user: User; tenant: Tenant };
 const ctx = (r: Response) => r.locals as Context;
 const tokenOf = (req: Request) => cookieToken(req.get("cookie"), "tm_session");
-async function session(res: Response, row: any, ttl = sessionLifetime) {
+async function session(res: Response, row: any, ttl = sessionLifetime, licenseEnd?: Date) {
+  const mode = edition(res.req);
+  const resume = mode && res.req.body?.remember === true ? randomBytes(32).toString("hex") : undefined;
+  if (mode) ttl = sessionLifetime;
   const token = await createSession(
     {
       kind: "staff",
       tenant: row.tenant_id,
       user: row.id,
     },
-    ttl,
+    ttl, mode ? {edition:mode,resume,licenseEnd} : undefined,
   );
   await query.change(
     "staff",
@@ -196,7 +201,7 @@ async function session(res: Response, row: any, ttl = sessionLifetime) {
   );
   await revokeSession("staff", tokenOf(res.req));
   res.cookie("tm_session", token, { ...sessionOptions("staff"), maxAge: ttl });
-  res.json({ ok: true });
+  res.json(resume ? {ok:true,resume} : {ok:true});
 }
 async function staffAvailable() {
   return (
@@ -307,18 +312,23 @@ app.post("/api/contact", async (req, res) => {
   res.json({ ok: true });
 });
 app.use("/api", nativeControl);
-app.get("/api/native/ready",async (req,res)=>{
-  if(req.get("X-BM-Client")!=="native") return directoryUnavailable(res);
-  if(!await nativeStaffAvailable()) return nativeDirectoryBlocked(res);
-  res.set("Cache-Control","no-store").json({storage:"sheets",schema:1});
+app.get("/api/native/ready", privateAccess, (req,res)=>{
+  res.set("Cache-Control","no-store");
+  if (edition(req)==="cloud" && !cloudDatabase())
+    return res.status(503).json({code:"BM_CLOUD_UNAVAILABLE",error:"Cloud storage needs configuration."});
+  res.json({storage:edition(req) ?? "sheets",schema:1});
 });
-app.use("/api/auth", resets);
+app.use("/api/native/auth", nativeResets);
+// Existing app builds use the original paths. Native requests must never reach website SMTP.
+app.use("/api/auth", (req,res,next) =>
+  req.get("X-BM-Client") === "native" ? nativeResets(req,res,next) : resets(req,res,next));
 app.use("/api", enrollment(session), phone);
 app.post("/api/login", async (req, res) => {
   // No credential can work in an empty directory. Don't record a bad
   // password or consume login attempts while operators restore access.
-  if (!(await staffAvailable())) {
-    if (req.get("X-BM-Client") === "native") return nativeDirectoryBlocked(res);
+  if (connection().control) {
+    if (!await nativeStaffAvailable()) return nativeDirectoryBlocked(res);
+  } else if (!(await staffAvailable())) {
     return res.set("Retry-After", "15").status(503).json({
       error: "Sign-in is temporarily unavailable. Please try again shortly.",
     });
@@ -400,7 +410,7 @@ app.post("/api/login", async (req, res) => {
     (tenant.expires && tenant.expires <= new Date())
   )
     return res.status(403).json({ error: "Business access is inactive" });
-  await session(res, u, input.remember ? 30 * 86400000 : sessionLifetime);
+  await session(res, u, input.remember ? 30 * 86400000 : sessionLifetime, tenant.expires);
 });
 app.post("/api/logout", async (req, res) => {
   await revokeSession("staff", tokenOf(req));
@@ -521,12 +531,16 @@ app.get("/api/public/order/:token", async (req, res) => {
   res.json(o);
 });
 app.use("/api", async (req, res, next) => {
-  const identity = await readSession(
+  const mode = edition(req);
+  const renewing = req.path === "/native/resume" && req.method === "POST";
+  if (renewing && (!mode || await limited("resume/"+ip(req),60)))
+    return res.status(403).json({error:"Device unavailable"});
+  const identity = renewing && mode ? await readDevice(mode,req.body?.resume) : await readSession(
     "staff",
     tokenOf(req),
     req.method === "POST" && req.path === "/presence",
   );
-  if (!identity)
+  if (!identity || identity.edition !== mode)
     return res.status(401).json({ error: "Sign in to your workspace" });
   const [u] = await query.find(
     "staff",
@@ -609,6 +623,14 @@ app.use("/api", async (req, res, next) => {
       events: t.features.events && u.department === "events",
       commerce: t.features.commerce && u.department === "business",
     };
+  if (renewing && mode) {
+    if (u.agency || u.support) return res.status(403).json({error:"Workspace unavailable"});
+    const auth = await renewDevice(identity._id,mode,res.locals.licenseEnd);
+    if (!auth) return res.status(401).json({error:"Sign in to your workspace"});
+    res.set("Cache-Control","no-store");
+    res.cookie("tm_session",auth.token,{...sessionOptions("staff"),maxAge:sessionLifetime});
+    return res.json({ok:true,resume:auth.resume});
+  }
   Object.assign(res.locals, { user: u, tenant: t });
   next();
 });
