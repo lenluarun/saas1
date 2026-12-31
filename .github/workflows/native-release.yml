@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       stage_unsigned:
-        description: Prepare unsigned downloads for both editions on main
+        description: Verify and assemble unsigned packages on main without publishing
         type: boolean
         required: false
         default: false
@@ -322,13 +322,7 @@ jobs:
           compression-level: 0
           retention-days: 5
           if-no-files-found: error
-      - name: Report hosted sign-in status separately from package assembly
-        if: needs.version.outputs.stage == 'true'
+      - name: Record package verification and required release device check
         run: |
-          node --input-type=module <<'JS'
-          import { checkHostedReadiness } from "./native/release-ready.mjs";
-          if (!(await checkHostedReadiness())) {
-            console.warn("::warning::HTTP 403 on the hosted runner. Packages have been verified. Publication is blocked until node native/release-ready.mjs passes from the release device.");
-          }
-          JS
-          echo 'This read-only workflow stages packages only. Before publishing, run `node native/release-ready.mjs` on the release device. Both native editions must pass.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Both editions have matching package records on all six platforms.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'No live account requests run on hosted runners. This workflow cannot publish. Before publication, run `node native/release-ready.mjs` on the release device. Both editions must return HTTP 200 with their own storage and schema.' >> "$GITHUB_STEP_SUMMARY"

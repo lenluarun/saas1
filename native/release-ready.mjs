@@ -1,5 +1,6 @@
 // Mirror the native client's pre-login handshake. Never send login data here.
 import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 
 export async function checkReleaseReady(request = fetch) {
   const origin = "https://bm.lenlu.me";
@@ -24,22 +25,34 @@ export async function checkReleaseReady(request = fetch) {
   }
 }
 
-// Hosted runners can be denied even when an operator device is allowed.
-// A blocked hosted check is inconclusive. Never use it to authorize publication.
-export async function checkHostedReadiness(request = fetch) {
-  try {
-    await checkReleaseReady(request);
-    return true;
-  } catch (error) {
-    if (error?.status === 403) return false;
-    throw error;
+// Only the operator's release device contacts the live service. GitHub builds
+// and inspects packages with read-only permissions and never publishes.
+export async function verifyOnDevice(stage = false, request = fetch, run = execFileSync, env = process.env) {
+  if (env.GITHUB_ACTIONS === "true") throw Error("Run live readiness on the release device.");
+  const repository = "lenluarun/saas1";
+  const command = (bin, args) => run(bin,args,{encoding:"utf8"}).trim();
+  let revision;
+  if (stage) {
+    revision = command("git",["rev-parse","HEAD"]);
+    if (!/^[0-9a-f]{40}$/.test(revision) || command("git",["status","--porcelain"]))
+      throw Error("Check out a clean release revision before staging.");
   }
+  await checkReleaseReady(request);
+  if (!stage) return;
+  if (command("gh",["api","repos/"+repository+"/git/ref/heads/main","--jq",".object.sha"]) !== revision)
+    throw Error("The release device and main must have the same revision.");
+  return command("gh",["workflow","run","native-release.yml","--repo",repository,
+    "--ref","main","-f","stage_unsigned=true"]);
 }
 
 if (import.meta.main) {
   try {
-    await checkReleaseReady();
+    const args = process.argv.slice(2);
+    if (args.length && (args.length !== 1 || args[0] !== "--stage-unsigned"))
+      throw Error("Use no arguments to check availability or --stage-unsigned to start verification only.");
+    const result = await verifyOnDevice(args.length === 1);
     console.log("Local and Cloud readiness passed. Verify real sign-in separately.");
+    if (result) console.log(result);
   } catch (error) {
     console.error("Publication stopped.", error.message);
     process.exitCode = 1;

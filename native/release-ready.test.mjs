@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkReleaseReady, checkHostedReadiness } from "./release-ready.mjs";
+import { readFileSync } from "node:fs";
+import { checkReleaseReady, verifyOnDevice } from "./release-ready.mjs";
 
 test("owner setup blocks release without treating it as an outage", async () => {
   await assert.rejects(checkReleaseReady(async () =>
@@ -35,18 +36,46 @@ test("a healthy Local handshake alone cannot authorize a release", async () => {
   }
 });
 
-test("hosted 403 is inconclusive and can never authorize a release", async () => {
-  for (const blocked of ["local", "cloud"]) {
-    const denied = async (_url, init) => {
+test("release device blocks a denied edition before starting any remote work", async () => {
+  const calls = [];
+  const run = (bin, args) => {
+    calls.push([bin, ...args]);
+    if (args[0] === "status") return "";
+    return "a".repeat(40);
+  };
+  for (const blocked of ["local","cloud"]) {
+    const denied = async (_, init) => {
       const storage = init.headers["X-BM-Edition"];
-      return storage === blocked ? new Response(null, {status:403}) : Response.json({storage,schema:1});
+      return storage === blocked ? new Response(null,{status:403}) : Response.json({storage,schema:1});
     };
-    assert.equal(await checkHostedReadiness(denied), false);
-    await assert.rejects(checkReleaseReady(denied), {status:403});
+    await assert.rejects(verifyOnDevice(true,denied,run,{}),{status:403});
   }
-  await assert.rejects(checkHostedReadiness(async () => new Response(null, {status:503})), {status:503});
-  assert.equal(await checkHostedReadiness(async (_url, init) =>
-    Response.json({storage:init.headers["X-BM-Edition"],schema:1})), true);
+  assert.ok(!calls.some(([bin])=>bin==="gh"));
+});
+
+test("only an explicit request for verified main can stage unsigned packages", async () => {
+  const calls = [];
+  const ok = async (_, init) => Response.json({storage:init.headers["X-BM-Edition"],schema:1});
+  const run = (bin,args) => {
+    calls.push([bin, ...args]);
+    return args[0] === "status" ? "" : "a".repeat(40);
+  };
+  await verifyOnDevice(false,ok,run,{});
+  assert.deepEqual(calls,[]);
+  await assert.rejects(verifyOnDevice(true,ok,()=> "dirty",{}),/clean/);
+  await assert.rejects(verifyOnDevice(true,ok,(bin,args)=>bin==="gh"?"b".repeat(40):run(bin,args),{}),/same revision/);
+  await verifyOnDevice(true,ok,run,{});
+  assert.deepEqual(calls.filter(([,cmd])=>cmd==="workflow"),[["gh","workflow","run","native-release.yml",
+    "--repo","lenluarun/saas1","--ref","main","-f","stage_unsigned=true"]]);
+});
+
+test("hosted verification does not probe or publish to production", async () => {
+  const workflow = readFileSync(new URL("../.github/workflows/native-release.yml",import.meta.url),"utf8");
+  assert.doesNotMatch(workflow,/checkHostedReadiness|\/api\/native\/ready|contents: write|gh release (create|upload|edit)/);
+  assert.doesNotMatch(workflow.split("\n").filter(line=>!line.includes("GITHUB_STEP_SUMMARY")).join("\n"),/node native\/release-ready\.mjs/);
+  let sent = false;
+  await assert.rejects(verifyOnDevice(false,async()=>{sent=true;},null,{GITHUB_ACTIONS:"true"}),/release device/);
+  assert.equal(sent,false);
 });
 
 test("block publication on unavailable or incompatible workspaces", async () => {
