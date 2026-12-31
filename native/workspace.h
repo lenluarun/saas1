@@ -57,7 +57,7 @@ class Workspace final : public QWidget {
         }
         // Closing a popup, permission dialog or file picker can activate the
         // application repeatedly. Coalesce those signals with normal polling.
-        if(activated && lastCheck.isValid() && lastCheck.elapsed()<30000 &&
+        if(activated && lastCheck.isValid() && lastCheck.elapsed()<(disconnected?10000:30000) &&
            (!renewing || now<sessionEnd))return;
         lastCheck.start();
         if(renewing)renewWorkspace();
@@ -593,9 +593,16 @@ class Workspace final : public QWidget {
             if(!next.value("expires").isNull() && next.contains("expires") && !expiry.isValid()){
                 signedOut("Invalid license expiry. Reconnect to verify access.");return;
             }
-            if(!setDeadline(expiry,QDateTime::fromString(text(next,"now"),Qt::ISODate)))return;
+            const auto clock=QDateTime::fromString(text(next,"now"),Qt::ISODate);
+            // Missing clock samples use the local UTC limit. A malformed
+            // supplied clock must not restart a timer or extend the license.
+            if(expiry.isValid()&&next.contains("now")&&!clock.isValid()){
+                signedOut("Cannot verify license expiry. Sign in again.");return;
+            }
+            if(!setDeadline(expiry,clock))return;
             lastCheck.start();
-            if(account.value("assignedEvent")!=next.value("assignedEvent") || account.value("packages")!=next.value("packages")){
+            const bool packagesChanged=account.value("packages")!=next.value("packages");
+            if(account.value("assignedEvent")!=next.value("assignedEvent") || packagesChanged){
                 forgetHistory();
                 passLists.clear();gateEvent.clear();gateName.clear();gateConflicts.clear();
             }
@@ -619,7 +626,8 @@ class Workspace final : public QWidget {
                         signedOut("Workspace changed. Please sign in.");return;
                     }
                     auto snapshot=result.toObject();
-                    bool changed=data["sales"]!=snapshot["sales"]||data["products"]!=snapshot["products"];
+                    const bool changed=data.value("sales").toArray()!=snapshot.value("sales").toArray() ||
+                                       data.value("products").toArray()!=snapshot.value("products").toArray();
                     setSnapshot(snapshot);
                     rememberWorkspace();
                     if(changed&&page=="home"&&section){
@@ -630,7 +638,6 @@ class Workspace final : public QWidget {
                 },true);
                 return;
             }
-            const auto previousPackages=account.value("packages");
             account=next;
             profile=identity;
             auto keyName="installed/"+profile;
@@ -644,8 +651,8 @@ class Workspace final : public QWidget {
             }
             settings.setValue(keyName,keep);
             if(!readyPackages.isEmpty())feedback="Approved packages available in Plan & add-ons.";
-            if(owner()&&str("storage")!="local")restoreSetup(account["setup"].toObject());
-            if(previousPackages!=next.value("packages")){cart={};coupon.clear();mobile.clear();customerId.clear();channel.clear();}
+            if(owner()&&str("storage")!="local")restoreSetup(account.value("setup").toObject());
+            if(packagesChanged){cart={};coupon.clear();mobile.clear();customerId.clear();channel.clear();}
             packages={}; unmount(); theme();
             installNext(0);
         },automatic);
@@ -684,7 +691,7 @@ class Workspace final : public QWidget {
                 if(data.value("tenant")["id"]!=str("tenant")||data.value("user")["id"]!=str("actor")){
                     signedOut("Workspace changed. Please sign in.");return;
                 }
-                rememberWorkspace();refresh.start();
+                rememberWorkspace();lastCheck.start();refresh.start();
                 if(str("storage")=="sheets"&&!account["paired"].toBool()&&owner()){
                     checkedSetup=true;page="plan";feedback="Pair your workspace spreadsheet to start.";
                 }

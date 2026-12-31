@@ -1,10 +1,10 @@
-// Real Qt forms and OS-protected temporary settings on Windows. Loopback only.
-import {randomUUID} from "node:crypto";
+// Real Qt forms. Windows uses its OS vault, other test builds use the harness keyring. Loopback only.
+import {randomBytes,randomUUID} from "node:crypto";
 import {once} from "node:events";
 import {spawn} from "node:child_process";
 import {createServer} from "node:http";
 import {resolve} from "node:path";
-import {readdirSync,readFileSync,mkdtempSync,mkdirSync} from "node:fs";
+import {readdirSync,readFileSync,mkdtempSync,mkdirSync,unlinkSync} from "node:fs";
 import assert from "node:assert/strict";
 import {PDFDocument} from "pdf-lib";
 const [mode,exe]=process.argv.slice(2);
@@ -54,29 +54,34 @@ server.listen(37127,"127.0.0.1");
 await once(server,"listening");
 try{
   await initialize(db,true);
-  await withControl(()=>transaction(null,q=>createTenant(q,"shop","Example shop","shop","Owner",email,password)));
+  await withControl(()=>transaction(null,q=>createTenant(q,"shop",mode==="local"?"Directory shop":"Example shop","shop","Owner",email,password)));
   await db.collection("staff").updateOne({email},{$set:{password:await hashPassword(password)}});
   await db.collection("tenants").updateOne({id:"shop"},{$set:{plan:"Starter",expires:new Date(Date.now()+365*86400000),features:{retail:true,commerce:false,events:false}}});
   mkdirSync(".data",{recursive:true});
   const cwd=mkdtempSync(resolve(".data/edition-"+mode+"-"));
+  const wrappingKey=randomBytes(32).toString("hex");
   console.log("Testing",mode,cwd);
   for(const phase of [1,2,3,4]){
     if(phase===3&&mode==="local"){
       const update=await db.collection("tenants").updateOne({id:"shop"},
-        {$set:{plan:"Enterprise",status:"active",features:{retail:true,commerce:true,events:true}}});
+        {$set:{plan:"Enterprise",status:"active",expires:null,features:{retail:true,commerce:true,events:true}}});
       assert.equal(update.matchedCount,1);
     }
+    if(phase===4&&mode==="local")
+      await db.collection("tenants").updateOne({id:"shop"},{$set:{expires:new Date(Date.now()+45*86400000)}});
     const first=routes.length;
     const child=spawn(resolve(exe),[],{cwd,windowsHide:true,stdio:"inherit",env:{...process.env,
+      BM_TEST_WRAPPING_KEY:wrappingKey,
       QT_FORCE_STDERR_LOGGING:"1",QT_LOGGING_TO_CONSOLE:"1",QT_QPA_PLATFORM:"offscreen",BM_TEST_EDITION:String(phase),BM_TEST_PASSWORD:password}});
     const [code]=await once(child,"exit");
     console.log("Phase",phase,code,routes.slice(-8));
     assert.equal(code,0);
-    // Login, one explicit poll, one renewal, and (Cloud only) the product save.
+    // Login, setup, three dashboard checks, one editor poll, one renewal
+    // and (Cloud only) the product save. No activation may add a request.
     if(phase===1){
       assert.ok(omittedClock);
       assert.equal(routes.slice(first).filter(p=>p==="/api/native/manifest").length,
-        mode==="local"?3:4,"Unexpected workspace check after sign-in");
+        mode==="local"?7:8,"Unexpected workspace check after sign-in");
     }
     if(phase===3)assert.equal(await db.collection("sessions").countDocuments({}),0);
     if(phase===4)assert.equal(routes.slice(first).filter(p=>p==="/api/native/manifest").length,1);
@@ -85,9 +90,11 @@ try{
     const records=readdirSync(outbox,{recursive:true}).map(String).filter(f=>f.endsWith(".bm"));
     const devices=records.filter(f=>/(^|[\\/])device-/.test(f));
     const snapshots=records.filter(f=>/(^|[\\/])workspace-/.test(f));
+    const vaults=records.filter(f=>/(^|[\\/])vault-/.test(f));
+    assert.equal(vaults.length,process.platform!=="win32"&&phase<=2?1:0);
     assert.equal(devices.length,mode==="local"?1:0);
     assert.equal(snapshots.length,phase===1?1:0,"Logout must clear the remembered snapshot");
-    assert.equal(records.length,devices.length+snapshots.length);
+    assert.equal(records.length,devices.length+snapshots.length+vaults.length);
     for(const f of records){
       const content=readFileSync(resolve(outbox,f));
       assert.equal(content.subarray(0,4).toString(),"BM01");
@@ -95,6 +102,7 @@ try{
         assert.ok(!content.includes(value),"Private data visible in workspace storage");
       }
     }
+    if(phase===2)for(const f of vaults)unlinkSync(resolve(outbox,f));
   }
   assert.equal(routes.filter(path=>path==="/api/login").length,3);
   assert.equal(routes.filter(path=>path==="/api/native/resume").length,2);

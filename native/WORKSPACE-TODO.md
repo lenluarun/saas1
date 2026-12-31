@@ -1,6 +1,6 @@
 # Lenlu BM native workspace checklist
 
-**31 December 2026 · Public 1.0.5 · Unsigned 1.0.6 candidate**
+**31 December 2026 · Cloud and Local · 1.0.6 unsigned release checklist**
 
 Start here for both editions. A check mark covers only the stated evidence. The remaining rows in [the detailed regression list](TODO.md) still apply unless replaced below. The existing website is the reference for workspace behavior and styling. Public navigation, marketing, and site account pages stay on the website.
 
@@ -16,7 +16,7 @@ Start here for both editions. A check mark covers only the stated evidence. The 
 | Mail | OGD for password resets only | Same |
 | Session | Remember this device by default. Sign out, revocation or an invalid license ends access | Same |
 
-**Current work covers verification and the approved Windows update only. Public release remains on hold.** The private directory now responds. The earlier HTTP 409 is historical. Do not enroll another workspace or change credentials. The owner approved the dedicated `lenlu_bm_cloud` database using the existing BM connection only. Check each edition against the deployed source. Cloud must have access to its own workspace collection. A database name alone cannot demonstrate read access. A successful response does not verify a specific password or storage write. Use the source revision and checksums to distinguish current builds from older candidates with the same version number.
+**The owner approved publishing 1.0.6 unsigned for both editions after all package and readiness checks pass.** Verify the public tag before treating this version as published. Keep Android and iOS for inspection only. The private directory now responds. The earlier HTTP 409 is historical. Do not enroll another workspace or change credentials. The owner approved the dedicated `lenlu_bm_cloud` database using the existing BM connection only. Check each edition against the deployed source. Cloud must have access to its own workspace collection. A database name alone cannot demonstrate read access. A successful response does not verify a specific password or storage write. Use the source revision and checksums to distinguish current builds from older candidates with the same version number.
 
 ## 1. Native workspace and appearance
 
@@ -43,6 +43,7 @@ Start here for both editions. A check mark covers only the stated evidence. The 
 - [x] On Windows, close each Qt test process, force the saved cookie expiry, resume with no password entry, reopen the saved bill, explicitly sign out and sign back in. Test a duplicate renewal race on the server.
 - [x] Simulate a failed readiness response in both Windows editions. Confirm no credentials go out on failure and manual retry succeeds. On the server simulate denied Cloud reads with a working directory, verify the Cloud preflight fails without disclosing the database error, then test recovery. Keep Local and legacy Sheets independent.
 - [x] Reproduce a post-login reconnect loop with a missing server clock sample in both Windows test editions. Keep license timing local and short enough for Qt. Against a synthetic one-year license, each edition preserved a draft through 64 early timer events, 64 activations, an explicit background poll and a session rotation. Verify logout, cold process resume and actual timer expiry with no new manifest request after expiry. Live account behavior remains unverified.
+- [x] Merge the post-login work from #51 and rerun the Windows edition tests. Check device-specific Local setup, missing Cloud setup, three successive dashboard polls, focus changes, renewal, logout and actual timer expiry. Verify the separate simulator. No live credentials, printers or Google accounts were used.
 - [ ] Test actual shutdown and cold boot on each target, sleep during renewal, an interrupted rotation, a locked or missing keyring, a revoked device, a changed role and expiry during checkout. Keep unsent work recoverable. Reconnect to revalidate when the current offline authorization ends. Test the signed desktop license independently from the business session.
 - [x] Rehearse first-owner setup through OGD and BM on a disposable private directory. Check dashboard status, invitations, owner and cashier login, rejected cross-edition sessions and logout in Local and Cloud.
 - [ ] Confirm the existing business, authorized owner and plan privately before any pilot. Record backup and rollback arrangements. Use the first-enrollment plan only for a verified empty directory with separate approval. Keep real reset delivery, pilot access and account changes pending.
