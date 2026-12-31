@@ -27,6 +27,14 @@ endif()
 if("$ENV{BM_LOCAL_STAGE}" STREQUAL "1" AND NOT BM_EDITION STREQUAL "sheets")
   message(FATAL_ERROR "Use a separate directory for the existing simulator")
 endif()
+# A preview signing identity must never claim the store package name.
+if(ANDROID AND "$ENV{BM_ANDROID_PREVIEW}" STREQUAL "1")
+  if(BM_INTEGRATION_TEST OR "$ENV{BM_LOCAL_STAGE}" STREQUAL "1" OR BM_EDITION STREQUAL "sheets")
+    message(FATAL_ERROR "Use separate preview and simulator builds")
+  endif()
+  string(APPEND bm_package ".preview")
+  string(APPEND bm_label " Preview")
+endif()
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/bm-edition.txt" CONTENT "${BM_EDITION}\n")
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -98,7 +106,7 @@ endif()
 # Feature artwork and integration templates are mounted from authenticated Qt resources.
 set(ICONS icons/barcode.svg icons/plus.svg icons/download.svg icons/alerts.svg icons/logout.svg icons/menu.svg icons/panel.svg icons/refresh.svg
           icons/drop.svg icons/right.svg icons/scanner.svg icons/search.svg icons/store.svg icons/theme.svg)
-qt_add_resources(LenluBM assets PREFIX "/" FILES DM-Sans.ttf DM-Sans-Bold.ttf Barlow-800.ttf Barlow-900.ttf terms.txt ${ICONS})
+qt_add_resources(LenluBM assets PREFIX "/" FILES DM-Sans.ttf DM-Sans-Bold.ttf Barlow-800.ttf Barlow-900.ttf terms.txt samples/products-basic.json samples/products-detailed.json ${ICONS})
 qt_add_resources(LenluBM icon PREFIX "/" BASE "../public" FILES ../public/icon-192.png ../public/brand/lenlu-groups-lockup.svg)
 set_target_properties(LenluBM PROPERTIES
   WIN32_EXECUTABLE TRUE MACOSX_BUNDLE TRUE

@@ -51,6 +51,16 @@
             edit->setPlainText(QString::fromUtf8(QJsonDocument(items).toJson(QJsonDocument::Compact)));
             notice(number(items.size())+" items ready to review.");
         });
+        auto *samples=row(box);
+        for(const auto &type:{QString("basic"),QString("detailed")}){
+            button(samples,type=="basic"?"Basic JSON":"Detailed JSON",[=]{
+                const auto name="products-"+type;
+                QFile file(":/samples/"+name+".json");
+                if(!file.open(QIODevice::ReadOnly)){notice("Sample unavailable.");return;}
+                saveExport(name,"json",file.readAll());
+            });
+        }
+        label(box,"Download sample files above. Prices are in rupees. Review the example tax rates before importing.","muted");
         box->addWidget(edit);auto id=uuid();
         button(box,"Import products",[=]{
             QString error;auto items=StockFiles::parse(edit->toPlainText().toUtf8(),"json",error);
@@ -97,8 +107,8 @@
     }
     void inventoryActions(){
         auto *bar=new QVBoxLayout;actions->addLayout(bar);bar->setSpacing(9);
-        const int usable=width()-(width()>760?railWidth():0)-70;
-        const bool narrow=usable<320;
+        const int usable=width()-(width()>760?railWidth():0)-(paperPane&&width()>=1050?paperPane->width():0)-70;
+        const bool narrow=usable<365;
         auto band=[=]()->QBoxLayout*{if(narrow)return bar;auto *r=row(bar);r->addStretch();return r;};
         auto *first=band();
         Obj form;
@@ -106,7 +116,7 @@
             if(v["parent"]=="inventory"&&v["action"]=="product")form=v.toObject();
         if(!form.isEmpty()||str("role")=="floor")button(first,"Scan to add or edit",[=]{scanProduct(form);});
         if(owner()&&data.value("testCatalog").toBool())button(first,"Starter catalog",[this]{starterStock();});
-        if(!narrow&&usable<610&&first->count()>1)first=band();
+        if(!narrow&&usable<685&&first->count()>1)first=band();
         if(!form.isEmpty())button(first,"Import items",[this]{stockImport();});
         auto *qr=button(first,"Download QR codes",[this]{stockDownloads(currentProducts(),currentProducts(true));});
         qr->setEnabled(!data["products"].toArray().isEmpty());

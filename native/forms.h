@@ -65,6 +65,19 @@
                 return QDate::fromString(raw,Qt::ISODate).isValid()?QJsonValue(raw):QJsonValue();
             };
         }
+        if(kind=="product"){
+            auto *preview=sidePaper("productDraft","Product preview");
+            auto refresh=[=]{
+                auto current=original;
+                for(auto i=inputs.cbegin();i!=inputs.cend();++i)current[i.key()]=i.value()();
+                preview->setHtml(productPaper(current));
+            };
+            for(auto *edit:box->parentWidget()->findChildren<QLineEdit*>())
+                connect(edit,&QLineEdit::textChanged,preview,refresh);
+            for(auto *option:box->parentWidget()->findChildren<QComboBox*>())
+                connect(option,&QComboBox::currentIndexChanged,preview,refresh);
+            refresh();
+        }
         auto id=uuid();
         auto *save=button(box,text(form,"title"),[=]{
             Obj payload=form["defaults"].toObject();
@@ -150,7 +163,13 @@
         }
         if(page=="bookings"||page=="bills"){
             auto *box=card(body,page=="bills"?"Saved bills":"Bookings");
-            if(page=="bills")button(actions,"New bill",[this]{billForm();},"primary");
+            if(page=="bills"){
+                button(actions,"New bill",[this]{billForm();},"primary");
+                auto *view=sidePaper("billListPaper","Invoice preview");
+                view->setPlainText("Create a bill to see its preview here.");
+                if(disconnected&&!cachedBills.isEmpty())
+                    view->setHtml(paperHtml(savedInvoice(cachedBills.first().toObject()),"Offline copy"));
+            }
             if(page=="bills"){
                 for(auto file:pendingEdits()){
                     auto queued=readRequest(file);
@@ -181,6 +200,11 @@
             api("/studio/"+page,{},[=](QJsonValue rows){
                 if(page=="bills"){
                     forgetBills();
+                    if(paperPane&&!rows.toArray().isEmpty()){
+                        auto first=rows.toArray().first().toObject();
+                        if(auto *view=paperPane->findChild<QTextBrowser*>("billListPaper"))
+                            view->setHtml(paperHtml(savedInvoice(first),first["paid_at"].isString()?"Paid":"Payment due"));
+                    }
                     int bytes=0;
                     for(QJsonValue row:rows.toArray()){
                         auto clean=row.toObject();clean.remove("token");
@@ -196,7 +220,12 @@
                 for(QJsonValue v:rows.toArray()){
                     auto *panel=new WorkspaceRow;box->addWidget(panel);
                     panel->setAccessibleName(v["reference"].toString());
-                    auto *r=new QBoxLayout(width()<670?QBoxLayout::TopToBottom:QBoxLayout::LeftToRight,panel);
+                    if(page=="bills")panel->preview=[=]{
+                        if(!panel->isVisible()||!paperPane)return;
+                        if(auto *view=paperPane->findChild<QTextBrowser*>("billListPaper"))
+                            view->setHtml(paperHtml(savedInvoice(v.toObject()),v["paid_at"].isString()?"Paid":"Payment due"));
+                    };
+                    auto *r=new QBoxLayout(width()<670||(page=="bills"&&width()<1350)?QBoxLayout::TopToBottom:QBoxLayout::LeftToRight,panel);
                     r->setContentsMargins(0,0,0,0);
                     label(r,page=="bills"?v["reference"].toString()+" · "+v["document"]["customer"].toString():
                         v["name"].toString()+" · "+v["buyer"].toString()+" · "+v["state"].toString());
@@ -271,7 +300,7 @@
                 if(fields->currentItem()&&fields->currentItem()->data(Qt::UserRole).toString()=="custom")
                     delete fields->takeItem(fields->currentRow());
             });
-            button(box,"Preview receipt",[=]{
+            auto studioSample=[=]()->Obj{
                 const QMap<QString,QString> sample{
                     {"legal",legal->text()},{"store",str("name")},{"address",text(t,"address")},
                     {"registration",cin->text()},{"food",fssai->text()},{"supply",place->text()},
@@ -290,8 +319,17 @@
                     if(!value.isEmpty()||key=="custom"||key=="title")
                         rows.append(Obj{{"key",key},{"label",item->text()},{"value",value}});
                 }
-                previewDocument({{"merchant",""},{"studioRows",rows}},"Sample receipt");
-            });
+                return {{"merchant",""},{"studioRows",rows}};
+            };
+            auto *live=sidePaper("studioPaper","Receipt preview");
+            auto render=[=]{live->setHtml(paperHtml(studioSample(),"Sample receipt"));};
+            for(auto *field:{legal,cin,fssai,place,store,pos,support,terms})
+                connect(field,&QLineEdit::textChanged,live,render);
+            connect(fields,&QListWidget::itemChanged,live,render);
+            connect(fields->model(),&QAbstractItemModel::rowsInserted,live,render);
+            connect(fields->model(),&QAbstractItemModel::rowsRemoved,live,render);
+            render();
+            button(box,"Preview receipt",[=]{previewDocument(studioSample(),"Sample receipt");});
             button(box,"Save receipt",[=]()mutable{
                 Arr order;
                 for(int i=0;i<fields->count();i++){

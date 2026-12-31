@@ -1,5 +1,13 @@
 # Continue Lenlu BM native development
 
+## Local 1.0.7 preview after the 1.0.6 release
+
+The published 1.0.6 tag is 7d09e21. All 15 jobs passed in run 52962931022 and run 52964721909 verified all 16 public downloads. Keep the tag intact. Those Android APKs are unsigned inspection files. For this local follow-up, Android previews use the existing preview certificate, distinct application IDs ending in `.preview`, and independent device storage. Set `BM_ANDROID_PREVIEW=1` in the Android build process only. Production IDs and normal release jobs stay unchanged. Never publish or commit the local preview APKs or signing material.
+
+Recheck Windows navigation for unintended top-level controls. Both edition harnesses now assert the saved invoice, live checkout, inventory and receipt studio previews, a 390-pixel-wide layout and both [inventory sample imports](samples/README.md). Continue with physical Android checks only after approval. Preserve existing installations, records and license settings. Keep the website and real accounts unchanged. Prior approval to upload 1.0.6 does not authorize sharing these previews.
+
+## Previous release context
+
 Use this file with [the current checklist](WORKSPACE-TODO.md) and the remaining detailed tests in [TODO.md](TODO.md). Start from current main in both repositories. Review BM #46, the dedicated Cloud setting in #47 and the recovery work in #48 and the `fix/bm-login-feedback` follow-up. The OGD sign-in update is #24. Preserve uncommitted work and confirm the actual heads before acting. Earlier branches, the Windows website host and standalone simulator packages are historical references.
 
 The current scope covers native app changes, synthetic tests, pushing the requested fixes, unsigned verification and updating both Windows editions without launching a workspace. The owner approved an unsigned 1.0.6 release from the merge of #51 with all 14 packages, the manifest and checksums. Verify the public tag, source and downloads. Earlier 1.0.6 artifacts from f1d47d3 and 6fc5ece predate the merge and must not be distributed. Keep mobile builds for inspection and never replace a published tag. Preserve the BM website, real accounts, Google resources, existing credentials, licensing and Cloudflare protections. Keep the separate simulator launcher. OGD is the only private reset email sender. No real reset, enrollment, signing, sharing, catalog changes or irreversible deletion without separate approval. Keep credentials, private emails, tokens and business records out of handoffs.

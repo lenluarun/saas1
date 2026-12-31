@@ -1,0 +1,23 @@
+[
+  {
+    "name": "Pocket notebook",
+    "sku": "DEMO-NB-01",
+    "barcode": "0000910001",
+    "price": 45,
+    "stock": 24
+  },
+  {
+    "name": "Black gel pen",
+    "sku": "DEMO-PN-02",
+    "barcode": "0000910002",
+    "price": 12.5,
+    "stock": 48
+  },
+  {
+    "name": "Cotton tote bag",
+    "sku": "DEMO-BG-03",
+    "barcode": "0000910003",
+    "price": 149,
+    "stock": 10
+  }
+]

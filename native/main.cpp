@@ -60,6 +60,20 @@ QStringList strings(const QJsonValue &value) {
 
 int main(int argc, char **argv) {
     QApplication app(argc,argv);
+#ifdef BM_INTEGRATION_TEST
+    // Catch even a single frame shown before a control is parented.
+    class OrphanWatch final: public QObject {
+        bool eventFilter(QObject *target,QEvent *event) override{
+            if(event->type()==QEvent::Show){
+                if(auto *w=qobject_cast<QWidget*>(target);w && w->isWindow() &&
+                    w->windowType()==Qt::Window && !w->parentWidget() && w->objectName()!="window")
+                    qFatal("Unexpected top-level workspace control: %s",w->metaObject()->className());
+            }
+            return false;
+        }
+    } orphanWatch;
+    app.installEventFilter(&orphanWatch);
+#endif
     app.setOrganizationName("Lenlu Groups");
     app.setApplicationName(BM_APP_NAME);
 #ifdef BM_LOCAL_STAGE

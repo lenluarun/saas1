@@ -254,7 +254,8 @@
             }
             case 8:{
                 auto *confirm=scroll->widget()->findChild<QCheckBox*>();
-                if(!confirm||!preview("Preview bill","checkout-preview","10.00")||confirm->isChecked()||cart.isEmpty()){
+                auto *live=scroll->widget()->findChild<QTextBrowser*>("salePaper");
+                if(!live||!live->toPlainText().contains("10.00")||!confirm||!preview("Preview bill","checkout-preview","10.00")||confirm->isChecked()||cart.isEmpty()){
                     ok=false;break;
                 }
                 confirm->setChecked(true);ok=click("Complete sale");break;
@@ -417,7 +418,7 @@
                 stage=501;break;
             }
             case 501:{
-                auto *live=scroll->widget()->findChild<QTextBrowser*>("invoiceDraft");
+                auto *live=paperPane?paperPane->findChild<QTextBrowser*>("invoiceDraft"):nullptr;
                 static int attempts=0;
                 if(!live||!live->toPlainText().contains("48.20")){
                     if(++attempts<6)stage=501;

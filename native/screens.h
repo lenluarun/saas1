@@ -108,7 +108,7 @@
             caption->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
             head->setStretchFactor(caption,1);
             breadcrumb=caption;updateBreadcrumb();
-            auto *search=new QLineEdit;search->setPlaceholderText("Search anything...");search->setFixedWidth(195);
+            auto *search=new QLineEdit(bar);search->setPlaceholderText("Search anything...");search->setFixedWidth(195);
             search->setStyleSheet("padding:4px 7px;font-size:12px");
             auto *keyHint=new QLabel(QKeySequence("Ctrl+K").toString(QKeySequence::NativeText),search);
             keyHint->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -118,8 +118,8 @@
             auto *quickFind=new QShortcut(QKeySequence("Ctrl+K"),bar);
             connect(quickFind,&QShortcut::activated,search,[=]{if(!waiting&&search->isVisible()){search->setFocus();search->selectAll();}});
             search->setToolTip("Search workspace (Ctrl+K)");
-            searchBar=search;search->setVisible(width()>760);
-            search->addAction(glyph("search"),QLineEdit::LeadingPosition);head->addWidget(search);
+            searchBar=search;
+            search->addAction(glyph("search"),QLineEdit::LeadingPosition);head->addWidget(search);search->setVisible(width()>760);
             connect(search,&QLineEdit::returnPressed,this,[=]{if(!waiting)globalSearch(search->text());});
         }
         auto tool=[&](QString name,QString title,Action fn){
@@ -149,7 +149,7 @@
             label(r,(str("license")=="last-day"?"Last day of your license":"Your license ends within two days")+QString("  ·  ")+date(str("expires")));
             if(owner()&&page!="plan")button(r,"Review renewal",[this]{showPage("plan");},"primary");
         }
-        const bool stackHeading=width()<1050||(page=="inventory"&&width()<1200);
+        const bool stackHeading=width()<1050||(page=="inventory"&&width()<1750);
         auto *heading=stackHeading?static_cast<QBoxLayout*>(body):row(body);
         auto *copy=new QVBoxLayout;copy->setSpacing(1);heading->addLayout(copy,stackHeading?0:1);
         auto *titleLine=row(copy);

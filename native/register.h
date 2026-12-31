@@ -186,6 +186,11 @@
         customer->setCurrentIndex(qMax(0,customer->findData(customerId)));box->addWidget(customer);
         connect(customer,&QComboBox::activated,this,[=]{customerId=customer->currentData().toString();phone->clear();});
         if(cart.isEmpty()){
+            auto *emptyPaper=paperBrowser();
+            emptyPaper->setObjectName("salePaper");emptyPaper->setAccessibleName("Bill preview");
+            emptyPaper->setFixedHeight(145);
+            emptyPaper->setHtml(paperHtml({{"total",0},{"title","Bill"}},"Unpaid preview"));
+            box->addWidget(emptyPaper);
             box->addSpacing(24);
             auto *bag=label(box,"");bag->setPixmap(glyph("orders").pixmap(28,28));bag->setAlignment(Qt::AlignCenter);
             auto *empty=label(box,"Your cart is empty");empty->setAlignment(Qt::AlignCenter);empty->setStyleSheet("font-weight:700");
@@ -230,8 +235,7 @@
             }
         }
         box->addWidget(exchange);exchange->setVisible(exchange->count()>1);
-        button(box,"Preview bill",[=]{
-            if(code->text().trimmed()!=coupon){notice("Apply the coupon before previewing the bill.");return;}
+        auto proposedBill=[=]{
             Obj draft=quote;
             draft["customer"]=customer->currentIndex()>0?customer->currentText():QString("Walk-in customer");
             draft["footer"]=data.value("tenant")["brand"]["footer"];
@@ -242,7 +246,22 @@
                 if(second>0)tenders.append(Obj{{"method",split->currentText()+" (proposed)"},{"amount",second}});
                 draft["payments"]=tenders;
             }else draft["notes"]="Complete the split to preview payment amounts.";
-            previewDocument(draft,"Unpaid preview");
+            return draft;
+        };
+        auto *paper=paperBrowser();
+        paper->setObjectName("salePaper");paper->setAccessibleName("Bill preview");
+        paper->setFixedHeight(qBound(195,height()/3,365));
+        box->insertWidget(1,paper);
+        auto redraw=[=]{
+            if(code->text().trimmed()!=coupon)paper->setPlainText("Apply the coupon to update the bill preview.");
+            else paper->setHtml(paperHtml(proposedBill(),"Unpaid preview"));
+        };
+        for(auto *combo:{payment,split,customer})connect(combo,&QComboBox::currentIndexChanged,paper,redraw);
+        for(auto *input:{code,part})connect(input,&QLineEdit::textChanged,paper,redraw);
+        redraw();
+        button(box,"Preview bill",[=]{
+            if(code->text().trimmed()!=coupon){notice("Apply the coupon before previewing the bill.");return;}
+            previewDocument(proposedBill(),"Unpaid preview");
         });
         auto *confirm=new QCheckBox("I verified payment");box->addWidget(confirm);
         auto id=uuid();

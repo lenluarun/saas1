@@ -1,7 +1,9 @@
+#include <functional>
 // Right click and the keyboard/touch equivalents operate on the same actions.
 // A row never retains a detached menu after a refresh or a change of account.
 class WorkspaceRow final:public QFrame {
 public:
+    std::function<void()> preview;
     WorkspaceRow(){
         setFocusPolicy(Qt::StrongFocus);
         setContextMenuPolicy(Qt::ActionsContextMenu);
@@ -14,6 +16,8 @@ public:
     }
 protected:
     bool event(QEvent *event)override{
+        if(preview&&(event->type()==QEvent::FocusIn||event->type()==QEvent::MouseButtonPress))
+            preview();
         if(event->type()==QEvent::Gesture){
             auto *g=static_cast<QGestureEvent*>(event);
             if(auto *hold=g->gesture(Qt::TapAndHoldGesture)){
