@@ -1,6 +1,6 @@
 # Lenlu BM native workspace checklist
 
-**31 December 2026 · Cloud and Local · 1.0.6 unsigned release checklist**
+**31 December 2026 · Cloud and Local · 1.0.7 release checklist**
 
 Start here for both editions. A check mark covers only the stated evidence. The remaining rows in [the detailed regression list](TODO.md) still apply unless replaced below. The existing website is the reference for workspace behavior and styling. Public navigation, marketing, and site account pages stay on the website.
 
@@ -16,7 +16,7 @@ Start here for both editions. A check mark covers only the stated evidence. The 
 | Mail | OGD for password resets only | Same |
 | Session | Remember this device by default. Sign out, revocation or an invalid license ends access | Same |
 
-**The owner approved publishing 1.0.6 unsigned for both editions after all package and readiness checks pass.** Verify the public tag before treating this version as published. Keep Android and iOS for inspection only. The private directory now responds. The earlier HTTP 409 is historical. Do not enroll another workspace or change credentials. The owner approved the dedicated `lenlu_bm_cloud` database using the existing BM connection only. Check each edition against the deployed source. Cloud must have access to its own workspace collection. A database name alone cannot demonstrate read access. A successful response does not verify a specific password or storage write. Use the source revision and checksums to distinguish current builds from older candidates with the same version number.
+**1.0.6 was published from 7d09e21.** Verify both editions on all six targets for 1.0.7. Unsigned Android and iOS builds are for inspection only. A signed Android preview has separate storage and is not an official store build. The private directory now responds. The earlier HTTP 409 is historical. Do not enroll another workspace or change credentials. The owner approved the dedicated `lenlu_bm_cloud` database using the existing BM connection only. Check each edition against the deployed source. Cloud must have access to its own workspace collection. A database name alone cannot demonstrate read access. A successful response does not verify a specific password or storage write. Use the source revision and checksums to distinguish current builds from older candidates with the same version number.
 
 ## 1. Native workspace and appearance
 
@@ -85,7 +85,7 @@ Start here for both editions. A check mark covers only the stated evidence. The 
 ## 5. Builds and publication
 
 - [x] Verify [1.0.6 public downloads](https://github.com/lenluarun/saas1/actions/runs/52964721909) from 7d09e21. Keep the one-time upload job retired.
-- [x] Prepare 1.0.7 for local testing only. Verify separate ARM64 Android preview identities, v2 and v3 signatures, alignment and 21 native libraries per edition. Physical installation, launch, device login and official distribution signing remain open.
+- [x] Test 1.0.7 in isolated workspaces. Verify separate ARM64 Android preview identities, v2 and v3 signatures, alignment and 21 native libraries per edition. Physical installation, launch, device login and official distribution signing remain open.
 
 | Target | Cloud | Local | Required before stable release |
 | --- | --- | --- | --- |

@@ -1,10 +1,10 @@
 # Continue Lenlu BM native development
 
-## Local 1.0.7 preview after the 1.0.6 release
+## Cloud and Local 1.0.7
 
-The published 1.0.6 tag is 7d09e21. All 15 jobs passed in run 52962931022 and run 52964721909 verified all 16 public downloads. Keep the tag intact. Those Android APKs are unsigned inspection files. For this local follow-up, Android previews use the existing preview certificate, distinct application IDs ending in `.preview`, and independent device storage. Set `BM_ANDROID_PREVIEW=1` in the Android build process only. Production IDs and normal release jobs stay unchanged. Never publish or commit the local preview APKs or signing material.
+The published 1.0.6 tag is 7d09e21. All 15 jobs passed in run 52962931022 and run 52964721909 verified all 16 public downloads. Keep the tag intact. Those Android APKs are unsigned inspection files. For 1.0.7, Android previews use the existing preview certificate, distinct application IDs ending in `.preview`, and independent device storage. Set `BM_ANDROID_PREVIEW=1` in the Android build process only. Production IDs and normal release jobs stay unchanged. Only distribute preview APKs when separately approved. Verify the app IDs, the signing certificate, the APK signatures and alignment. Never commit binaries or signing material.
 
-Recheck Windows navigation for unintended top-level controls. Both edition harnesses now assert the saved invoice, live checkout, inventory and receipt studio previews, a 390-pixel-wide layout and both [inventory sample imports](samples/README.md). Continue with physical Android checks only after approval. Preserve existing installations, records and license settings. Keep the website and real accounts unchanged. Prior approval to upload 1.0.6 does not authorize sharing these previews.
+Recheck Windows navigation for unintended top-level controls. Both edition harnesses now assert the saved invoice, live checkout, inventory and receipt studio previews, a 390-pixel-wide layout and both [inventory sample imports](samples/README.md). Continue with physical Android checks only after approval. Preserve existing installations, records and license settings. Keep the website and real accounts unchanged. For the 1.0.7 release, verify the tag against main and compare every download with the new checksum list. A separately signed Android preview must be clearly labeled and use its own checksum.
 
 ## Previous release context
 
