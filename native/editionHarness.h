@@ -1,6 +1,8 @@
         const int phase=qEnvironmentVariableIntValue("BM_TEST_EDITION");
         const bool local=QStringLiteral(BM_EDITION)=="local";
         refresh.setInterval(60000);
+        QPointer<QLineEdit> unsaved;
+        int pulse=0;
 #include "deviceChecks.h"
         connect(timer,&QTimer::timeout,this,[=]()mutable{
             if(waiting)return;
@@ -25,6 +27,12 @@
                 stage=1;check(click("Accept and continue")||click("Sign in"));break;
             case 1:
                 if(!check(!profile.isEmpty()&&str("storage")==BM_EDITION))return;
+                if(phase==4){
+                    // A real timer expiry must still clear access and the saved
+                    // login. Move the simulated server's clock near the limit.
+                    if(!check(!loadSession().isEmpty()&&setDeadline(accessEnd,accessEnd.addMSecs(-100))))return;
+                    stage=104;break;
+                }
                 if(phase==3){
                     if(local&&!readyPackages.isEmpty()){
                         showPage("plan");
@@ -40,8 +48,47 @@
                 resize(1280,850);showPage("home");
                 if(!check(click("Toggle sidebar")&&!sidebar->isVisible()&&menu->isVisible()&&click("Toggle sidebar")&&sidebar->isVisible()))return;
                 if(!check(scroll->widget()->findChildren<QLabel*>("dailyTrend").size()==4))return;
+                stage=105;break;
+            case 105:
                 grab().save("overview.png");
-                showPage("inventory");check(click("Add product"));break;
+                showPage("inventory");
+                if(!check(click("Add product")&&entry("Product name","Unsaved draft")))return;
+                for(auto *field:scroll->widget()->findChildren<QLineEdit*>())
+                    if(field->accessibleName()=="Product name")unsaved=field;
+                if(!check(unsaved && accessEnd.isValid() && deadline.isActive() && deadline.interval()==3600000))return;
+                stage=101;break;
+            case 101:{
+                // Replay early wakeups and activation bursts with an editor open.
+                // Include an absent server clock and a long-dated license.
+                if(!pulse&&!check(setDeadline(accessEnd)&&deadline.interval()==3600000))return;
+                for(int n=0;n<8;++n){
+                    if(!check(QMetaObject::invokeMethod(&deadline,"timeout",Qt::DirectConnection)))return;
+                    checkWorkspace(true);
+                    if(!check(!waiting&&scroll->isEnabled()&&unsaved&&unsaved->text()=="Unsaved draft"))return;
+                }
+                if(++pulse<8){stage=101;break;}
+                if(!check(QMetaObject::invokeMethod(&refresh,"timeout",Qt::DirectConnection)&&waiting&&
+                          scroll->isEnabled()&&!message->text().contains("Connecting")))return;
+                break;
+            }
+            case 102:
+                if(!check(unsaved&&unsaved->text()=="Unsaved draft"&&scroll->isEnabled()&&
+                          !message->text().contains("Connecting")&&deadline.isActive()))return;
+                qInfo()<<"Verified 64 early wakeups, 64 foreground events and a silent workspace refresh";
+                sessionEnd=QDateTime::currentDateTimeUtc().addSecs(30);
+                checkWorkspace(false);
+                if(!check(waiting&&scroll->isEnabled()&&!message->text().contains("Connecting")))return;
+                break;
+            case 103:
+                if(!check(unsaved&&unsaved->text()=="Unsaved draft"&&scroll->isEnabled()&&
+                          sessionEnd>QDateTime::currentDateTimeUtc().addSecs(90)))return;
+                qInfo()<<"Verified background sign-in renewal with a draft open";
+                stage=3;break;
+            case 104:
+                if(!check(profile.isEmpty()&&loadSession().isEmpty()&&!deadline.isActive()&&
+                          !refresh.isActive()&&message->text().contains("Access ended")))return;
+                qInfo()<<"Verified access expiry without a new connection";
+                QCoreApplication::exit(0);break;
             case 3:
                 check(entry("Product name","Private sample")&&entry("SKU","TEST01")&&entry("Barcode","7891234567890")&&
                       entry("Selling price (₹)","10")&&entry("Opening stock","5")&&click("Add product"));break;

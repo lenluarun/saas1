@@ -23,7 +23,13 @@ const {hashPassword}=await import("../server/crypto");
 const control=withControl(connection),site=connection(),db=control.db,cloud=control.client.db(remote);
 const password=randomUUID(), email="owner@example.invalid";
 const routes:string[]=[];
-let probes=0, logins=0;
+let probes=0, logins=0, omittedClock=false;
+// A valid expiry with an absent clock sample used to arm a 1 ms timer.
+// Only the disposable server's first manifest omits the clock.
+app.set("json replacer",(key:string,value:unknown)=>{
+  if(key==="now"&&!omittedClock){omittedClock=true;return undefined;}
+  return value;
+});
 const server=createServer((req,res)=>{
   assert.equal(req.headers["x-bm-edition"],mode);
   const path=req.url||"";
@@ -50,22 +56,31 @@ try{
   await initialize(db,true);
   await withControl(()=>transaction(null,q=>createTenant(q,"shop","Example shop","shop","Owner",email,password)));
   await db.collection("staff").updateOne({email},{$set:{password:await hashPassword(password)}});
-  await db.collection("tenants").updateOne({id:"shop"},{$set:{plan:"Starter",features:{retail:true,commerce:false,events:false}}});
+  await db.collection("tenants").updateOne({id:"shop"},{$set:{plan:"Starter",expires:new Date(Date.now()+365*86400000),features:{retail:true,commerce:false,events:false}}});
   mkdirSync(".data",{recursive:true});
   const cwd=mkdtempSync(resolve(".data/edition-"+mode+"-"));
   console.log("Testing",mode,cwd);
-  for(const phase of [1,2,3]){
+  for(const phase of [1,2,3,4]){
     if(phase===3&&mode==="local"){
       const update=await db.collection("tenants").updateOne({id:"shop"},
         {$set:{plan:"Enterprise",status:"active",features:{retail:true,commerce:true,events:true}}});
       assert.equal(update.matchedCount,1);
     }
+    const first=routes.length;
     const child=spawn(resolve(exe),[],{cwd,windowsHide:true,stdio:"inherit",env:{...process.env,
       QT_FORCE_STDERR_LOGGING:"1",QT_LOGGING_TO_CONSOLE:"1",QT_QPA_PLATFORM:"offscreen",BM_TEST_EDITION:String(phase),BM_TEST_PASSWORD:password}});
     const [code]=await once(child,"exit");
     console.log("Phase",phase,code,routes.slice(-8));
     assert.equal(code,0);
-    assert.equal(logins,phase===3?2:1);
+    // Login, one explicit poll, one renewal, and (Cloud only) the product save.
+    if(phase===1){
+      assert.ok(omittedClock);
+      assert.equal(routes.slice(first).filter(p=>p==="/api/native/manifest").length,
+        mode==="local"?3:4,"Unexpected workspace check after sign-in");
+    }
+    if(phase===3)assert.equal(await db.collection("sessions").countDocuments({}),0);
+    if(phase===4)assert.equal(routes.slice(first).filter(p=>p==="/api/native/manifest").length,1);
+    assert.equal(logins,phase>=3?phase-1:1);
     const outbox=resolve(cwd,"outbox");
     const records=readdirSync(outbox,{recursive:true}).map(String).filter(f=>f.endsWith(".bm"));
     const devices=records.filter(f=>/(^|[\\/])device-/.test(f));
@@ -81,9 +96,8 @@ try{
       }
     }
   }
-  assert.equal(routes.filter(path=>path==="/api/login").length,2);
-  assert.equal(routes.filter(path=>path==="/api/native/resume").length,1);
-  assert.equal(await db.collection("sessions").countDocuments({}),0);
+  assert.equal(routes.filter(path=>path==="/api/login").length,3);
+  assert.equal(routes.filter(path=>path==="/api/native/resume").length,2);
   assert.equal(await cloud.collection("workspaces").countDocuments({}),mode==="local"?0:1);
   const sample=JSON.parse(readFileSync(resolve(cwd,"test-sheet-request.json"),"utf8"));
   assert.equal(sample.edition,mode);

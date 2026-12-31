@@ -13,7 +13,7 @@
     }
     void workspaceMargins(){
         int gap=width()<=760?16:width()<=1180?19:qBound(22,qRound(width()*0.024),40);
-        body->setContentsMargins(gap,width()<=760?21:width()<=1180?24:width()>=1500?36:(page=="home"?23:30),width()>=1180&&page=="home"?gap-9:gap,26);
+        body->setContentsMargins(gap,width()<=760?21:width()<=1180?24:width()>=1500?36:(page=="home"?23:30),width()>=1180&&page=="home"?gap-9:gap,width()>=1200?16:26);
     }
     void updateBreadcrumb(){
         if(!breadcrumb)return;
@@ -21,7 +21,7 @@
         breadcrumb->setVisible(visible);
         if(!visible)return;
         auto location=titles[page].toHtmlEscaped();
-        auto prefix=width()>=900?QString("&nbsp; &nbsp; | &nbsp; &nbsp; Workspace &nbsp; &nbsp; › &nbsp; &nbsp; "):QString();
+        auto prefix=width()>=900?QString("| &nbsp; &nbsp; Workspace &nbsp; &nbsp; › &nbsp; &nbsp; "):QString();
         breadcrumb->setText(prefix+"<b>"+location+"</b>");
     }
     void showPage(QString key) {
@@ -44,7 +44,7 @@
         navigation->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         navigation->setWidget(rail);sidebar=navigation;
         navigation->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-        auto *v=new QVBoxLayout(rail);int gutter=width()<=1180?12:15;v->setContentsMargins(gutter,21,qMax(5,gutter-2),20);v->setSpacing(0);
+        auto *v=new QVBoxLayout(rail);int gutter=width()<=1180?12:15;v->setContentsMargins(gutter,21,gutter,16);v->setSpacing(0);
         line->addWidget(navigation);
         auto *mark=row(v);mark->addSpacing(9);brand(mark);mark->addStretch();v->addSpacing(24);
         auto *tenant=button(v,fontMetrics().elidedText(str("name"),Qt::ElideRight,railWidth()-95)+"\n"+str("roleLabel"),[this]{showPage("plan");});
@@ -52,20 +52,25 @@
             QPainter brush(&tile);glyph("store").paint(&brush,8,8,18,18);
         }
         tenant->setIcon(QIcon(tile));tenant->setIconSize(QSize(34,34));tenant->setFixedHeight(57);
-        tenant->setStyleSheet("font-size:12px;text-align:left;padding:9px 10px;");tenant->setToolTip(str("name"));
+        tenant->setStyleSheet("font-size:12px;text-align:left;padding:11px 10px;");tenant->setToolTip(str("name"));
         auto nav=[&](QString entry){
             if(!entries.contains(entry))return;
             auto *b=button(v,titles[entry],[=]{showPage(entry);},entry==page?"active":"nav");
-            b->setIcon(glyph(entry));b->setIconSize(QSize(17,17));b->setFixedHeight(39);
+            b->setIcon(glyph(entry=="plan"?"store":entry));b->setIconSize(QSize(17,17));b->setFixedHeight(39);
         };
-        v->addSpacing(27);label(v,"WORKSPACE","eyebrow");v->addSpacing(10);
+        v->addSpacing(24);label(v,"WORKSPACE","eyebrow");v->addSpacing(10);
         for(QString id:{"home","sale","inventory","orders","events","customers"})nav(id);
         v->addSpacing(24);label(v,"TOOLS","eyebrow");v->addSpacing(10);
         for(QString id:{"bookings","bills","receipts","studio","scanner"})nav(id);
         v->addStretch();v->addSpacing(12);
-        button(v,"Plan && add-ons",[this]{showPage("plan");},"nav")->setText("Plan && add-ons");
+        if(owner()&&str("storage")=="cloud"&&entries.contains("settings")){
+            auto *staff=button(v,"Add staff",[this]{staffForm();},"nav");
+            staff->setIcon(glyph("customers"));staff->setFixedHeight(39);
+        }
+        nav("plan");
         nav("settings");v->addSpacing(14);
-        auto *divider=new QFrame;divider->setFrameShape(QFrame::HLine);v->addWidget(divider);v->addSpacing(12);
+        auto *divider=new QFrame;divider->setFixedHeight(1);
+        divider->setStyleSheet(dark()?"background:#b7beb1":"background:#24251e");v->addWidget(divider);v->addSpacing(15);
         auto *person=row(v);person->addSpacing(6);
         QString initials;
         for(const auto &part:str("operator").split(' ',Qt::SkipEmptyParts))initials+=part.left(1).toUpper();
@@ -105,6 +110,11 @@
             breadcrumb=caption;updateBreadcrumb();
             auto *search=new QLineEdit;search->setPlaceholderText("Search anything...");search->setFixedWidth(195);
             search->setStyleSheet("padding:4px 7px;font-size:12px");
+            auto *keyHint=new QLabel(QKeySequence("Ctrl+K").toString(QKeySequence::NativeText),search);
+            keyHint->setAttribute(Qt::WA_TransparentForMouseEvents);
+            keyHint->setStyleSheet("font-size:10px;border:1px solid #b7b7ab;border-radius:3px;padding:1px 3px");
+            keyHint->adjustSize();keyHint->move(search->width()-keyHint->width()-8,6);
+            connect(search,&QLineEdit::textChanged,keyHint,[=](const QString &s){keyHint->setVisible(s.isEmpty());});
             auto *quickFind=new QShortcut(QKeySequence("Ctrl+K"),bar);
             connect(quickFind,&QShortcut::activated,search,[=]{if(!waiting&&search->isVisible()){search->setFocus();search->selectAll();}});
             search->setToolTip("Search workspace (Ctrl+K)");
@@ -180,13 +190,15 @@
             label(footer,now.isEmpty()||str("storage")=="local"?"Lenlu BM workspace":"Last sync · "+date(now),"muted");
             footer->addStretch();
         }
+        auto *lockup=new QFrame;lockup->setObjectName("publisher");
+        lockup->setStyleSheet("QFrame#publisher{background:white;border:1px solid #cfd8e8;border-radius:3px}");
+        auto *credit=new QHBoxLayout(lockup);credit->setContentsMargins(11,8,11,8);credit->setSpacing(12);
         if(width()>=1200){
-            auto *partner=label(footer,"Lenlu (Bill Mark)\nA digital product by");
-            partner->setStyleSheet("font-size:11px;font-weight:600");
+            auto *partner=label(credit,"Lenlu BM (Bill Mark)\nA digital product by");
+            partner->setStyleSheet("font-size:12px;font-weight:600;color:#111c38");
         }
         auto *brandMark=new QLabel;brandMark->setPixmap(QIcon(":/brand/lenlu-groups-lockup.svg").pixmap(width()>=1200?104:78,width()>=1200?36:29));
-        if(dark())brandMark->setStyleSheet("background:#fffefa;padding:4px");
-        footer->addWidget(brandMark);
+        credit->addWidget(brandMark);footer->addWidget(lockup);
         section->setWidget(content);
         scroll->setWidget(shell->parentWidget());
     }
@@ -223,6 +235,7 @@
                 auto progress=result["setup"].toObject();
                 if(progress.isEmpty()){notice("Update the workspace server to synchronize setup.");return;}
                 account["setup"]=progress;restoreSetup(progress);
+                if(str("storage")!="local")lastManifest["setup"]=progress;
                 step=settings.value("setup/"+profile).toInt();
                 page=action=="defer" || step>=steps.size()?"home":"setup";
                 if(action=="save"&&str("storage")!="local")sync(); // Reload canonical values before another editor can save the brand.

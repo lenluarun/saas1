@@ -92,9 +92,10 @@
         inventoryActions();
         if(width()>=1180)body->addSpacing(2);
         auto *box=card(body);
-        if(width()>=1180){box->setContentsMargins(21,20,21,14);box->setSpacing(12);}
+        if(width()>=1180){box->setContentsMargins(0,20,0,14);box->setSpacing(12);}
         bool wide=width()>=1180;
         auto *head=wide?static_cast<QBoxLayout*>(row(box)):box;
+        if(wide)head->setContentsMargins(21,0,21,0);
         auto *tabs=width()<380?head:static_cast<QBoxLayout*>(row(head));
         tabs->setSpacing(2);
         auto filter=[this](bool flag){lowOnly=flag;inventoryOffset=0;showPage("inventory");};
@@ -132,13 +133,13 @@
             };
             auto *picked=new QWidget;stack->addWidget(picked);
             auto *tools=new QBoxLayout(width()<675?QBoxLayout::TopToBottom:QBoxLayout::LeftToRight,picked);
-            tools->setContentsMargins(0,0,0,0);
+            tools->setContentsMargins(wide?21:0,0,wide?21:0,0);
             auto *summary=label(tools,"");
             button(tools,"Download selected",[=]{stockDownloads(filtered,currentProducts(true));});
             button(tools,"Clear selection",[this]{pickedStock.clear();showPage("inventory");},"flat");
             auto *header=new QFrame;stack->addWidget(header);
             header->setObjectName("stockHead");header->setStyleSheet(dark()?"QFrame#stockHead{background:#363933}":"QFrame#stockHead{background:#f7f6f0;border-top:1px solid #b5b6aa;border-bottom:1px solid #b5b6aa}");
-            auto *h=new QHBoxLayout(header);h->setContentsMargins(0,4,0,3);h->setSpacing(8);
+            auto *h=new QHBoxLayout(header);h->setContentsMargins(wide?21:0,4,wide?21:0,3);h->setSpacing(8);
             auto *check=new QCheckBox;check->setFixedWidth(26);check->setAccessibleName("Select all filtered products");
             h->addWidget(check);check->setEnabled(!filtered.isEmpty());
             auto align=[](QBoxLayout *r){
@@ -165,7 +166,7 @@
                 }
                 showPage("inventory");
             });
-            if(filtered.isEmpty())label(stack,"No products found.","muted");
+            if(filtered.isEmpty())label(stack,"No products found.","muted")->setIndent(wide?21:0);
             const int chunk=20;
             int end=qMin<int>(inventoryOffset+chunk,filtered.size());
             for(int i=inventoryOffset;i<end;++i){
@@ -174,7 +175,7 @@
                 auto *panel=new WorkspaceRow;stack->addWidget(panel);
                 panel->setAccessibleName(text(p,"name"));
                 auto *line=new QBoxLayout(wide?QBoxLayout::LeftToRight:QBoxLayout::TopToBottom,panel);
-                line->setContentsMargins(0,3,0,3);line->setSpacing(8);
+                line->setContentsMargins(wide?21:0,3,wide?21:0,3);line->setSpacing(8);
                 auto *choice=new QCheckBox;auto id=text(p,"id");
                 choice->setAccessibleName("Select "+text(p,"name"));choice->setChecked(pickedStock.contains(id));
                 choice->setFixedWidth(26);line->addWidget(choice);

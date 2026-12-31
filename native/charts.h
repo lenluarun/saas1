@@ -18,13 +18,13 @@ public:
             ticks<<"₹"+QString::number(maximum/400*j,'g',4);
             left=qMax(left,QFontMetrics(font).horizontalAdvance(ticks.last())+6);
         }
-        QRectF area(left,14,qMax(1,width()-left-6),height()-44);
+        QRectF area(left,19,qMax(1,width()-left-6),height()-50);
         for(int j=0;j<=4;j++){
             double y=area.bottom()-area.height()*j/4;
             p.setPen(QPen(QColor("#b7b7ab"),1,Qt::DashLine));
             p.drawLine(QPointF(area.left(),y),QPointF(area.right(),y));
             p.setPen(QColor("#82847e"));
-            p.drawText(QRectF(0,y-9,left-4,18),Qt::AlignVCenter,ticks[j]);
+            p.drawText(QRectF(0,y-9,left-4,18),Qt::AlignVCenter|Qt::AlignRight,ticks[j]);
         }
         auto curve=[&](QVector<double> values,bool active){
             QPolygonF points;

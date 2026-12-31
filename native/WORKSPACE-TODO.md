@@ -1,6 +1,6 @@
 # Lenlu BM native workspace checklist
 
-**30 December 2026 · GitHub 1.0.5 · Unsigned distribution**
+**31 December 2026 · Public 1.0.5 · Unsigned 1.0.6 candidate**
 
 Start here for both editions. A check mark covers only the stated evidence. The remaining rows in [the detailed regression list](TODO.md) still apply unless replaced below. The existing website is the reference for workspace behavior and styling. Public navigation, marketing, and site account pages stay on the website.
 
@@ -16,7 +16,7 @@ Start here for both editions. A check mark covers only the stated evidence. The 
 | Mail | OGD for password resets only | Same |
 | Session | Remember this device by default. Sign out, revocation or an invalid license ends access | Same |
 
-**Unsigned GitHub release approved until official signing begins.** The private directory now responds. The earlier HTTP 409 is historical. Do not enroll another workspace or change credentials. The owner approved the dedicated `lenlu_bm_cloud` database using the existing BM connection only. Check each edition against the deployed source. Cloud must have access to its own workspace collection. A database name alone cannot demonstrate read access. A successful response does not verify a specific password or storage write. The next version after preview 1.0.4 is 1.0.5. The earlier local 1.0.6 experiment was never published.
+**Current work covers verification and the approved Windows update only. Public release remains on hold.** The private directory now responds. The earlier HTTP 409 is historical. Do not enroll another workspace or change credentials. The owner approved the dedicated `lenlu_bm_cloud` database using the existing BM connection only. Check each edition against the deployed source. Cloud must have access to its own workspace collection. A database name alone cannot demonstrate read access. A successful response does not verify a specific password or storage write. Use the source revision and checksums to distinguish current builds from older candidates with the same version number.
 
 ## 1. Native workspace and appearance
 
@@ -28,6 +28,7 @@ Start here for both editions. A check mark covers only the stated evidence. The 
 - [x] Add the native inventory toolbar and table, scan lookup and new barcode entry, test catalog, import preview, low-stock and search filters, multi-select, QR downloads, filtered CSV, Excel and JSON, row controls and batch details. Verify both directions of Excel interchange with the existing website libraries. Exercise quoted CSV, string identifiers, tax, fractional weights, malformed input and duplicates.
 - [ ] Complete the inventory comparison with owner, manager and floor accounts on both editions. Exercise every enabled button, camera input, large selections across pages, physical label output and long lists. Check the test-only catalog on both backends and verify cancellation during active downloads.
 - [x] Add an offline side-by-side review and a repeatable unmasked screenshot comparison at 1280 × 850. Verify the existing web client and public assets are unchanged. Differences include intended app-only controls.
+- [x] Align the native sidebar, shortcut hint, inventory header, footer, dropdowns and revenue grid. At 1280 × 850 the 31 December comparison counted 99,897 Cloud and 99,555 Local inventory pixels differing from the website. Overview counts were 91,723 and 91,439 out of 1,088,000. These are unmasked differences including app-only controls.
 - [ ] Reach exact parity with identical fixtures. Capture both editions and the website at identical viewport, scale, date, role, feature set, language and theme. Compare typography, spacing, icons, charts, focus, scroll and dialogs. Only document exceptions the owner requested for the app.
 - [x] Verify native module grants for owner, manager, floor, cashier, packer and gate. Exercise enabled and disabled features and restrictions on assigned managers, department owners and agency staff. The checks use package definitions, alongside the owner UI tests.
 - [ ] Validate all roles in every enabled module. Compare setup, overview, POS, inventory, receive, put away, customers, orders, packing, events, bookings, gate, scanner, bills, receipts, reports, settings, team, security, plan and Google controls. Hide unsupported actions or explain the specific prerequisite before entry.
@@ -41,6 +42,7 @@ Start here for both editions. A check mark covers only the stated evidence. The 
 - [x] Use a revocable per-device grant in protected storage alongside a short-lived cookie. Validate the license and actor before renewal. Rotate the grant and reject replay, another edition, logout and expired access. Keep the password out of saved sessions.
 - [x] On Windows, close each Qt test process, force the saved cookie expiry, resume with no password entry, reopen the saved bill, explicitly sign out and sign back in. Test a duplicate renewal race on the server.
 - [x] Simulate a failed readiness response in both Windows editions. Confirm no credentials go out on failure and manual retry succeeds. On the server simulate denied Cloud reads with a working directory, verify the Cloud preflight fails without disclosing the database error, then test recovery. Keep Local and legacy Sheets independent.
+- [x] Reproduce a post-login reconnect loop with a missing server clock sample in both Windows test editions. Keep license timing local and short enough for Qt. Against a synthetic one-year license, each edition preserved a draft through 64 early timer events, 64 activations, an explicit background poll and a session rotation. Verify logout, cold process resume and actual timer expiry with no new manifest request after expiry. Live account behavior remains unverified.
 - [ ] Test actual shutdown and cold boot on each target, sleep during renewal, an interrupted rotation, a locked or missing keyring, a revoked device, a changed role and expiry during checkout. Keep unsent work recoverable. Reconnect to revalidate when the current offline authorization ends. Test the signed desktop license independently from the business session.
 - [x] Rehearse first-owner setup through OGD and BM on a disposable private directory. Check dashboard status, invitations, owner and cashier login, rejected cross-edition sessions and logout in Local and Cloud.
 - [ ] Confirm the existing business, authorized owner and plan privately before any pilot. Record backup and rollback arrangements. Use the first-enrollment plan only for a verified empty directory with separate approval. Keep real reset delivery, pilot access and account changes pending.
@@ -61,7 +63,7 @@ Start here for both editions. A check mark covers only the stated evidence. The 
 - [ ] Expand Cloud beyond a bounded snapshot and short offline cache. Verify offline writes and reconnect conflicts across two real devices, packet loss before and after commit, concurrent sale of the last unit, history pagination, quota handling, and recovery without double charging. Current Local records are bounded to 32 MiB, cloud snapshots to 8 MiB and offline caches to 12 MiB.
 - [x] Verify a Local backup against the signed-in owner, workspace, role, original key and schema. Restore into a separate empty test directory, reload, and reject altered bytes, another workspace, another operator and an occupied destination. Read the previous null collection representation. The device backup excludes pending requests.
 - [ ] Verify restore on shared computers and under limited disk space, key changes, legacy migration and cancellation. Test recovery of separate queued work and rollback. Refuse overwrites of a working store.
-- [x] Add an Android document destination and an iOS export-copy picker to the native export path. Android builds are unsigned. The Apple code still needs an Xcode build.
+- [x] Add an Android document destination and an iOS export-copy picker to the native export path. Android builds are unsigned. The unsigned Xcode builds passed. Physical Apple device checks remain open.
 - [ ] Check the destination picker, cancellation, permissions, accessible file locations and readback on Apple and Android devices. Verify export completeness, large lists, CSV formula handling and owner restrictions. Test an explicitly approved private spreadsheet only after consent. Full bidirectional reconciliation, Workspace account management and live Google delivery remain open.
 
 ## 4. Documents and context actions
@@ -80,10 +82,10 @@ Start here for both editions. A check mark covers only the stated evidence. The 
 | --- | --- | --- | --- |
 | Windows x64 | Unsigned runtime and setup | Unsigned runtime and setup | Authenticode, timestamp, clean install, upgrade, repair, uninstall |
 | Android ARM64 | Unsigned inspection APK | Unsigned inspection APK | Separate signing approval, APK and store bundle, physical-device tests |
-| Linux x64 | Workflow prepared | Workflow prepared | Build, keyring tests, package signature and clean launch |
-| macOS Apple silicon | Workflow prepared | Workflow prepared | Native build, Developer ID, notarization, upgrade and rollback |
-| macOS Intel | Workflow prepared | Workflow prepared | Same checks on Intel |
-| iPhone and iPad ARM64 | Workflow prepared | Workflow prepared | Xcode, distribution profiles, approved delivery and device checks |
+| Linux x64 | Unsigned build verified | Unsigned build verified | Build, keyring tests, package signature and clean launch |
+| macOS Apple silicon | Unsigned build verified | Unsigned build verified | Native build, Developer ID, notarization, upgrade and rollback |
+| macOS Intel | Unsigned build verified | Unsigned build verified | Same checks on Intel |
+| iPhone and iPad ARM64 | Unsigned build verified | Unsigned build verified | Xcode, distribution profiles, approved delivery and device checks |
 
 - [x] Prepare a read-only inspection workflow for both editions on all six targets. Calculate SHA-256 on each runner and require records for both editions at the same version and source. Upload metadata only on standard verification runs. The separate manual main dispatch can stage the complete unsigned set. Remove the prior preview publication path from this candidate workflow.
 - [x] Require both edition readiness responses before any future release. Simulate missing enrollment, a healthy Local endpoint with Cloud down, the legacy Sheets response, redirects and schema mismatches.
@@ -91,6 +93,7 @@ Start here for both editions. A check mark covers only the stated evidence. The 
 - [x] Run 52709928046 verified both editions on six targets at the #48 source (76ba387), including the metadata consistency check. The simulator now saves its encrypted snapshot before the restart assertion.
 - [x] Publish [1.0.5](https://github.com/lenluarun/saas1/releases/tag/v1.0.5) from 8e1f292 with all twelve unsigned targets, including separate Windows setup and runtime files. [The public download check](https://github.com/lenluarun/saas1/actions/runs/52778962768) verified fourteen packages, the manifest and checksums. The hosted readiness check received HTTP 403. Both editions passed on the operator PC before publishing.
 - [x] Confirm the cause of both HTTP 403 responses. Cloudflare Bot Fight Mode challenged the GitHub runner. Check both native editions on the release device and stop on denial, schema mismatch or a different main revision. Keep hosted verification read-only and independent of the live service.
+- [x] [Run 52889757185](https://github.com/lenluarun/saas1/actions/runs/52889757185) verified all 12 targets and assembled the complete unsigned files from f1d47d3. All 15 jobs passed. This run confirms the workflow fix and predates the post-login app changes.
 - [ ] Verify installation, security, signing and real device requirements before the first publisher-signed release. Keep the operator readiness check mandatory for unsigned distribution.
 - [ ] Complete the OGD catalog, CLI, installer and update channel for each edition. Prevent cross-edition downloads and accidental data migration. Test prior-version upgrades and rollback on isolated profiles.
 - [ ] After explicit production approval, agree the baseline SHA, published version and protected branch. Count five genuine first-parent commits, including documentation on that branch. Use the fifth commit as the exact push and release source. Avoid artificial commits, skipped batches and tag replacement.

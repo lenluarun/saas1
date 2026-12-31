@@ -21,6 +21,49 @@ class Workspace final : public QWidget {
     QPointer<QWidget> searchBar;
     QPointer<QLabel> breadcrumb;
     QTimer refresh, deadline;
+    QElapsedTimer lastCheck, accessClock;
+    QDateTime accessEnd;
+    qint64 allowedMs=0;
+    // The license timer only enforces a local deadline. It must never start
+    // another request, even on early delivery or after a wall-clock change.
+    bool checkDeadline(){
+        if(!accessEnd.isValid())return true;
+        const auto left=qMin(allowedMs-accessClock.elapsed(),
+                             QDateTime::currentDateTimeUtc().msecsTo(accessEnd));
+        if(left<=0){
+            if(waiting)deadline.start(500);
+            else signedOut("Access ended. Sign in to check renewal.");
+            return false;
+        }
+        // Long licenses exceed Qt's int millisecond range. Use bounded slices.
+        deadline.start(int(qMin<qint64>(left,3600000)));
+        return true;
+    }
+    bool setDeadline(QDateTime end,QDateTime serverTime={}){
+        deadline.stop();
+        accessEnd=end;
+        if(!end.isValid())return true;
+        accessClock.start();
+        const auto now=QDateTime::currentDateTimeUtc();
+        allowedMs=(serverTime.isValid()?serverTime:now).msecsTo(end);
+        return checkDeadline();
+    }
+    void checkWorkspace(bool activated){
+        if(profile.isEmpty()||waiting||!checkDeadline())return;
+        auto now=QDateTime::currentDateTimeUtc();
+        bool renewing=sessionEnd.isValid() && now>=sessionEnd.addSecs(-90) && !resumeGrant.isEmpty() && !disconnected;
+        if((!renewing&&sessionEnd.isValid()&&now>=sessionEnd)||(disconnected&&offlineEnd.isValid()&&now>=offlineEnd)){
+            signedOut("Reconnect and sign in to continue.");return;
+        }
+        // Closing a popup, permission dialog or file picker can activate the
+        // application repeatedly. Coalesce those signals with normal polling.
+        if(activated && lastCheck.isValid() && lastCheck.elapsed()<30000 &&
+           (!renewing || now<sessionEnd))return;
+        lastCheck.start();
+        if(renewing)renewWorkspace();
+        else sync(true);
+    }
+    Obj lastManifest;
     QVBoxLayout *body = nullptr;
     QBoxLayout *shell = nullptr;
     QBoxLayout *actions = nullptr;
@@ -180,7 +223,8 @@ class Workspace final : public QWidget {
         if(!preserveGrant)saveSession({});
         rememberDevice=false;restoring=false;savedLogin={};sessionEnd={};offlineEnd={};
         forgetKey();passLists.clear();gateEvent.clear();gateName.clear();gateConflicts.clear();
-        disconnected=false; rejected.clear(); refresh.stop(); deadline.stop(); checkedSetup=false; unmount();
+        disconnected=false; rejected.clear(); refresh.stop(); deadline.stop();
+        lastCheck.invalidate();accessEnd={};lastManifest={};checkedSetup=false; unmount();
         net.setCookieJar(new QNetworkCookieJar(&net));
         account={}; packages={}; readyPackages={}; data={}; cart={}; packingRequest={}; page.clear(); profile.clear();
         feedback.clear(); renewEmail.clear();coupon.clear();mobile.clear();customerId.clear();channel.clear();thumbnails.clear();productId.clear();inventoryTerm.clear();pickedStock.clear();inventoryOffset=0;lowOnly=false;showDeleted=false;
@@ -214,7 +258,7 @@ class Workspace final : public QWidget {
         QLabel#wordmark{font-family:"Barlow Condensed Black";font-size:32px;font-weight:900;letter-spacing:0px}
         QLabel#muted{color:%3;font-size:12px}
         QLabel#amount{font-family:"Barlow Condensed ExtraBold";font-size:36px;font-weight:700}
-        QLabel#eyebrow{font-size:10px;font-weight:700;letter-spacing:1px;padding-left:12px}
+        QLabel#eyebrow{font-size:10px;font-weight:700;letter-spacing:1px;padding-left:10px}
         QFrame#card,QFrame#login{background:%4;border:1px solid %1}
         QFrame#login{border:2px solid %1}
         QFrame#login QLabel#brand{letter-spacing:0px}
@@ -229,6 +273,8 @@ class Workspace final : public QWidget {
         QScrollArea{border:none}
         QLineEdit,QComboBox,QListWidget,QPlainTextEdit,QDateTimeEdit{background:%4;border:1px solid %5;padding:8px;min-height:20px}
         QLineEdit:focus,QComboBox:focus{border-color:#efae25}
+        QComboBox::drop-down{border:0;width:23px;}
+        QComboBox::down-arrow{image:url(:/icons/drop.svg);width:12px;height:12px}
         QComboBox QAbstractItemView{background:%4;color:%1;selection-background-color:#ffe137;selection-color:#151613}
         QListWidget::item{padding:10px;border-bottom:1px solid %5}
         QListWidget::item:selected{background:#ffe137;color:#151613}
@@ -236,9 +282,9 @@ class Workspace final : public QWidget {
         QPushButton:hover{background:%6}
         QPushButton#primary{background:#ffdc34;color:#171813;border-color:#171813}
         QPushButton#primary:hover{background:#f9cd08}
-        QPushButton#nav,QPushButton#active{text-align:left;border:0;padding:10px 12px;color:%3;background:transparent}
+        QPushButton#nav,QPushButton#active{text-align:left;border:0;padding:9px 12px;min-height:21px;color:%3;background:transparent}
         QPushButton#nav:hover{background:%4}
-        QPushButton#active{background:#ffe137;color:#181914;border-top:1px solid #181914;border-bottom:1px solid #181914}
+        QPushButton#active{padding:8px 12px;background:#ffe137;color:#181914;border-top:1px solid #181914;border-bottom:1px solid #181914}
         QPushButton#flat{background:transparent;border:none;padding:5px;}
         QPushButton#flat:hover{background:%6}
         QPushButton:disabled{color:#888}
@@ -526,6 +572,8 @@ class Workspace final : public QWidget {
         return true;
     }
     void sync(bool automatic=false) {
+        if(waiting)return;
+        lastCheck.start();
         if(!automatic){rejected.clear();gateConflicts.clear();}
         api("/native/manifest",{},[=](QJsonValue answer){
             Obj next=answer.toObject();
@@ -540,23 +588,33 @@ class Workspace final : public QWidget {
             savedLogin={};
             if(!profile.isEmpty()&&profile!=identity){ signedOut("Workspace changed. Sign in again.");return; }
             auto key=QByteArray::fromHex(next.take("journalKey").toString().toLatin1());
-            if(key!=journalKey){forgetKey();journalKey=key;}
-            if(account["assignedEvent"]!=next["assignedEvent"] || account["packages"]!=next["packages"]){
+            if(key!=journalKey){forgetKey();journalKey=key;lastManifest={};}
+            const auto expiry=QDateTime::fromString(text(next,"expires"),Qt::ISODate);
+            if(!next.value("expires").isNull() && next.contains("expires") && !expiry.isValid()){
+                signedOut("Invalid license expiry. Reconnect to verify access.");return;
+            }
+            if(!setDeadline(expiry,QDateTime::fromString(text(next,"now"),Qt::ISODate)))return;
+            lastCheck.start();
+            if(account.value("assignedEvent")!=next.value("assignedEvent") || account.value("packages")!=next.value("packages")){
                 forgetHistory();
                 passLists.clear();gateEvent.clear();gateName.clear();gateConflicts.clear();
             }
             bool recovered=disconnected;
             disconnected=false;
-            auto old=account;
-            old.remove("now");
-            account=next;
-            next.remove("now");
-            if(automatic && old==next && !recovered){
+            // Local setup and branding may differ from the directory. Compare
+            // against the last server response, never the edited device model.
+            auto manifest=next;
+            manifest.remove("now");
+            const bool unchanged=lastManifest==manifest;
+            lastManifest=manifest;
+            if(automatic && unchanged && !recovered){
+                account["now"]=next.value("now");
 #ifdef BM_DEVICE_ONLY
                 rememberWorkspace();return;
 #endif
                 replayPending();if(waiting)return;
-                if(section)api("/data",{},[this](QJsonValue result){
+                if(!section){rememberWorkspace();return;}
+                api("/data",{},[this](QJsonValue result){
                     if(result["tenant"]["id"]!=str("tenant")||result["user"]["id"]!=str("actor")){
                         signedOut("Workspace changed. Please sign in.");return;
                     }
@@ -572,6 +630,8 @@ class Workspace final : public QWidget {
                 },true);
                 return;
             }
+            const auto previousPackages=account.value("packages");
+            account=next;
             profile=identity;
             auto keyName="installed/"+profile;
             QStringList accepted=settings.value(keyName).toStringList();
@@ -585,12 +645,7 @@ class Workspace final : public QWidget {
             settings.setValue(keyName,keep);
             if(!readyPackages.isEmpty())feedback="Approved packages available in Plan & add-ons.";
             if(owner()&&str("storage")!="local")restoreSetup(account["setup"].toObject());
-            deadline.stop();
-            qint64 ms=QDateTime::fromString(str("now"),Qt::ISODate).msecsTo(QDateTime::fromString(str("expires"),Qt::ISODate));
-            if(!str("expires").isEmpty())
-                deadline.start(int(qBound(qint64(1),ms,qint64(INT_MAX))));
-
-            if(old["packages"]!=next["packages"]){cart={};coupon.clear();mobile.clear();customerId.clear();channel.clear();}
+            if(previousPackages!=next.value("packages")){cart={};coupon.clear();mobile.clear();customerId.clear();channel.clear();}
             packages={}; unmount(); theme();
             installNext(0);
         },automatic);
@@ -736,30 +791,11 @@ public:
 #ifdef BM_INTEGRATION_TEST
         refresh.setInterval(1200);
 #endif
-        connect(&refresh,&QTimer::timeout,this,[this]{
-            if(waiting)return;
-            auto now=QDateTime::currentDateTimeUtc();
-            if(sessionEnd.isValid() && now>=sessionEnd.addSecs(-90) && !resumeGrant.isEmpty() && !disconnected){
-                renewWorkspace();return;
-            }
-            if((sessionEnd.isValid() && now>=sessionEnd) || (disconnected&&offlineEnd.isValid()&&now>=offlineEnd)){
-                signedOut("Reconnect and sign in to continue.");return;
-            }
-            sync(true);
-        });
-        connect(&deadline,&QTimer::timeout,this,[this]{
-            if(waiting){deadline.start(500);return;}
-            if(QDateTime::fromString(str("expires"),Qt::ISODate)>QDateTime::currentDateTimeUtc()){
-                sync(); return;
-            }
-            signedOut("License ended. Sign in to check renewal.");
-        });
-        connect(qApp,&QGuiApplication::applicationStateChanged,this,[this](Qt::ApplicationState s){
-            if(s==Qt::ApplicationActive&&!profile.isEmpty()&&!waiting){
-                if(sessionEnd.isValid() && sessionEnd<=QDateTime::currentDateTimeUtc().addSecs(90) && !resumeGrant.isEmpty())
-                    renewWorkspace();
-                else sync(true);
-            }
+        deadline.setTimerType(Qt::PreciseTimer);
+        connect(&refresh,&QTimer::timeout,this,[this]{checkWorkspace(false);});
+        connect(&deadline,&QTimer::timeout,this,[this]{checkDeadline();});
+        connect(qApp,&QGuiApplication::applicationStateChanged,this,[this](Qt::ApplicationState state){
+            if(state==Qt::ApplicationActive)checkWorkspace(true);
         });
         theme();login();
 #ifndef BM_INTEGRATION_TEST

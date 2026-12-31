@@ -17,8 +17,8 @@ bool rememberDevice=false, restoring=false;
                     signedOut("Secure storage unavailable. Sign in again.");return;
                 }
             }
-            sync();
-        },false,[this](int status,QString){
+            sync(!profile.isEmpty());
+        },!profile.isEmpty(),[this](int status,QString){
             if(status==401||status==403)return;
             if(sessionEnd<=QDateTime::currentDateTimeUtc()){
                 // A temporary outage must never destroy the saved grant or grant offline access.
@@ -119,6 +119,6 @@ bool rememberDevice=false, restoring=false;
         billsSynced=text(snapshot,"billsSynced");
         auto passes=snapshot["passes"].toObject();
         for(const auto &id:passes.keys())passLists[id]=passes[id].toArray();
-        deadline.start(int(now.msecsTo(offlineEnd)));
+        if(!setDeadline(offlineEnd))return true;
         theme();installNext(0);return true;
     }

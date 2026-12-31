@@ -97,7 +97,7 @@ if(BM_INTEGRATION_TEST)
 endif()
 # Feature artwork and integration templates are mounted from authenticated Qt resources.
 set(ICONS icons/barcode.svg icons/plus.svg icons/download.svg icons/alerts.svg icons/logout.svg icons/menu.svg icons/panel.svg icons/refresh.svg
-          icons/right.svg icons/scanner.svg icons/search.svg icons/store.svg icons/theme.svg)
+          icons/drop.svg icons/right.svg icons/scanner.svg icons/search.svg icons/store.svg icons/theme.svg)
 qt_add_resources(LenluBM assets PREFIX "/" FILES DM-Sans.ttf DM-Sans-Bold.ttf Barlow-800.ttf Barlow-900.ttf terms.txt ${ICONS})
 qt_add_resources(LenluBM icon PREFIX "/" BASE "../public" FILES ../public/icon-192.png ../public/brand/lenlu-groups-lockup.svg)
 set_target_properties(LenluBM PROPERTIES

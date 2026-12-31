@@ -146,7 +146,7 @@
         top->addWidget(group);
         connect(group,&QComboBox::activated,this,[=](int i){if(!waiting){threeDay=i==1;showPage("home");}});
         label(revenue,"Sales performance over time","muted");
-        if(width()>=1040)revenue->addSpacing(5);
+        if(width()>=1040)revenue->addSpacing(11);
         auto *legend=row(revenue);
         for(int i=0;i<2;++i){
             auto *sample=new QLabel;
