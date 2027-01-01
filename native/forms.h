@@ -349,6 +349,10 @@
         storageOptions(body);
         if(str("role")=="owner")branding(brand);
         auto *team=card(body,"Team");
+        if(owner()&&str("storage")=="cloud")
+            button(team,"Invite by link or QR",[this]{staffInvitation();},"primary");
+        if(owner()&&str("storage")=="local")
+            label(team,"Manage sign-in invitations in OGD under Owner tools → Desktop licenses → Lenlu BM. Local business records stay on this device.","muted");
         for(QJsonValue member:data["staff"].toArray()){
             label(team,member["name"].toString()+" · "+member["role"].toString()+" · "+member["department"].toString("all"));
             if(owner()){
