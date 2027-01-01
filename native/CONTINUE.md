@@ -1,5 +1,11 @@
 # Continue Lenlu BM native development
 
+## Cloud and Local 1.0.8
+
+Continue from the latest main branch. Review [the workspace checklist](WORKSPACE-TODO.md) and the release manifest before making further changes. The native register calculates cart edits locally and checks Cloud pricing at checkout. Preserve the server's transaction validation, protected offline queue, manual UPI confirmation and separate payment and receipt QR codes. Compare the native workflow to the website without changing the website.
+
+Use the matching 1.0.8 Android ARM64 preview for each 1.0.7 preview ID and verify the signing certificate before an upgrade. Preserve existing device data. Confirm real-device scanning, printer output and physical layout separately from the Qt harness. Never infer merchant settlement from displaying or scanning a QR.
+
 ## Cloud and Local 1.0.7
 
 The published 1.0.6 tag is 7d09e21. All 15 jobs passed in run 52962931022 and run 52964721909 verified all 16 public downloads. Keep the tag intact. Those Android APKs are unsigned inspection files. For 1.0.7, Android previews use the existing preview certificate, distinct application IDs ending in `.preview`, and independent device storage. Set `BM_ANDROID_PREVIEW=1` in the Android build process only. Production IDs and normal release jobs stay unchanged. Only distribute preview APKs when separately approved. Verify the app IDs, the signing certificate, the APK signatures and alignment. Never commit binaries or signing material.

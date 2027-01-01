@@ -24,7 +24,7 @@
         connect(code,&QLineEdit::returnPressed,find,&QPushButton::click);
         finishForm(box);
     }
-    void receipt(Obj sale){
+    void receipt(Obj sale,QString initialWidth="80mm"){
         auto *box=reset(true);
         auto id=text(sale,"id");
         label(box,text(sale,"reference"),"brand");
@@ -36,8 +36,9 @@
         label(box,"Total · "+money(sale["total"].toDouble()),"brand");
         for(QJsonValue pay:sale["payments"].toArray())label(box,pay["method"].toString()+" · "+money(pay["amount"].toDouble()));
         for(QJsonValue credit:sale["credits"].toArray())label(box,credit["reference"].toString()+" · −"+money(credit["total"].toDouble()));
-        auto *paper=new QComboBox;paper->addItems({"80mm","58mm","A4"});paper->setAccessibleName("Paper width");box->addWidget(paper);
+        auto *paper=new QComboBox;paper->addItems({"80mm","58mm","A4"});paper->setAccessibleName("Paper width");paper->setCurrentText(initialWidth);box->addWidget(paper);
         Obj doc=sale;
+        if(str("storage")=="local"&&sale.value("details")["qr"].toBool())doc["receiptCode"]=sale["reference"];
         doc["footer"]=sale.value("seller")["brand"]["footer"].toString(data.value("tenant")["brand"]["footer"].toString());
         const auto status=sale["status"].toString("Receipt");
         auto *view=sidePaper("receiptPaper","Receipt preview");

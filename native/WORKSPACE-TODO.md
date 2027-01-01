@@ -1,8 +1,15 @@
 # Lenlu BM native workspace checklist
 
-**31 December 2026 · Cloud and Local · 1.0.7 release checklist**
+**1 January 2027 · Cloud and Local · 1.0.8 release checklist**
 
 Start here for both editions. A check mark covers only the stated evidence. The remaining rows in [the detailed regression list](TODO.md) still apply unless replaced below. The existing website is the reference for workspace behavior and styling. Public navigation, marketing, and site account pages stay on the website.
+
+## 1.0.8 checkout verification
+
+- [x] Price cart edits on the device. In the Cloud test, adding an item and changing the quantity required zero quote requests. Opening checkout used one quote request. Saving a product refreshed the data without another manifest request.
+- [x] Test cash received, change due, split amounts, invalid GSTIN, UPI in either split position, manual payment verification and automatic receipt display in both Windows editions.
+- [x] Decode the UPI payment QR from the visible checkout and unpaid 58 mm, 80 mm and A4 PDFs in both editions. A ₹12.50 test bill with ₹5.75 in cash requested ₹6.75 via UPI. The completed receipt offered lookup without another payment request.
+- [ ] Check physical Android installation and upgrade, narrow-screen checkout, scans from actual thermal printers and merchant confirmation with an approved test account. Keep unapproved payments and live data out of testing.
 
 ## What to build
 

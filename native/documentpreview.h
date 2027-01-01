@@ -45,6 +45,10 @@
         if(!when.isEmpty())html+="<p>"+(invoice?QString("Issued "):QString())+esc(when)+"</p>";
         for(QString key:{"customer","address","cashier"})
             if(!text(doc,key).isEmpty())html+=(invoice&&key=="customer"?QString("Bill to · "):QString())+esc(text(doc,key))+"<br>";
+        auto details=doc["details"].toObject();
+        for(QString key:{"mobile","address","gstin"})
+            if(!text(details,key).isEmpty())html+=(key=="gstin"?QString("GSTIN · "):QString())+esc(text(details,key))+"<br>";
+        if(!text(doc,"replacementFor").isEmpty())html+="Exchange · "+esc(text(doc,"replacementFor"))+"<br>";
         html+="<hr><table width='100%' cellspacing='0' cellpadding='4'>";
         html+=row("Item","INR",true);
         for(QJsonValue item:doc["items"].toArray()){
@@ -56,12 +60,20 @@
             html+=row(esc(item["name"].toString())+"<br><small>"+esc(units)+"</small>",money(item["total"].toDouble()));
         }
         html+="</table><hr><table width='100%' cellspacing='0' cellpadding='4'>";
-        if(doc["subtotal"].isDouble())html+=row("Subtotal",money(doc["subtotal"].toDouble()));
-        if(doc["discount"].toDouble()>0)html+=row("Discount","−"+money(doc["discount"].toDouble()));
-        html+=row("Tax",money(doc["tax"].toDouble()));
-        html+=row("Total",money(doc["total"].toDouble()),true);
-        for(QJsonValue pay:doc["payments"].toArray())
-            html+=row(esc(pay["method"].toString()),money(pay["amount"].toDouble()));
+        if(!invoice&&doc["channel"]=="Retail POS"){
+            for(auto pair:checkoutTotals(doc))html+=row(esc(pair.first),money(pair.second),pair.first=="Total");
+        }else{
+            if(doc["subtotal"].isDouble())html+=row("Subtotal",money(doc["subtotal"].toDouble()));
+            if(doc["discount"].toDouble()>0)html+=row("Discount","−"+money(doc["discount"].toDouble()));
+            html+=row("Tax",money(doc["tax"].toDouble()));
+            html+=row("Total",money(doc["total"].toDouble()),true);
+        }
+        for(QJsonValue pay:doc["payments"].toArray()){
+            auto method=esc(pay["method"].toString());
+            auto ref=pay["ref"].toString();
+            if(!ref.isEmpty())method+="<br><small>"+esc(ref)+"</small>";
+            html+=row(method,money(pay["amount"].toDouble()));
+        }
         double credited=0;
         for(QJsonValue note:doc["credits"].toArray()){
             credited+=note["total"].toDouble();
@@ -69,6 +81,18 @@
         }
         if(credited)html+=row("After credits",money(doc["total"].toDouble()-credited),true);
         html+="</table><hr>";
+        // A collector QR belongs only to an unpaid checkout. A completed
+        // receipt can carry its lookup code, never another payment request.
+        if(state=="Unpaid preview"&&!doc.contains("reference")&&doc["channel"]=="Retail POS"){
+            auto amount=upiPortion(doc["payments"].toArray());
+            auto tenant=doc["seller"].toObject();
+            auto qr=embeddedQr(upiUri(tenant,amount),narrow?140:180);
+            if(!qr.isEmpty())html+="<p align='center'><b>Scan to pay "+esc(money(amount))+" via UPI</b><br>"+
+                esc(tenant.value("brand")["upi"].toString())+"</p>"+qr;
+            else if(amount>0)html+="<p>UPI QR unavailable. Check the merchant UPI ID.</p>";
+        }else if(details["qr"].toBool()&&!text(doc,"receiptCode").isEmpty()){
+            html+="<p align='center'>Receipt lookup</p>"+embeddedQr(text(doc,"receiptCode"),narrow?146:180);
+        }
         for(QString k:{"notes","footer"})if(!text(doc,k).isEmpty())html+="<p>"+esc(text(doc,k))+"</p>";
         return html+"</div>";
     }

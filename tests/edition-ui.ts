@@ -77,11 +77,11 @@ try{
     console.log("Phase",phase,code,routes.slice(-8));
     assert.equal(code,0);
     // Login, setup, three dashboard checks, one editor poll, one renewal
-    // and (Cloud only) the product save. No activation may add a request.
+    // and no manifest reload for an ordinary product save.
     if(phase===1){
       assert.ok(omittedClock);
       assert.equal(routes.slice(first).filter(p=>p==="/api/native/manifest").length,
-        mode==="local"?7:8,"Unexpected workspace check after sign-in");
+        7,"Unexpected workspace check after sign-in");
     }
     if(phase===3)assert.equal(await db.collection("sessions").countDocuments({}),0);
     if(phase===4)assert.equal(routes.slice(first).filter(p=>p==="/api/native/manifest").length,1);
@@ -112,6 +112,8 @@ try{
   assert.equal(sample.kind,"Inventory");
   assert.equal(sample.rows[1][0],"Private sample");
   assert.ok(!JSON.stringify(sample).includes(password));
+  assert.equal(routes.filter(p=>p==="/api/native/quote").length,mode==="cloud"?1:0);
+  assert.equal(routes.filter(p=>p==="/api/action/sale").length,mode==="cloud"?1:0);
   const files=readdirSync(cwd);
   for(const kind of ["basic","detailed"]){
     const exports=files.filter(f=>f.startsWith("Lenlu-products-"+kind+"-")&&f.endsWith(".json"));
@@ -121,16 +123,16 @@ try{
   const inventory=files.filter(f=>f.endsWith(".xlsx"));
   assert.equal(inventory.length,1);
   assert.equal(readFileSync(resolve(cwd,inventory[0])).subarray(0,2).toString(),"PK");
-  assert.equal(files.filter(f=>f.endsWith(".pdf")).length,6);
+  assert.equal(files.filter(f=>f.endsWith(".pdf")).length,9);
   assert.equal(files.filter(f=>f.endsWith(".csv")).length,4);
   for(const paper of ["58mm","80mm","A4"])
-    assert.equal(files.filter(f=>f.includes("-"+paper+"-")&&f.endsWith(".pdf")).length,2);
+    assert.equal(files.filter(f=>f.includes("-"+paper+"-")&&f.endsWith(".pdf")).length,3);
   for(const f of files){
     if(f.endsWith(".pdf")){
       const bytes=readFileSync(resolve(cwd,f));
       assert.equal(bytes.subarray(0,5).toString(),"%PDF-");
       const pdf=await PDFDocument.load(bytes);
-      assert.equal(pdf.getPageCount(),1,"Single item invoice unexpectedly split across pages in "+f);
+      assert.equal(pdf.getPageCount(),1,"Single item bill unexpectedly split across pages in "+f);
       const {width,height}=pdf.getPage(0).getSize();
       const mm=f.includes("-58mm-")?58:f.includes("-80mm-")?80:210;
       assert.ok(Math.abs(width*25.4/72-mm)<0.25);
