@@ -38,6 +38,13 @@ const server=createServer(async(req,res)=>{
     res.setHeader("Content-Type",bytes?"application/octet-stream":"application/json");
     res.end(bytes?value:JSON.stringify(value));
   };
+  if(path==="/test/pass"){
+    assert.ok(android);
+    assert.equal(n,1);
+    assert.equal(counts["/api/logout"],2);
+    assert.equal(req.headers.cookie,undefined);
+    return send({ok:true});
+  }
   if(path==="/api/native/ready"){
     assert.equal(req.headers.cookie,undefined);
     return send({schema:1,storage:edition});
@@ -100,25 +107,12 @@ try{
     adb("logcat","-c");
     adb("shell","am","start","-W","-n",pkg+"/org.qtproject.qt.android.bindings.QtActivity");
     const end=Date.now()+150000;
-    for(;;){
-      await sleep(1500);
-      let log;
+    while(!counts["/test/pass"]&&Date.now()<end)await sleep(500);
+    if(!counts["/test/pass"]){
       try{
-        log=adb("logcat","-d","-t","1500");
-      }catch(error){
-        if(Date.now()>end||!/device offline|closed|not found|no devices/i.test(error.message))throw error;
-        console.warn("Reconnecting to the test device after an ADB interruption");
-        adb("wait-for-device");
-        adb("reverse","tcp:37127","tcp:37127");
-        continue;
-      }
-      const messages=log.split("\n").filter(line=>/BM_LOGIN_|FATAL EXCEPTION|Fatal signal|Qt.*[Ee]rror/.test(line));
-      if(log.includes("BM_LOGIN_PASS")){console.log(messages.join("\n"));break;}
-      if(/BM_LOGIN_(FAIL|TIMEOUT)|FATAL EXCEPTION|Fatal signal/.test(log)||Date.now()>end){
-        console.error(messages.join("\n"));
-        console.error(log.split("\n").filter(line=>/Qt|LenluBM|me\.lenlu\.bm/.test(line)).slice(-50).join("\n"));
-        assert.fail("Android app did not finish the checks");
-      }
+        console.error(adb("logcat","-d","-s","LenluBM","Qt","AndroidRuntime").slice(-3000));
+      }catch{console.error("Android diagnostic log unavailable");}
+      assert.fail("Android app did not finish the checks");
     }
   }else{
     const child=spawn(resolve(binary),[],{stdio:"inherit",timeout:150000});

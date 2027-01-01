@@ -106,7 +106,22 @@
             case 10:
                 if(!check(profile.isEmpty()&&!refresh.isActive()&&!deadline.isActive()))return;
                 qInfo()<<"BM_LOGIN_PASS"<<BM_EDITION;
-                timer->stop();QCoreApplication::exit(0);
+                timer->stop();
+#ifdef Q_OS_ANDROID
+                {
+                    // Report success only after the last signed-out state is verified.
+                    // Use an empty cookie jar and the test server on loopback.
+                    auto *reports=new QNetworkAccessManager(this);
+                    QNetworkRequest result{QUrl(origin+"/test/pass")};
+                    result.setRawHeader("X-BM-Edition",BM_EDITION);
+                    auto *sent=reports->get(result);
+                    connect(sent,&QNetworkReply::finished,this,[sent]{
+                        QCoreApplication::exit(sent->error()==QNetworkReply::NoError?0:1);
+                    });
+                }
+#else
+                QCoreApplication::exit(0);
+#endif
                 break;
             }
         });
