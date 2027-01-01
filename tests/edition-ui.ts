@@ -45,7 +45,7 @@ const server=createServer((req,res)=>{
     }
   }
   if(path==="/api/login"){
-    assert.ok(probes>=2,"Failed readiness must not send credentials");
+    assert.ok(probes>=3,"Failed readiness and manual checks must not send credentials");
     logins++;
   }
   routes.push(path);app(req,res);
@@ -113,6 +113,15 @@ try{
   assert.equal(sample.rows[1][0],"Private sample");
   assert.ok(!JSON.stringify(sample).includes(password));
   assert.equal(routes.filter(p=>p==="/api/native/quote").length,mode==="cloud"?1:0);
+  assert.equal(routes.filter(p=>p==="/api/team/invite").length,mode==="cloud"?1:0);
+  const invitation=await db.collection("invites").findOne({email:"invite-test@example.invalid"});
+  if(mode==="cloud"){
+    assert.ok(invitation && invitation.role==="cashier" && invitation.department==="grocery");
+    assert.equal(invitation.tenant_id,"shop");
+    assert.equal(invitation.used,false);
+    assert.equal(invitation.token,undefined);
+    assert.match(invitation.hash,/^[a-f0-9]{64}$/);
+  }else assert.equal(invitation,null);
   assert.equal(routes.filter(p=>p==="/api/action/sale").length,mode==="cloud"?1:0);
   const files=readdirSync(cwd);
   for(const kind of ["basic","detailed"]){

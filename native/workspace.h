@@ -291,7 +291,9 @@ class Workspace final : public QWidget {
         QLabel#amount{font-family:"Barlow Condensed ExtraBold";font-size:36px;font-weight:700}
         QLabel#eyebrow{font-size:10px;font-weight:700;letter-spacing:1px;padding-left:10px}
         QFrame#card,QFrame#login{background:%4;border:1px solid %1}
-        QFrame#login{border:2px solid %1}
+        QFrame#login{border:2px solid %1;border-radius:14px}
+        QFrame#login QPushButton{border-radius:7px}
+        QLabel#editionTag{background:#ffdc34;color:#171813;font-weight:700;font-size:11px;padding:4px 10px;border-radius:6px}
         QFrame#login QLabel#brand{letter-spacing:0px}
         QScrollBar:vertical{width:9px;background:%2;border:none}
         QScrollBar::handle:vertical{background:%5;border-radius:4px;min-height:28px}
@@ -327,7 +329,7 @@ class Workspace final : public QWidget {
         setStyleSheet(style.arg(dark()?"#eef0e9":"#262823",dark()?"#1b1c19":account.isEmpty()?"#f8f7f1":"#f4f3ed",
           dark()?"#b7beb1":"#666b62",dark()?"#282a24":"#fffefa",dark()?"#5c6054":"#b7b7ab",dark()?"#20221e":"#f7f6ef"));
     }
-    QBoxLayout* reset(bool centered) {
+    QBoxLayout* reset(bool centered,QString badge={}) {
         // Hide pages before detaching them. A visible, parentless widget can
         // become a temporary native window on Windows.
         if(auto *old=scroll->widget()){old->hide();scroll->takeWidget();old->deleteLater();}
@@ -344,7 +346,14 @@ class Workspace final : public QWidget {
         line->setContentsMargins(12,20,12,20); line->addStretch(); line->addWidget(frame,100);line->addStretch();
         auto *v=new QVBoxLayout(frame);
         const int pad=width() && width()<420?16:32;
-        v->setContentsMargins(pad,27,pad,30);v->setSpacing(9); brand(v);v->addSpacing(12);
+        v->setContentsMargins(pad,27,pad,30);v->setSpacing(9);
+        if(badge.isEmpty())brand(v);
+        else {
+            auto *head=row(v);brand(head);head->addStretch();
+            auto *tag=label(head,badge,"editionTag");tag->setWordWrap(false);
+            tag->setFixedHeight(25);
+        }
+        v->addSpacing(12);
         return v;
     }
     QHBoxLayout* row(QBoxLayout* container) {
@@ -471,12 +480,31 @@ class Workspace final : public QWidget {
     }
 #endif
     void login() {
-        auto *box=reset(true);
+        const bool local=QStringLiteral(BM_EDITION)=="local";
+        const bool desktopEdition=local||QStringLiteral(BM_EDITION)=="cloud";
+        auto *box=reset(true,desktopEdition?(local?"LOCAL":"CLOUD"):"");
         bool expired=!renewEmail.isEmpty();
         auto *heading=label(box,expired?"Renew license":"Staff sign-in","title");
-        if(width()<500)heading->setStyleSheet("font-size:32px");
-        label(box,"Your commerce workspace","muted");
-        box->addSpacing(6);
+        heading->setStyleSheet(width()<500?"font-size:32px":"font-size:40px");
+        label(box,desktopEdition?(local?"Use your BM account. Records stay on this device.":"Use your BM account to access shared records."):"Your commerce workspace","muted");
+        if(desktopEdition&&!expired){
+            auto *actions=row(box);
+            auto *help=button(actions,"First sign-in",[]{});
+            help->setCheckable(true);
+            help->setIcon(glyph("right"));
+            auto *test=button(actions,"Check connection",[this,local]{
+                preparePrivateLogin([this,local]{
+                    notice(local?"Local sign-in is available. No password sent.":"Cloud sign-in is available. No password sent.");
+                });
+            });
+            test->setIcon(glyph("refresh"));
+            for(auto *b:{help,test})b->setStyleSheet("font-size:12px;padding:5px;");
+            test->setToolTip("Check BM availability without submitting your email or password");
+            auto *steps=label(box,"Open your owner’s invitation to choose a password, or use the temporary password they gave you. Your OGD account is for activation. If you own the business, open Owner tools → Desktop licenses → Lenlu BM in OGD to check access.","muted");
+            steps->hide();
+            connect(help,&QPushButton::toggled,steps,&QWidget::setVisible);
+            connect(help,&QPushButton::toggled,steps,[=](bool open){help->setIcon(glyph(open?"drop":"right"));});
+        }
 #ifdef BM_LOCAL_STAGE
         auto *statusLine=row(box);
         auto *service=label(statusLine,"Checking local workspace…","muted");
@@ -515,7 +543,23 @@ class Workspace final : public QWidget {
         }
 #endif
         email->setInputMethodHints(Qt::ImhEmailCharactersOnly);
-        auto *pw=field(box,"Password");pw->setMaxLength(128);pw->setEchoMode(QLineEdit::Password);
+        auto *passwordLabel=row(box);auto *caption=label(passwordLabel,"Password");passwordLabel->addStretch();
+        auto *toggle=button(passwordLabel,"Show",[]{},"flat");
+        toggle->setStyleSheet("padding:0 3px;font-size:12px");
+        auto *pw=new QLineEdit;pw->setMaxLength(128);pw->setEchoMode(QLineEdit::Password);
+        pw->setAccessibleName("Password");caption->setBuddy(pw);box->addWidget(pw);
+        QWidget::setTabOrder(email,pw);QWidget::setTabOrder(pw,toggle);
+        toggle->setAccessibleName("Show password");
+        toggle->setFixedWidth(58);
+        toggle->setCheckable(true);
+        connect(toggle,&QPushButton::toggled,pw,[=](bool shown){
+            pw->setEchoMode(shown?QLineEdit::Normal:QLineEdit::Password);
+            toggle->setText(shown?"Hide":"Show");
+            toggle->setAccessibleName(shown?"Hide password":"Show password");
+        });
+        connect(qApp,&QApplication::applicationStateChanged,pw,[=](Qt::ApplicationState state){
+            if(state!=Qt::ApplicationActive)toggle->setChecked(false);
+        });
         auto *code=field(box,"Authenticator or recovery code (if enabled)");
         code->setMaxLength(32);code->setEchoMode(QLineEdit::Password);
 #ifndef BM_LOCAL_STAGE
@@ -535,6 +579,7 @@ class Workspace final : public QWidget {
         auto *remember=new QCheckBox("Stay signed in on this device");
         box->addWidget(remember);remember->setChecked(true);remember->setVisible(!expired);
         auto *submit=button(box,expired?"Request renewal":needs?"Accept and continue":"Sign in",[=]{
+            toggle->setChecked(false);
             if(needs && !accept->isChecked()){notice("Review and accept the license to continue.");return;}
             if(email->text().trimmed().isEmpty()||pw->text().isEmpty()){notice("Enter your email and password.");return;}
             if(needs) settings.setValue(consent,QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
@@ -550,14 +595,15 @@ class Workspace final : public QWidget {
                 });
             });
         },"primary");
+        connect(email,&QLineEdit::returnPressed,pw,[=]{pw->setFocus();});
         connect(pw,&QLineEdit::returnPressed,submit,&QPushButton::click);
         connect(code,&QLineEdit::returnPressed,submit,&QPushButton::click);
         if(expired)button(box,"Back to sign-in",[this]{signedOut();});
         if(needs) button(box,"Decline and exit",[]{QCoreApplication::quit();});
         else button(box,"View license",[=]{terms->setVisible(!terms->isVisible());});
-        auto *publisher=row(box);label(publisher,"Lenlu BM (Bill Mark)\nA digital product by","muted");
+        auto *publisher=row(box);label(publisher,"Lenlu BM · v" BM_VERSION,"muted");publisher->addStretch();
         auto *lockup=new QLabel;lockup->setPixmap(QIcon(":/brand/lenlu-groups-lockup.svg").pixmap(110,39));publisher->addWidget(lockup);
-        publisher->addStretch();
+        if(lockup->pixmap().isNull())lockup->setText("Lenlu Groups");
         scroll->setWidget(shell->parentWidget());
     }
 #include "offline.h"
