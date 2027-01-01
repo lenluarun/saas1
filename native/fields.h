@@ -123,13 +123,10 @@
             return invoiceQuote(docNow,key.isEmpty()?0:brand["couponPercent"].toDouble());
         };
         auto *total=label(box,"","brand");
-        auto *live=paperBrowser();
-        live->setObjectName("invoiceDraft");
-        live->setMaximumWidth(560);live->setFixedHeight(qBound(380,height()-78,760));
-        live->setVisible(width()>=940);
-        shell->insertWidget(2,live,100,Qt::AlignTop);
+        auto *live=sidePaper("invoiceDraft","Invoice preview");
         auto *watch=new QTimer(total);
         auto refresh=[=,last=Obj{},first=true]()mutable{
+            if(!paperPane||!paperPane->isAncestorOf(live))return;
             auto current=draft();
             if(!first&&current==last)return;
             first=false;last=current;
@@ -163,11 +160,10 @@
         for(QJsonValue item:doc["items"].toArray())
             label(box,item["label"].toString()+" · "+number(item["quantity"].toDouble())+" × "+money(item["price"].toDouble()));
         label(box,money(bill["total"].toDouble())+(bill["paid_at"].isString()?" paid":" · due "+text(doc,"due")),"brand");
-        button(box,"Preview invoice",[=]{
-            auto summary=invoiceQuote(doc,doc["couponPercent"].toDouble());
-            summary["reference"]=bill["reference"];summary["total"]=bill["total"];
-            previewDocument(summary,bill["paid_at"].isString()?"Paid":"Payment due","A4");
-        });
+        const auto summary=savedInvoice(bill);
+        const QString status=bill["paid_at"].isString()?"Paid":"Payment due";
+        sidePaper("savedInvoice","Invoice preview")->setHtml(paperHtml(summary,status));
+        button(box,"Preview invoice",[=]{previewDocument(summary,status,"A4");});
         auto token=QUrl::toPercentEncoding(text(bill,"token"));
         if(!token.isEmpty()){
             if(str("storage")=="site")button(box,"Copy link",[=]{QApplication::clipboard()->setText(origin+"/bill/"+token);notice("Bill link copied.");});

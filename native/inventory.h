@@ -65,10 +65,35 @@
         connect(entry,&QLineEdit::textEdited,entry,[=]{edit->hide();detail->clear();});
     }
 
+    QString productPaper(const Obj &p) const {
+        auto esc=[&](QString key){return text(p,key).toHtmlEscaped();};
+        QString html="<div style='color:#21231e'><h2>"+(esc("name").isEmpty()?QString("New product"):esc("name"))+"</h2>";
+        if(!esc("category").isEmpty())html+="<p>"+esc("category")+"</p>";
+        if(p["price"].isDouble())html+="<h1>"+money(p["price"].toDouble())+"</h1>";
+        html+="<hr><table width='100%' cellpadding='5'>";
+        auto add=[&](QString key,QString val){
+            if(!val.isEmpty())html+="<tr><td>"+key+"</td><td align='right'><b>"+val.toHtmlEscaped()+"</b></td></tr>";
+        };
+        add("SKU",text(p,"sku"));add("Barcode",text(p,"barcode"));
+        if(p["stock"].isDouble())add("Stock",number(p["stock"].toDouble())+" "+p["unit"].toString("ea"));
+        if(p.contains("stockDay"))add("Available",qty(p));
+        if(p["regular"].isDouble())add("Regular price",money(p["regular"].toDouble()));
+        if(p["tax"].isDouble())add("Tax",number(p["tax"].toDouble()/100)+"%");
+        add("HSN / SAC",text(p,"hsn"));add("Shelf",text(p,"location"));
+        add("Batch",text(p,"batch"));add("Expiry",text(p,"expiry").left(10));
+        return html+"</table></div>";
+    }
     void editProduct(Obj product){
         if(str("role")=="floor"){
             auto *box=reset(true);label(box,text(product,"name"),"brand");
             auto *price=field(box,"Selling price (₹)",rupees(product["price"].toDouble()));
+            auto *view=sidePaper("productDraft","Product preview");
+            auto draw=[=]()mutable{
+                double value=paiseValue(price);
+                product["price"]=value<0?QJsonValue():QJsonValue(value);
+                view->setHtml(productPaper(product));
+            };
+            connect(price,&QLineEdit::textChanged,view,draw);draw();
             auto id=uuid();
             button(box,"Save price",[=]{
                 double n=paiseValue(price);
@@ -89,11 +114,12 @@
         QSet<QString> ids;
         for(QJsonValue p:products)ids.insert(p["id"].toString());
         pickedStock.intersect(ids);
+        auto *view=sidePaper("stockPaper","Product details");
         inventoryActions();
         if(width()>=1180)body->addSpacing(2);
         auto *box=card(body);
-        if(width()>=1180){box->setContentsMargins(0,20,0,14);box->setSpacing(12);}
-        bool wide=width()>=1180;
+        bool wide=width()>=1490;
+        if(wide){box->setContentsMargins(0,20,0,14);box->setSpacing(12);}
         auto *head=wide?static_cast<QBoxLayout*>(row(box)):box;
         if(wide)head->setContentsMargins(21,0,21,0);
         auto *tabs=width()<380?head:static_cast<QBoxLayout*>(row(head));
@@ -166,7 +192,10 @@
                 }
                 showPage("inventory");
             });
-            if(filtered.isEmpty())label(stack,"No products found.","muted")->setIndent(wide?21:0);
+            if(filtered.isEmpty()){
+                label(stack,"No products found.","muted")->setIndent(wide?21:0);
+                view->setPlainText("No matching products.");
+            }else view->setHtml(productPaper(filtered.at(inventoryOffset).toObject()));
             const int chunk=20;
             int end=qMin<int>(inventoryOffset+chunk,filtered.size());
             for(int i=inventoryOffset;i<end;++i){
@@ -174,12 +203,14 @@
                 if(i>inventoryOffset)divider();
                 auto *panel=new WorkspaceRow;stack->addWidget(panel);
                 panel->setAccessibleName(text(p,"name"));
+                panel->preview=[=]{if(panel->isVisible())view->setHtml(productPaper(p));};
                 auto *line=new QBoxLayout(wide?QBoxLayout::LeftToRight:QBoxLayout::TopToBottom,panel);
                 line->setContentsMargins(wide?21:0,3,wide?21:0,3);line->setSpacing(8);
                 auto *choice=new QCheckBox;auto id=text(p,"id");
                 choice->setAccessibleName("Select "+text(p,"name"));choice->setChecked(pickedStock.contains(id));
                 choice->setFixedWidth(26);line->addWidget(choice);
                 connect(choice,&QCheckBox::toggled,panel,[=](bool on){
+                    panel->preview();
                     if(on)pickedStock.insert(id);else pickedStock.remove(id);
                     selected();
                 });

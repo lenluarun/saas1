@@ -113,6 +113,11 @@ try{
   assert.equal(sample.rows[1][0],"Private sample");
   assert.ok(!JSON.stringify(sample).includes(password));
   const files=readdirSync(cwd);
+  for(const kind of ["basic","detailed"]){
+    const exports=files.filter(f=>f.startsWith("Lenlu-products-"+kind+"-")&&f.endsWith(".json"));
+    assert.equal(exports.length,1);
+    assert.deepEqual(readFileSync(resolve(cwd,exports[0])),readFileSync(resolve("native/samples/products-"+kind+".json")));
+  }
   const inventory=files.filter(f=>f.endsWith(".xlsx"));
   assert.equal(inventory.length,1);
   assert.equal(readFileSync(resolve(cwd,inventory[0])).subarray(0,2).toString(),"PK");

@@ -81,6 +81,45 @@
         view->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
         return view;
     }
+    // Keep the preview outside the editor's scroll area, so scrolling an
+    // invoice or changing a receipt field never scrolls the paper off screen.
+    void clearPaperPane(){
+        if(!paperPane)return;
+        paperPane->hide();
+        workArea->removeWidget(paperPane);
+        paperPane->deleteLater();paperPane=nullptr;
+        workArea->setDirection(QBoxLayout::LeftToRight);
+    }
+    void fitPaperPane(){
+        if(!paperPane)return;
+        const bool side=width()>=(sidebar?1050:820);
+        workArea->setDirection(side?QBoxLayout::LeftToRight:QBoxLayout::TopToBottom);
+        const int w=qBound(305,width()/(sidebar?3:2),565);
+        const int h=qBound(132,height()/3,285);
+        paperPane->setMinimumSize(side?w:0,side?0:h);
+        paperPane->setMaximumSize(side?w:QWIDGETSIZE_MAX,side?QWIDGETSIZE_MAX:h);
+    }
+    QTextBrowser *sidePaper(QString id,QString caption){
+        clearPaperPane();
+        paperPane=new QFrame(this);
+        paperPane->setObjectName("previewPane");
+        auto *column=new QVBoxLayout(paperPane);
+        column->setContentsMargins(12,14,12,14);
+        label(column,caption,"brand");
+        auto *paper=paperBrowser();
+        paper->setObjectName(id);paper->setAccessibleName(caption);
+        paper->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
+        column->addWidget(paper,1);
+        workArea->addWidget(paperPane);fitPaperPane();
+        paperPane->show();
+        return paper;
+    }
+    Obj savedInvoice(const Obj &bill) const {
+        auto doc=bill["document"].toObject();
+        auto summary=invoiceQuote(doc,doc["couponPercent"].toDouble());
+        summary["reference"]=bill["reference"];summary["total"]=bill["total"];
+        return summary;
+    }
     void savePaper(Obj doc,QString state,QString size){
         QBuffer file;
         if(!file.open(QIODevice::WriteOnly)){notice("Cannot prepare PDF.");return;}

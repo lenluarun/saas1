@@ -1,0 +1,67 @@
+[
+  {
+    "name": "Breakfast blend tea 100 g",
+    "sku": "DEMO-TEA-11",
+    "barcode": "DEMO-910011",
+    "price": 89.5,
+    "regular": 99,
+    "stock": 15,
+    "unit": "ea",
+    "category": "Tea and coffee",
+    "reorder": 5,
+    "tax": 5,
+    "symbology": "code128"
+  },
+  {
+    "name": "Loose rice",
+    "sku": "DEMO-RICE-12",
+    "barcode": "DEMO-910012",
+    "price": 62.5,
+    "regular": 68,
+    "stock": 32.75,
+    "unit": "kg",
+    "category": "Pantry",
+    "reorder": 4.5,
+    "tax": 0,
+    "symbology": "code128"
+  },
+  {
+    "name": "Bananas",
+    "sku": "DEMO-FRUIT-13",
+    "barcode": "DEMO-910013",
+    "price": 48,
+    "regular": 48,
+    "stock": 9.25,
+    "unit": "kg",
+    "category": "Produce",
+    "reorder": 2,
+    "tax": 0,
+    "symbology": "code128"
+  },
+  {
+    "name": "Stainless bottle 500 ml",
+    "sku": "DEMO-BTL-14",
+    "barcode": "DEMO-910014",
+    "price": 349,
+    "regular": 399,
+    "stock": 8,
+    "unit": "ea",
+    "category": "Drinkware",
+    "reorder": 3,
+    "tax": 12,
+    "symbology": "code128"
+  },
+  {
+    "name": "Ceramic mug",
+    "sku": "DEMO-MUG-15",
+    "barcode": "DEMO-910015",
+    "price": 195,
+    "regular": 219,
+    "stock": 16,
+    "unit": "ea",
+    "category": "Drinkware",
+    "reorder": 4,
+    "tax": 18,
+    "symbology": "code128"
+  }
+]

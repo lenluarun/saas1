@@ -37,13 +37,18 @@
         for(QJsonValue pay:sale["payments"].toArray())label(box,pay["method"].toString()+" · "+money(pay["amount"].toDouble()));
         for(QJsonValue credit:sale["credits"].toArray())label(box,credit["reference"].toString()+" · −"+money(credit["total"].toDouble()));
         auto *paper=new QComboBox;paper->addItems({"80mm","58mm","A4"});paper->setAccessibleName("Paper width");box->addWidget(paper);
-        button(box,"Preview receipt",[=]{
-            Obj doc=sale;
-            doc["footer"]=sale["seller"]["brand"]["footer"].toString(data.value("tenant")["brand"]["footer"].toString());
-            previewDocument(doc,sale["status"].toString("Receipt"),paper->currentText());
-        });
+        Obj doc=sale;
+        doc["footer"]=sale.value("seller")["brand"]["footer"].toString(data.value("tenant")["brand"]["footer"].toString());
+        const auto status=sale["status"].toString("Receipt");
+        auto *view=sidePaper("receiptPaper","Receipt preview");
+        auto redraw=[=](QString size){
+            view->setMaximumWidth(size=="58mm"?268:size=="80mm"?365:640);
+            view->setHtml(paperHtml(doc,status,size=="58mm"));
+        };
+        connect(paper,&QComboBox::currentTextChanged,view,redraw);redraw(paper->currentText());
+        button(box,"Preview receipt",[=]{previewDocument(doc,status,paper->currentText());});
         if(str("storage")=="local"){
-            button(box,"Save PDF",[=]{savePaper(sale,text(sale,"status"),paper->currentText());});
+            button(box,"Save PDF",[=]{savePaper(doc,status,paper->currentText());});
         }else{
         auto *formats=row(box);
         button(formats,"Save PDF",[=]{exportReceipt(sale,paper->currentText(),false);});

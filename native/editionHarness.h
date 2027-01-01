@@ -12,6 +12,10 @@
                 if(!ok){grab().save("failure.png");qWarning()<<"Edition failure"<<phase<<stage<<page<<message->text();QCoreApplication::exit(1);}
                 return ok;
             };
+            auto paperHas=[=](QString name,QString marker){
+                auto *paper=paperPane?paperPane->findChild<QTextBrowser*>(name):nullptr;
+                return paper&&paper->isVisible()&&paper->toPlainText().contains(marker);
+            };
             switch(stage++){
             case 0:
 #ifndef Q_OS_WIN
@@ -91,7 +95,7 @@
                 if(!check(click("Add product")&&entry("Product name","Unsaved draft")))return;
                 for(auto *field:scroll->widget()->findChildren<QLineEdit*>())
                     if(field->accessibleName()=="Product name")unsaved=field;
-                if(!check(unsaved && accessEnd.isValid() && deadline.isActive() && deadline.interval()==3600000))return;
+                if(!check(paperHas("productDraft","Unsaved draft")&&unsaved && accessEnd.isValid() && deadline.isActive() && deadline.interval()==3600000))return;
                 stage=101;break;
             case 101:{
                 // Replay early wakeups and activation bursts with an editor open.
@@ -136,6 +140,7 @@
             }
             case 12:{
                 stage=5;
+                if(!check(paperHas("stockPaper","TEST01")))return;
                 grab().save("inventory.png");
                 auto products=data["products"].toArray();
                 QCheckBox *select=nullptr;
@@ -177,7 +182,7 @@
                     auto op=uuid();submitSale(input,op,{});submitSale(input,op,{});
                     if(!check(data["sales"].toArray().size()==1 && data["products"].toArray().at(0)["stock"]==3))return;
                     auto sale=data["sales"].toArray().at(0).toObject();receipt(sale);
-                    if(!check(click("Preview receipt")))return;
+                    if(!check(paperHas("receiptPaper","20.00")&&click("Preview receipt")))return;
                     auto *d=findChild<QDialog*>("paperPreview");if(!check(d!=nullptr))return;
                     d->grab().save("receipt.png");d->accept();
                 }
@@ -185,8 +190,23 @@
             }
             case 5:check(click("New bill"));break;
             case 6:
-                check(entry("Description","Private sample")&&entry("Customer","Synthetic buyer")&&
-                    entry("Unit price (₹)","25.50")&&click("Save bill"));break;
+                if(!check(entry("Description","Private sample")&&entry("Customer","Synthetic buyer")&&
+                    entry("Unit price (₹)","25.50")))return;
+                stage=106;break;
+            case 106:stage=107;break;
+            case 107:
+                if(!check(paperHas("invoiceDraft","25.50")&&workArea->direction()==QBoxLayout::LeftToRight))return;
+                grab().save("draft-wide.png");resize(390,790);break;
+            case 108:
+                if(!check(paperHas("invoiceDraft","Synthetic buyer")&&workArea->direction()==QBoxLayout::TopToBottom))return;
+                // A desktop layout can clamp the first resize to its previous
+                // minimum width. Exercise the phone width after reflow as well.
+                resize(390,790);stage=109;break;
+            case 109:
+                if(!check(width()==390&&paperHas("invoiceDraft","25.50")&&
+                          paperPane->geometry().top()>=scroll->geometry().bottom()))return;
+                grab().save("draft-compact.png");resize(1280,850);
+                stage=7;check(click("Save bill"));break;
             case 7:{
                 if(!check(cachedBills.size()==1&&cachedBills.at(0)["total"]==2550&&cachedBills.at(0)["reference"]=="INV-0000001"))return;
                 auto saved=QJsonDocument::fromJson(loadSession()).object();
@@ -206,6 +226,7 @@
                 auto *open=static_cast<QPushButton*>(nullptr);
                 for(auto *b:scroll->widget()->findChildren<QPushButton*>())if(b->text()=="View bill")open=b;
                 if(!check(open&&open->contextMenuPolicy()==Qt::ActionsContextMenu&&open->actions().size()>=2))return;
+                if(!check(paperHas("billListPaper","25.50")))return;
                 open->actions().first()->trigger();
                 auto *d=findChild<QDialog*>("paperPreview");
                 if(!check(d&&d->findChild<QTextBrowser*>()->toPlainText().contains("25.50")))return;
@@ -214,7 +235,11 @@
                     d->findChild<QComboBox*>()->setCurrentText(paper);
                     for(auto *b:d->findChildren<QPushButton*>())if(b->text()=="Save preview PDF")b->click();
                 }
-                d->accept();showPage("settings");
+                d->accept();open->click();
+                if(!check(paperHas("savedInvoice","25.50")))return;
+                qInfo()<<"Verified automatic wide and compact previews, saved bill and product details";
+                showPage("settings");
+                if(!check(!paperPane))return;
                 check(click("Export inventory CSV")&&click("Export bills CSV"));break;
             }
             case 10:
@@ -236,15 +261,52 @@
                     showPage("inventory");
                     if(!check(click("Import items")))return;
                     auto *editor=scroll->widget()->findChild<QPlainTextEdit*>();
-                    if(!check(editor!=nullptr))return;
-                    editor->setPlainText(R"([{"name":"Other","sku":"I002","barcode":"002233","price":12.30,"stock":2}])");
+                    if(!check(editor&&click("Basic JSON")&&click("Detailed JSON")&&editor->toPlainText().isEmpty()))return;
+                    for(const auto &kind:{QString("basic"),QString("detailed")}){
+                        QFile sample(":/samples/products-"+kind+".json");
+                        if(!check(sample.open(QIODevice::ReadOnly)))return;
+                        QString error;
+                        auto rows=StockFiles::parse(sample.readAll(),"json",error);
+                        if(!check(error.isEmpty()&&rows.size()==(kind=="basic"?3:5)))return;
+                    }
+                    qInfo()<<"Verified both sample JSON files without changing inventory";
+                    QFile sample(":/samples/products-basic.json");
+                    if(!check(sample.open(QIODevice::ReadOnly)))return;
+                    editor->setPlainText(QString::fromUtf8(sample.readAll()));
                     stage=13;check(click("Import products"));break;
                 }
                 showPage("home");check(click("Sign out"));break;
-            case 13:
-                if(!check(data["products"].toArray().size()==2&&exactProduct("002233").value("price")==1230))return;
-                qInfo()<<"Verified import in"<<BM_EDITION;
+            case 13:{
+                if(!check(data["products"].toArray().size()==4&&exactProduct("0000910002").value("price")==1250))return;
+                showPage("inventory");
+                if(!check(entry("Search inventory","DEMO-PN-02")&&paperHas("stockPaper","Black gel pen")))return;
+                if(!check(click("Import items")))return;
+                QFile sample(":/samples/products-detailed.json");
+                auto *editor=scroll->widget()->findChild<QPlainTextEdit*>();
+                if(!check(editor&&sample.open(QIODevice::ReadOnly)))return;
+                editor->setPlainText(QString::fromUtf8(sample.readAll()));
+                check(click("Import products"));break;
+            }
+            case 14:{
+                auto rice=exactProduct("DEMO-910012");
+                if(!check(data["products"].toArray().size()==9&&rice.value("stock")==32.75&&
+                          rice.value("price")==6250&&rice.value("unit")=="kg"))return;
+                qInfo()<<"Verified import in"<<BM_EDITION<<"including fractional stock and leading zeros";
+                showPage("studio");
+                if(!check(paperHas("studioPaper","SAMPLE RECEIPT")))return;
+                grab().save("receipt-studio.png");
+                showPage("sale");
+                if(!check(entry("Find product","0000910002")&&click("Add to cart")))return;
+                break;
+            }
+            case 15:{
+                auto *paper=scroll->widget()->findChild<QTextBrowser*>("salePaper");
+                if(!check(paper&&paper->isVisible()&&paper->toPlainText().contains("12.50")&&
+                          paper->toPlainText().contains("Black gel pen")))return;
+                grab().save("checkout.png");
+                qInfo()<<"Verified live checkout and receipt studio previews";
                 stage=11;showPage("home");check(click("Sign out"));break;
+            }
             case 11:
                 if(check(profile.isEmpty()&&loadSession().isEmpty()))QCoreApplication::exit(0);
                 break;

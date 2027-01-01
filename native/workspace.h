@@ -17,6 +17,8 @@ class Workspace final : public QWidget {
     QVBoxLayout *root = new QVBoxLayout(this);
     QLabel *message = new QLabel;
     QScrollArea *scroll = new QScrollArea;
+    QBoxLayout *workArea = new QBoxLayout(QBoxLayout::LeftToRight);
+    QPointer<QFrame> paperPane;
     QPointer<QScrollArea> section;
     QPointer<QWidget> searchBar;
     QPointer<QLabel> breadcrumb;
@@ -297,7 +299,10 @@ class Workspace final : public QWidget {
           dark()?"#b7beb1":"#666b62",dark()?"#282a24":"#fffefa",dark()?"#5c6054":"#b7b7ab",dark()?"#20221e":"#f7f6ef"));
     }
     QBoxLayout* reset(bool centered) {
-        if(auto *old=scroll->takeWidget()) old->deleteLater();
+        // Hide pages before detaching them. A visible, parentless widget can
+        // become a temporary native window on Windows.
+        if(auto *old=scroll->widget()){old->hide();scroll->takeWidget();old->deleteLater();}
+        clearPaperPane();cartArea=nullptr;panelToggle=nullptr;
         sidebar=nullptr; menu=nullptr; section=nullptr; searchBar=nullptr;breadcrumb=nullptr;
         auto *base=new QWidget; base->setObjectName("base");
         auto *line=new QHBoxLayout(base);
@@ -495,7 +500,7 @@ class Workspace final : public QWidget {
         bool needs=!settings.contains(consent);
         box->addWidget(terms);box->addWidget(accept);terms->setVisible(needs);accept->setVisible(needs);
         auto *remember=new QCheckBox("Stay signed in on this device");
-        remember->setChecked(true);remember->setVisible(!expired);box->addWidget(remember);
+        box->addWidget(remember);remember->setChecked(true);remember->setVisible(!expired);
         auto *submit=button(box,expired?"Request renewal":needs?"Accept and continue":"Sign in",[=]{
             if(needs && !accept->isChecked()){notice("Review and accept the license to continue.");return;}
             if(email->text().trimmed().isEmpty()||pw->text().isEmpty()){notice("Enter your email and password.");return;}
@@ -772,12 +777,7 @@ protected:
         if(menu)menu->setVisible(width()<=760||railCollapsed);
         if(searchBar)searchBar->setVisible(width()>760);
         updateBreadcrumb();
-        if(!sidebar&&scroll->widget()){
-            if(auto *live=scroll->widget()->findChild<QTextBrowser*>("invoiceDraft")){
-                live->setVisible(width()>=940);
-                live->setFixedHeight(qBound(380,height()-78,760));
-            }
-        }
+        fitPaperPane();
         if(body && sidebar)workspaceMargins();
         if((page=="home"||page=="inventory"||page=="sale") && sidebar && !waiting && !scroll->findChild<QCamera*>() && event->oldSize().width()!=width())
             QTimer::singleShot(0,this,[this,key=page]{ if(page==key&&sidebar&&!waiting)showPage(key); });
@@ -788,7 +788,8 @@ public:
         setObjectName("window");setWindowTitle(BM_APP_NAME);
         root->setContentsMargins(0,0,0,0);root->setSpacing(0);
         message->setObjectName("notice");message->setTextFormat(Qt::PlainText);message->setWordWrap(true);
-        root->addWidget(message);message->hide();root->addWidget(scroll);
+        root->addWidget(message);message->hide();
+        workArea->setSpacing(0);root->addLayout(workArea,1);workArea->addWidget(scroll,1);
         scroll->setWidgetResizable(true);
         scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 #if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)

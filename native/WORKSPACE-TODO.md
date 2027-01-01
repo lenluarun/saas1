@@ -1,6 +1,6 @@
 # Lenlu BM native workspace checklist
 
-**31 December 2026 · Cloud and Local · 1.0.6 unsigned release checklist**
+**31 December 2026 · Cloud and Local · 1.0.7 release checklist**
 
 Start here for both editions. A check mark covers only the stated evidence. The remaining rows in [the detailed regression list](TODO.md) still apply unless replaced below. The existing website is the reference for workspace behavior and styling. Public navigation, marketing, and site account pages stay on the website.
 
@@ -16,9 +16,12 @@ Start here for both editions. A check mark covers only the stated evidence. The 
 | Mail | OGD for password resets only | Same |
 | Session | Remember this device by default. Sign out, revocation or an invalid license ends access | Same |
 
-**The owner approved publishing 1.0.6 unsigned for both editions after all package and readiness checks pass.** Verify the public tag before treating this version as published. Keep Android and iOS for inspection only. The private directory now responds. The earlier HTTP 409 is historical. Do not enroll another workspace or change credentials. The owner approved the dedicated `lenlu_bm_cloud` database using the existing BM connection only. Check each edition against the deployed source. Cloud must have access to its own workspace collection. A database name alone cannot demonstrate read access. A successful response does not verify a specific password or storage write. Use the source revision and checksums to distinguish current builds from older candidates with the same version number.
+**1.0.6 was published from 7d09e21.** Verify both editions on all six targets for 1.0.7. Unsigned Android and iOS builds are for inspection only. A signed Android preview has separate storage and is not an official store build. The private directory now responds. The earlier HTTP 409 is historical. Do not enroll another workspace or change credentials. The owner approved the dedicated `lenlu_bm_cloud` database using the existing BM connection only. Check each edition against the deployed source. Cloud must have access to its own workspace collection. A database name alone cannot demonstrate read access. A successful response does not verify a specific password or storage write. Use the source revision and checksums to distinguish current builds from older candidates with the same version number.
 
 ## 1. Native workspace and appearance
+
+- [x] Check Windows control parenting on both editions. The integration harness rejects unexpected parentless controls on show. A separate Qt control test produced 30 transient windows with the old order and zero when the three controls were attached before showing them.
+- [x] Verify the product panel follows inventory search and draft edits. Import both [JSON samples](samples/README.md) in isolated Local and Cloud workspaces, including leading-zero barcodes, rupee pricing and kilogram quantities.
 
 - [x] Both edition targets start the Qt workspace after the applicable license check. The build no longer links the WebView2 host or launches the staff website. The workspace has no Public website button.
 - [x] Separate display names, package identifiers, settings, vault namespaces, desktop license files and update metadata by edition. Keep the separate Sheets simulator and its launcher for regression tests.
@@ -69,6 +72,8 @@ Start here for both editions. A check mark covers only the stated evidence. The 
 
 ## 4. Documents and context actions
 
+- [x] Open automatic previews for bills, saved invoices, checkout, receipts and receipt studio. Check a 1280-pixel workspace and a 390-pixel invoice editor in the synthetic Windows UI tests. Keep full-size previews and PDF controls available.
+
 - [x] Use an on-device document preview for draft and saved invoices, checkout and receipt views. Exercise an inventory sale in Local and reopen an invoice for ₹25.50 in both editions. Test the invoice context action and generate 58 mm, 80 mm and A4 preview PDFs. Verify the size and single page count for each one-item bill after renewal and after sign-in. Render the six samples and confirm the item, tax and total remain visible.
 - [x] Add native context actions on the invoice View button, product Label button and transaction lists. Offer preview, edit, open, label and copy actions where applicable.
 - [x] Add focusable product and bill rows with context actions, Menu and Shift+F10 handling, long-press handling and visible alternatives. Exercise the two keyboard shortcuts and the invoice preview action in the Windows test app.
@@ -78,6 +83,9 @@ Start here for both editions. A check mark covers only the stated evidence. The 
 - [ ] Verify scanner controls on physical hardware, disabled permissions, continuous scans, offline admission, two-gate conflicts and safe retries. Reconcile day-end and multi-day reports by seller, channel and department, including late credits and India-time boundaries.
 
 ## 5. Builds and publication
+
+- [x] Verify [1.0.6 public downloads](https://github.com/lenluarun/saas1/actions/runs/52964721909) from 7d09e21. Keep the one-time upload job retired.
+- [x] Test 1.0.7 in isolated workspaces. Verify separate ARM64 Android preview identities, v2 and v3 signatures, alignment and 21 native libraries per edition. Physical installation, launch, device login and official distribution signing remain open.
 
 | Target | Cloud | Local | Required before stable release |
 | --- | --- | --- | --- |
