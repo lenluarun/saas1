@@ -88,10 +88,13 @@ const server=createServer(async(req,res)=>{
 
 server.listen(37127,"127.0.0.1");
 await once(server,"listening");
-const adb=(...args)=>execFileSync("adb",args,{encoding:"utf8",timeout:60000});
+const adb=(...args)=>execFileSync("adb",args,{encoding:"utf8",timeout:60000,maxBuffer:8*1024*1024});
 try{
   if(android){
     const pkg="me.lenlu.bm."+edition+".postlogin";
+    // Android can restart adbd just after reporting boot completion.
+    await sleep(20000);
+    adb("wait-for-device");
     adb("reverse","tcp:37127","tcp:37127");
     adb("install",resolve(binary));
     adb("logcat","-c");
@@ -99,7 +102,16 @@ try{
     const end=Date.now()+150000;
     for(;;){
       await sleep(1500);
-      const log=adb("logcat","-d","-t","1500");
+      let log;
+      try{
+        log=adb("logcat","-d","-t","1500");
+      }catch(error){
+        if(Date.now()>end||!/device offline|closed|not found|no devices/i.test(error.message))throw error;
+        console.warn("Reconnecting to the test device after an ADB interruption");
+        adb("wait-for-device");
+        adb("reverse","tcp:37127","tcp:37127");
+        continue;
+      }
       const messages=log.split("\n").filter(line=>/BM_LOGIN_|FATAL EXCEPTION|Fatal signal|Qt.*[Ee]rror/.test(line));
       if(log.includes("BM_LOGIN_PASS")){console.log(messages.join("\n"));break;}
       if(/BM_LOGIN_(FAIL|TIMEOUT)|FATAL EXCEPTION|Fatal signal/.test(log)||Date.now()>end){
@@ -125,5 +137,8 @@ try{
 }finally{
   server.close();
   server.closeAllConnections();
-  if(android)adb("reverse","--remove","tcp:37127");
+  if(android){
+    try{adb("reverse","--remove","tcp:37127");}
+    catch(error){console.warn("Could not remove the test device's port forwarding",error.message);}
+  }
 }
