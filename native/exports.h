@@ -22,7 +22,7 @@
         }
 #endif
 #if !defined(BM_INTEGRATION_TEST) && !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS) && !defined(BM_LOCAL_STAGE)
-        path=QFileDialog::getSaveFileName(this,"Save workspace export",path,"*."+suffix);
+        path=QFileDialog::getSaveFileName(paymentWindow?static_cast<QWidget*>(paymentWindow.data()):this,"Save workspace export",path,"*."+suffix);
         if(path.isEmpty())return;
         if(!path.endsWith("."+suffix,Qt::CaseInsensitive)){
             notice("Choose a filename ending in ."+suffix);return;

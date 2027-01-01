@@ -450,10 +450,12 @@
     void action(QString kind,Obj input,QString id,QString success){
         if(kind=="putAway"&&str("storage")!="local"){sendEdit("/action/putAway",input,id,success);return;}
         api("/action/"+kind,{{"actor",str("actor")},{"tenant",str("tenant")},{"id",id},{"input",input}},[=](QJsonValue result){
-            if(kind=="sale"||kind=="hold"){cart={};coupon.clear();mobile.clear();customerId.clear();}
+            if(kind=="sale"||kind=="hold")clearSale();
             if(kind=="resume")cart=result["items"].toArray();
             feedback=success+" "+result["reference"].toString()+result["status"].toString();
-            if(str("storage")=="local")showPage(page);else sync();
+            if(str("storage")=="local")showPage(page);
+            else if(kind=="staff")sync();
+            else refreshAfterWrite();
         });
     }
     QComboBox *productPicker(QBoxLayout *box){

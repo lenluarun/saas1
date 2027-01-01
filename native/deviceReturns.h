@@ -15,7 +15,8 @@
             if(i<0)for(int j=0;j<customers.size();++j)
                 if(memberPhone(customers.at(j)["phone"].toString())==phone){i=j;break;}
             if(i<0){
-                i=customers.size();customers.append(Obj{{"id",uuid()},{"phone",phone},{"name","Member "+phone.right(4)}});
+                i=customers.size();customers.append(Obj{{"id",uuid()},{"phone",phone},
+                    {"name",input["name"].toString("Member "+phone.right(4))},{"email",input["email"].toString()}});
             }
         }
         if(i>=0){
@@ -27,11 +28,15 @@
             sale["details"]=Obj{{"balance",c["points"]},{"mobile","******"+text(c,"phone").right(4)}};
             customers[i]=c;next["customers"]=customers;
         }else if(credit)return "Select a customer with store credit.";
+        auto details=sale["details"].toObject();
+        for(QString key:{"address","gstin","qr"})details[key]=input.value(key);
+        sale["details"]=details;sale["coupon"]=input.value("coupon");
         if(input.contains("exchange")){
             auto link=input["exchange"].toObject();
             auto j=indexOfId(sales,link["id"]);bool applied=false;
             if(j>=0&&(owner()||str("role")=="cashier")){
                 auto original=sales.at(j).toObject();auto notes=original["credits"].toArray();
+                if(text(original,"customer_id")!=text(sale,"customer_id"))return "Select the same customer as the credit note.";
                 if(!owner()&&original["cashier_id"]!=str("actor"))return "Choose your own receipt.";
                 for(int k=0;k<notes.size();++k){
                     auto note=notes.at(k).toObject();

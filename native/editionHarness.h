@@ -9,7 +9,7 @@
         connect(timer,&QTimer::timeout,this,[=]()mutable{
             if(waiting)return;
             auto check=[=](bool ok){
-                if(!ok){grab().save("failure.png");qWarning()<<"Edition failure"<<phase<<stage<<page<<message->text();QCoreApplication::exit(1);}
+                if(!ok){grab().save("failure.png");if(paymentWindow){paymentWindow->grab().save("payment-failure.png");qWarning()<<"Payment failure"<<paymentError->text();}qWarning()<<"Edition failure"<<phase<<stage<<page<<message->text();QCoreApplication::exit(1);}
                 return ok;
             };
             auto paperHas=[=](QString name,QString marker){
@@ -178,7 +178,7 @@
                               &&data["products"].toArray().size()==50&&click("Starter catalog")&&click("Restore previous catalog")
                               &&data["products"].toArray()==products))return;
                     auto id=products.at(0)["id"];
-                    Obj input{{"items",Arr{Obj{{"product_id",id},{"qty",2}}}},{"payments",Arr{Obj{{"method","Cash"},{"amount",2000}}}}};
+                    Obj input{{"phone","9876543210"},{"items",Arr{Obj{{"product_id",id},{"qty",2}}}},{"payments",Arr{Obj{{"method","Cash"},{"amount",2000}}}}};
                     auto op=uuid();submitSale(input,op,{});submitSale(input,op,{});
                     if(!check(data["sales"].toArray().size()==1 && data["products"].toArray().at(0)["stock"]==3))return;
                     auto sale=data["sales"].toArray().at(0).toObject();receipt(sale);
@@ -305,6 +305,116 @@
                           paper->toPlainText().contains("Black gel pen")))return;
                 grab().save("checkout.png");
                 qInfo()<<"Verified live checkout and receipt studio previews";
+                // Even while polling, edits must use the local snapshot. No
+                // quote requests are permitted until the cashier checks out.
+                if(!check(!waiting&&!message->text().contains("Connecting")&&click("Add one Black gel pen")&&
+                    !waiting&&cart.at(0)["qty"]==2))return;
+                stage=151;break;
+            }
+            case 151:{
+                if(!check(click("Remove one Black gel pen")&&!waiting&&cart.at(0)["qty"]==1))return;
+                stage=152;break;
+            }
+            case 152:{
+                stage=16;
+                auto tenant=data["tenant"].toObject(),brand=tenant["brand"].toObject();
+                if(!check(upiUri({{"name","Demo"},{"brand",Obj{{"upi","bad@x&am=99"}}}},1250).isEmpty()&&
+                    upiUri({{"name","Demo"},{"brand",Obj{}}},1250).isEmpty()))return;
+                tenant["name"]="Example & Shop";brand["upi"]="counter.test@invalid";tenant["brand"]=brand;data["tenant"]=tenant;
+                if(!check(click("Checkout")&&!message->text().contains("Connecting")))return;
+                break;
+            }
+            case 16:{
+                auto *dlg=paymentWindow.data();
+                if(!check(dlg&&dlg->isVisible()))return;
+                auto find=[=](QString s)->QWidget*{
+                    for(auto *w:dlg->findChildren<QWidget*>())if(w->accessibleName()==s)return w;
+                    return nullptr;
+                };
+                auto *primary=qobject_cast<QComboBox*>(find("Payment method"));
+                auto *second=qobject_cast<QComboBox*>(find("Remaining payment method"));
+                auto *cash=qobject_cast<QLineEdit*>(find("Cash received (optional)"));
+                auto *first=qobject_cast<QLineEdit*>(find("First payment (INR)"));
+                auto *split=qobject_cast<QCheckBox*>(find("Split payment"));
+                auto *proof=qobject_cast<QCheckBox*>(find("Verify UPI receipt"));
+                auto *image=qobject_cast<QLabel*>(find("UPI payment QR"));
+                auto *receiptQr=qobject_cast<QCheckBox*>(find("Include digital receipt QR on bill"));
+                auto *sizes=qobject_cast<QComboBox*>(find("Preview paper size"));
+                auto *view=dlg->findChild<QTextBrowser*>("documentPaper");
+                if(!check(cash&&first&&primary&&second&&split&&proof&&image&&receiptQr&&sizes&&view))return;
+                if(!check(primary->currentText()=="Cash"&&!split->isChecked()&&receiptQr->isChecked()&&sizes->currentText()=="80mm"))return;
+                cash->setText("10.00");
+                if(!check(click("Complete sale")&&paymentWindow&&paymentError->text().contains("cash")&&!waiting))return;
+                cash->setText("20");
+                bool change=false;
+                for(auto *l:dlg->findChildren<QLabel*>())if(l->text().contains("Change due")&&l->text().contains("7.50"))change=true;
+                if(!check(change&&image->isHidden()&&click("Preview bill")&&!view->toPlainText().contains("Scan to pay")&&click("Back to payment")))return;
+                if(!check(click("Customer GSTIN, address & payment reference")))return;
+                auto *gst=qobject_cast<QLineEdit*>(find("Customer GSTIN"));
+                auto *address=qobject_cast<QLineEdit*>(find("Billing address and PIN"));
+                if(!check(gst&&address))return;
+                gst->setText("INVALID");
+                if(!check(click("Complete sale")&&!waiting&&paymentWindow&&paymentError->text().contains("GSTIN")))return;
+                gst->clear();address->setText("Test counter");
+                if(!check(click("Customer GSTIN, address & payment reference")))return;
+                dlg->grab().save("take-payment.png");
+                const QString uri="upi://pay?pa=counter.test%40invalid&pn=Example%20%26%20Shop&cu=INR&am=";
+                primary->setCurrentText("UPI");
+                if(!check(proof->isVisible()&&decodeCode(image->pixmap().toImage())==uri+"12.50"&&
+                    click("Complete sale")&&paymentWindow&&paymentError->text().contains("Verify")&&!waiting))return;
+                proof->setChecked(true);split->click();first->setText("5.75");
+                if(!check(!proof->isChecked()&&decodeCode(image->pixmap().toImage())==uri+"5.75"))return;
+                second->setCurrentText("UPI");
+                if(!check(image->isHidden()&&click("Complete sale")&&!waiting&&paymentWindow))return;
+                primary->setCurrentText("Cash");first->setText("12.51");
+                if(!check(image->isHidden()))return;
+                first->setText("5.75");receiptQr->setChecked(false);
+                if(!check(decodeCode(image->pixmap().toImage())==uri+"6.75"&&!proof->isChecked()))return;
+                stage=163;break;
+            }
+            case 163:{
+                auto *dlg=paymentWindow.data();
+                if(!check(dlg!=nullptr))return;
+                auto *view=dlg->findChild<QTextBrowser*>("documentPaper");
+                QCheckBox *proof=nullptr,*receiptQr=nullptr;QLineEdit *first=nullptr;QComboBox *sizes=nullptr;
+                for(auto *c:dlg->findChildren<QCheckBox*>()){
+                    if(c->accessibleName()=="Verify UPI receipt")proof=c;
+                    if(c->accessibleName()=="Include digital receipt QR on bill")receiptQr=c;
+                }
+                for(auto *c:dlg->findChildren<QLineEdit*>())if(c->accessibleName()=="First payment (INR)")first=c;
+                for(auto *c:dlg->findChildren<QComboBox*>())if(c->accessibleName()=="Preview paper size")sizes=c;
+                auto shot=dlg->grab();shot.save("upi-split.png");
+                if(!check(view&&proof&&receiptQr&&first&&sizes&&decodeCode(shot.toImage()).endsWith("&am=6.75")))return;
+                stage=17;
+                if(!check(click("Preview bill")&&view->toPlainText().contains("Scan to pay")&&view->toPlainText().contains("6.75")))return;
+                for(QString paper:{"58mm","80mm","A4"}){
+                    sizes->setCurrentText(paper);
+                    if(!check(click("Save unpaid bill PDF")))return;
+                }
+                sizes->setCurrentText("58mm");dlg->resize(365,650);
+                if(!check(click("Continue to payment")&&!proof->isChecked()&&first->text()=="5.75"))return;
+                receiptQr->setChecked(true);
+                if(!check(click("Preview bill")))return;
+                break;
+            }
+            case 17:{
+                if(!check(paymentWindow!=nullptr))return;
+                auto *view=paymentWindow->findChild<QTextBrowser*>("documentPaper");
+                view->verticalScrollBar()->setValue(view->verticalScrollBar()->maximum());
+                paymentWindow->grab().save("upi-bill.png");
+                if(!check(view->horizontalScrollBar()->maximum()==0&&paymentWindow->width()<=365&&
+                          click("Back to payment")))return;
+                for(auto *c:paymentWindow->findChildren<QCheckBox*>())if(c->accessibleName()=="Verify UPI receipt")c->setChecked(true);
+                if(!check(click("Complete sale")))return;
+                break;
+            }
+            case 18:{
+                if(!check(!paymentWindow&&cart.isEmpty()&&paperHas("receiptPaper","12.50")&&
+                          !paperHas("receiptPaper","Scan to pay")&&paperHas("receiptPaper","Receipt lookup")&&
+                          !message->text().contains("Connecting")))return;
+                auto sale=data.value("sales")[0];
+                if(!check(sale["payments"].toArray().size()==2&&upiPortion(sale["payments"].toArray())==675))return;
+                qInfo()<<"Verified checkout, cash change, UPI split, QR amount, unpaid PDF and completed receipt";
                 stage=11;showPage("home");check(click("Sign out"));break;
             }
             case 11:

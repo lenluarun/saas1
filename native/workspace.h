@@ -92,9 +92,15 @@ class Workspace final : public QWidget {
     bool waiting = false, checkedSetup = false;
     int step = 0, days = 7;
     bool threeDay = false;
-    QString productId,channel,coupon,mobile,customerId;
+    QString productId,channel,coupon,mobile,customerId,customerName,customerEmail;
+    Obj exchangeNote;
+    QPointer<QDialog> paymentWindow;
+    QPointer<QLabel> paymentError;
+    QPointer<QPushButton> delayedClick;
+    bool polling=false;
     QPointer<QVBoxLayout> cartArea;
     QHash<QString,QPixmap> thumbnails;
+    QHash<QString,QPointer<QNetworkReply>> pendingPhotos;
     const QStringList steps{"name","address","footer","taxId","upi"};
     const QMap<QString,QString> titles{
         {"home","Overview"},{"sale","Point of sale"},{"inventory","Inventory"},
@@ -121,12 +127,28 @@ class Workspace final : public QWidget {
     }
     static QString qty(Obj p) {return number(availableStock(p))+" "+text(p,"unit");}
     void notice(QString s) {
+        if(paymentError&&paymentWindow&&paymentWindow->isVisible()){
+            paymentError->setText(s);paymentError->setVisible(!s.isEmpty());
+            if(!s.isEmpty())return;
+        }
         message->setText(s);
         message->setVisible(!s.isEmpty());
     }
     void busy(bool value) {
         waiting=value;
-        scroll->setEnabled(!value);
+        if(!value){
+            polling=false;
+            if(delayedClick){
+                QPointer<QPushButton> next=delayedClick;delayedClick=nullptr;
+                QTimer::singleShot(0,this,[=]{
+                    if(next&&next->isVisible()&&next->isEnabled()&&!next->window()->isModal()&&!paymentWindow)
+                        next->click();
+                });
+            }
+        }
+        if(scroll->isEnabled()==value)scroll->setEnabled(!value);
+        if(paymentWindow)paymentWindow->setEnabled(!value);
+        if(value)setCursor(Qt::BusyCursor);else unsetCursor();
     }
 
     void api(QString path, Obj post, Callback done, bool background=false, std::function<void(int,QString)> failed={}) {
@@ -149,13 +171,19 @@ class Workspace final : public QWidget {
             request.setRawHeader("Accept","application/json");
         }
         request.setTransferTimeout(20000);
+        request.setPriority(QNetworkRequest::HighPriority);
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
         request.setHeader(QNetworkRequest::ContentTypeHeader,"application/json");
         request.setRawHeader("X-BM-Client","native");
         request.setRawHeader("User-Agent","LenluBM/" BM_VERSION);
         auto *reply=post.isEmpty()?net.get(request):net.post(request,QJsonDocument(post).toJson(QJsonDocument::Compact));
         waiting=true;
-        if(!background){busy(true); notice("Connecting…");}
+        polling=background && (path=="/native/manifest"||path=="/data"||path=="/native/resume");
+        if(!background){
+            busy(true);
+            if(profile.isEmpty())notice("Connecting…");
+            else if(path=="/action/sale")notice("Completing…");
+        }
         connect(reply,&QNetworkReply::finished,this,[=]{
             reply->deleteLater();
             busy(false);
@@ -216,6 +244,7 @@ class Workspace final : public QWidget {
         });
     }
     void signedOut(QString why={},bool preserveGrant=false) {
+        closePayment();
         for(auto *preview:findChildren<QDialog*>("paperPreview"))preview->reject();
         if(!preserveGrant&&!profile.isEmpty())outbox().remove(cacheFile());
 #ifdef BM_DEVICE_ONLY
@@ -229,7 +258,7 @@ class Workspace final : public QWidget {
         lastCheck.invalidate();accessEnd={};lastManifest={};checkedSetup=false; unmount();
         net.setCookieJar(new QNetworkCookieJar(&net));
         account={}; packages={}; readyPackages={}; data={}; cart={}; packingRequest={}; page.clear(); profile.clear();
-        feedback.clear(); renewEmail.clear();coupon.clear();mobile.clear();customerId.clear();channel.clear();thumbnails.clear();productId.clear();inventoryTerm.clear();pickedStock.clear();inventoryOffset=0;lowOnly=false;showDeleted=false;
+        feedback.clear(); renewEmail.clear();clearSale();channel.clear();thumbnails.clear();pendingPhotos.clear();productId.clear();inventoryTerm.clear();pickedStock.clear();inventoryOffset=0;lowOnly=false;showDeleted=false;
         forgetBills();
         reportStaff.clear();reportChannel.clear();reportMethod.clear();reportDept.clear();
         forgetHistory();reportDays=7;reportTab=0;reportFrom={};reportTo={};
@@ -302,7 +331,7 @@ class Workspace final : public QWidget {
         // Hide pages before detaching them. A visible, parentless widget can
         // become a temporary native window on Windows.
         if(auto *old=scroll->widget()){old->hide();scroll->takeWidget();old->deleteLater();}
-        clearPaperPane();cartArea=nullptr;panelToggle=nullptr;
+        closePayment();clearPaperPane();cartArea=nullptr;panelToggle=nullptr;
         sidebar=nullptr; menu=nullptr; section=nullptr; searchBar=nullptr;breadcrumb=nullptr;
         auto *base=new QWidget; base->setObjectName("base");
         auto *line=new QHBoxLayout(base);
@@ -332,7 +361,11 @@ class Workspace final : public QWidget {
     QPushButton *button(QBoxLayout *box,QString caption,Action act,QString style={}) {
         auto *b=new QPushButton(caption.replace("&","&&"));b->setObjectName(style);
         b->setCursor(Qt::PointingHandCursor);
-        connect(b,&QPushButton::clicked,this,[=]{if(!waiting)act();});box->addWidget(b);return b;
+        connect(b,&QPushButton::clicked,this,[=]{
+            if(!waiting || (polling && b->property("cartEdit").toBool()))act();
+            else if(polling && !paymentWindow && !delayedClick)delayedClick=b;
+            else if(polling)notice("Refreshing the workspace. Try again shortly.");
+        });box->addWidget(b);return b;
     }
     QLineEdit *field(QBoxLayout *box,QString caption,QString value={},QString hint={}) {
         auto *l=label(box,caption);
@@ -576,6 +609,28 @@ class Workspace final : public QWidget {
         }
         return true;
     }
+    // A successful business write has already been authorized. Reload the
+    // canonical data once. Login, renewal and scheduled permission checks
+    // still use the complete manifest and signed workspace packages.
+    void refreshAfterWrite(bool keepReceipt=false){
+        if(str("storage")!="cloud"){sync();return;}
+        api("/data",{},[=](QJsonValue result){
+            if(result["tenant"]["id"]!=str("tenant")||result["user"]["id"]!=str("actor")){
+                signedOut("Workspace changed. Please sign in.");return;
+            }
+            if(result["user"]["role"]!=data.value("user")["role"] ||
+               result["user"]["department"]!=data.value("user")["department"]){
+                sync();return;
+            }
+            setSnapshot(result.toObject());rememberWorkspace();
+            if(!keepReceipt)showPage(page);
+        },keepReceipt,[=](int status,QString error){
+            if(status==401||status==403)return;
+            disconnected=true;
+            if(!keepReceipt)showPage(page);
+            notice("Saved. Refresh to reload the latest workspace. "+error);
+        });
+    }
     void sync(bool automatic=false) {
         if(waiting)return;
         lastCheck.start();
@@ -657,7 +712,7 @@ class Workspace final : public QWidget {
             settings.setValue(keyName,keep);
             if(!readyPackages.isEmpty())feedback="Approved packages available in Plan & add-ons.";
             if(owner()&&str("storage")!="local")restoreSetup(account.value("setup").toObject());
-            if(packagesChanged){cart={};coupon.clear();mobile.clear();customerId.clear();channel.clear();}
+            if(packagesChanged){clearSale();channel.clear();}
             packages={}; unmount(); theme();
             installNext(0);
         },automatic);

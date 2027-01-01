@@ -82,7 +82,8 @@
         auto *timer=new QTimer(this);
         int stage=0;
         auto click=[this](QString name){
-            for(auto *b:scroll->widget()->findChildren<QPushButton*>())
+            QWidget *scope=paymentWindow.data()?static_cast<QWidget*>(paymentWindow.data()):scroll->widget();
+            for(auto *b:scope->findChildren<QPushButton*>())
                 if((b->text()==name||b->accessibleName()==name) && b->isVisible() && b->objectName()!="active"){b->click();return true;}
             return false;
         };
@@ -253,12 +254,15 @@
                 break;
             }
             case 8:{
-                auto *confirm=scroll->widget()->findChild<QCheckBox*>();
                 auto *live=scroll->widget()->findChild<QTextBrowser*>("salePaper");
-                if(!live||!live->toPlainText().contains("10.00")||!confirm||!preview("Preview bill","checkout-preview","10.00")||confirm->isChecked()||cart.isEmpty()){
-                    ok=false;break;
-                }
-                confirm->setChecked(true);ok=click("Complete sale");break;
+                ok=live&&live->toPlainText().contains("10.00")&&!cart.isEmpty()&&click("Checkout");stage=108;break;
+            }
+            case 108:{
+                if(!paymentWindow||!click("Preview bill")){ok=false;break;}
+                auto *paper=paymentWindow->findChild<QTextBrowser*>("documentPaper");
+                paymentWindow->grab().save("checkout-preview.png");
+                ok=paper&&paper->toPlainText().contains("10.00")&&click("Continue to payment")&&click("Complete sale");
+                stage=9;break;
             }
             case 9:{
                 static int part=0;
@@ -281,10 +285,9 @@
                 static int part=0;
                 if(part==0){
                     QFile flag("offline");
-                    ok=flag.open(QFile::WriteOnly)&&click("Point of sale")&&click("Add to cart");
+                    ok=flag.open(QFile::WriteOnly)&&click("Point of sale")&&click("Add to cart")&&click("Checkout");
                 }else if(part==1){
-                    auto *confirm=scroll->widget()->findChild<QCheckBox*>();
-                    ok=disconnected&&confirm;
+                    ok=disconnected&&paymentWindow;
                     if(ok){
                         // Quote 1.25 kg with a 10% discount and 5% tax. No electronic
                         // payment may create a journal entry while disconnected.
@@ -303,12 +306,11 @@
                         }
                         for(QString method:{"Card","UPI"}){
                             submitSale(Obj{{"items",lines},{"coupon","SAVE"},{"payments",Arr{Obj{{"method",method},{"amount",11813}}}}},uuid(),quote);
-                            if(!message->text().contains("cash only")||!pendingSales().isEmpty()){ok=false;break;}
+                            if(!paymentError||!paymentError->text().contains("cash only")||!pendingSales().isEmpty()){ok=false;break;}
                         }
                         if(!ok)break;
                         data=before;
                         qInfo()<<"Offline quote and electronic tender blocks passed";
-                        confirm->setChecked(true);
                         ok=click("Complete sale")&&cart.isEmpty()&&pendingSales().size()==1&&click("Pending receipts")&&
                             preview("Preview pending receipt","pending-receipt","PENDING CONFIRMATION");
                     }
@@ -536,11 +538,11 @@
             case 59:{
                 QComboBox *exchange=nullptr;
                 for(auto *c:section->findChildren<QComboBox*>())if(c->accessibleName()=="Exchange credit note"&&c->isVisible())exchange=c;
-                auto *confirm=section->findChild<QCheckBox*>();
-                ok=exchange&&exchange->count()==2&&confirm;
-                if(ok){exchange->setCurrentIndex(1);confirm->setChecked(true);ok=click("Complete sale");}
-                break;
+                ok=exchange&&exchange->count()==2;
+                if(ok){exchange->setCurrentIndex(1);emit exchange->activated(1);ok=click("Checkout");}
+                stage=159;break;
             }
+            case 159:ok=paymentWindow&&click("Complete sale");stage=60;break;
             case 60:{
                 ok=message->text().contains("Sale completed")&&click("Orders");
                 auto *orders=section->findChild<QListWidget*>();

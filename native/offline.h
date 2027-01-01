@@ -78,7 +78,8 @@
         api(path,path=="/studio/bills"?request["input"].toObject():request,[=](QJsonValue result){
             if(!outbox().remove(name))rejected.insert(name);
             feedback=title+" "+result["reference"].toString();
-            if(!replay&&path=="/studio/bills")showPage(page);else sync();
+            if(!replay&&path=="/studio/bills")showPage(page);
+            else if(replay)sync();else refreshAfterWrite();
         },replay,[=](int status,QString error){
             if(status==401||status==403)return; // Sign-in will resume the same encrypted request.
             if(status>=400 && status<500 && status!=408 && status!=429){
@@ -108,7 +109,7 @@
         dispatchEdit(name,request,title,false);
     }
     void clearSale(){
-        cart={};coupon.clear();mobile.clear();customerId.clear();
+        cart={};coupon.clear();mobile.clear();customerId.clear();customerName.clear();customerEmail.clear();exchangeNote={};
     }
     void replaySale(){
         if(waiting||profile.isEmpty()||!screens().contains("sale"))return;
@@ -169,17 +170,22 @@
             double net=gross-qMin(gross,saving+std::round((gross-saving)*percent/100));
             double vat=std::round(net*product["tax"].toDouble()/10000);
             items.append(Obj{{"name",product["name"]},{"qty",n},{"price",price},{"total",net+vat},
+                {"product_id",id},{"regular",product["regular"].toDouble(price)},{"coupon_discount",gross-net-saving},
                 {"unit",product["unit"]},{"tax_amount",vat},{"discount",gross-net},{"tax",product["tax"]}});
             subtotal+=gross;discount+=gross-net;
             tax+=vat;total+=net+vat;
         }
         return {{"items",items},{"tax",tax},{"total",total},{"subtotal",subtotal},{"discount",discount}};
     }
-    void submitSale(Obj input,QString id,Obj quoted){
+    void submitSale(Obj input,QString id,Obj quoted,QString paper={}){
         if(profile.isEmpty()||!screens().contains("sale"))return;
 #ifdef BM_DEVICE_ONLY
         api("/action/sale",{{"id",id},{"input",input}},[=](QJsonValue result){
-            clearSale();feedback="Sale saved on device. "+result["reference"].toString();showPage("sale");
+            clearSale();feedback="Sale saved on device. "+result["reference"].toString();
+            if(!paper.isEmpty())for(QJsonValue v:data["sales"].toArray())if(v["id"]==id){
+                receipt(v.toObject(),paper);notice(feedback);feedback.clear();return;
+            }
+            showPage("sale");
         });return;
 #endif
         if(disconnected){
@@ -220,7 +226,18 @@
         if(disconnected){pending("Cash sale saved");return;}
         api("/action/sale",request,[=](QJsonValue result){
             QFile::remove(folder.filePath(name));clearSale();
-            feedback="Sale completed. "+result["reference"].toString();sync();
+            feedback="Sale completed. "+result["reference"].toString();
+            if(!paper.isEmpty()&&str("storage")=="cloud"){
+                Obj saved=quoted;
+                for(QString k:{"id","reference","customer","customer_id","details"})
+                    if(!result[k].isUndefined())saved[k]=result[k];
+                saved["status"]="Completed";saved["payments"]=input["payments"];
+                saved["created_at"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+                if(input["qr"].toBool())saved["receiptCode"]=result["token"];
+                this->receipt(saved,paper);notice(feedback);feedback.clear();refreshAfterWrite(true);
+            }else{
+                closePayment();refreshAfterWrite();
+            }
         },false,[=](int status,QString error){
             if(status==401||status==403)return; // Keep the operation until this operator is authorized again.
             if(status>=400 && status<500 && status!=408 && status!=429){QFile::remove(folder.filePath(name));notice(error);return;}
