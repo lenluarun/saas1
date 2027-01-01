@@ -1,0 +1,200 @@
+name: Prepare Lenlu BM 1.0.9
+on:
+  push:
+    branches: [release/prepare-bm-1.0.9]
+    paths: ['.github/workflows/bm-prepare-109.yml']
+permissions: {}
+concurrency: lenlu-prepare-109
+env:
+  SOURCE: 133bf22a2f36b504e3a2defda4544c30e384036b
+  VERSION: '1.0.9'
+  BM_LOCAL_STAGE: '0'
+  BM_PUBLISH: '0'
+jobs:
+  validate:
+    if: github.repository == 'lenluarun/saas1' && github.actor == 'lenluarun' && github.ref == 'refs/heads/release/prepare-bm-1.0.9'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - name: Check source, PR, test results and version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$SOURCE"
+          gh api "$repo/pulls/56" | jq -e --arg source "$SOURCE" '.merged == true and .merge_commit_sha == $source and .head.sha == "ebc61314f0e5be4ab32242d3aa93d7fc2a39c775"' >/dev/null
+          gh api "$repo/pulls/55" | jq -e --arg source "e1686d16774415d8718276effb8a00a329a20539" '.merged == true and .merge_commit_sha == $source and .head.sha == "358c6a7a71046fc0b77c8d6bde1fe10e443be12b"' >/dev/null
+          test "$(gh api "$repo/releases/latest" --jq .tag_name)" = v1.0.8
+          gh api "$repo/git/matching-refs/tags/v1.0.9" | jq -e 'length==0'
+          gh api "$repo/releases?per_page=100" | jq -e 'all(.[]; .tag_name != "v1.0.9")'
+          for id in 53151442644 53151526919; do
+            gh api "$repo/actions/runs/$id" | jq -e '.conclusion=="success" and (.head_sha=="358c6a7a71046fc0b77c8d6bde1fe10e443be12b" or .head_sha=="ebc61314f0e5be4ab32242d3aa93d7fc2a39c775")'
+          done
+  stage:
+    needs: validate
+    permissions:
+      actions: write
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Stage immutable packages from the approved main revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GITHUB_REPOSITORY/git/ref/heads/main --jq .object.sha)" = "$SOURCE"
+          gh workflow run native-release.yml --repo "$GITHUB_REPOSITORY" --ref main -f stage_unsigned=true
+  preview:
+    needs: validate
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [cloud, local]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      BM_EDITION: ${{ matrix.edition }}
+      BM_ANDROID_PREVIEW: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "$SOURCE"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Build and inspect the isolated Android ARM64 preview
+        run: |
+          sdkmanager "platforms;android-35" "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018"
+          pip install aqtinstall==3.3.0 ninja
+          aqt install-qt linux desktop 6.10.3 linux_gcc_64 -O "$RUNNER_TEMP/Qt"
+          aqt install-qt linux android 6.10.3 android_arm64_v8a -O "$RUNNER_TEMP/Qt" -m qtmultimedia
+          git clone https://github.com/KDAB/android_openssl.git "$RUNNER_TEMP/openssl"
+          git -C "$RUNNER_TEMP/openssl" checkout b71f1470962019bd89534a2919f5925f93bc5779
+          "$RUNNER_TEMP/Qt/6.10.3/android_arm64_v8a/bin/qt-cmake" -S native -B build -GNinja \
+            -DCMAKE_BUILD_TYPE=Release -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 \
+            -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON -DQT_HOST_PATH="$RUNNER_TEMP/Qt/6.10.3/gcc_64" \
+            -DANDROID_OPENSSL="$RUNNER_TEMP/openssl" -DBM_RELEASE_VERSION="$VERSION" -DBM_EDITION="$BM_EDITION"
+          cmake --build build --parallel 3 --target apk
+          cd build/android-build
+          ./gradlew assembleRelease
+          mkdir -p ../../out
+          cp build/outputs/apk/release/*-unsigned.apk ../../out/Lenlu-BM-arm64-unsigned.apk
+          for file in ../../out/*; do unzip -tq "$file"; done
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging ../../out/Lenlu-BM-arm64-unsigned.apk > "$RUNNER_TEMP/badging"
+          package=me.lenlu.bm.$BM_EDITION.preview
+          grep -F "package: name='$package' versionCode='${VERSION//./}' versionName='$VERSION'" "$RUNNER_TEMP/badging"
+          grep -F "android.permission.CAMERA" "$RUNNER_TEMP/badging"
+          grep -F "uses-feature-not-required: name='android.hardware.camera'" "$RUNNER_TEMP/badging"
+          grep -F "native-code: 'arm64-v8a'" "$RUNNER_TEMP/badging"
+          python3 ../../native/check-android.py ../../out/Lenlu-BM-arm64-unsigned.apk
+          if [[ "$BM_LOCAL_STAGE" == 0 && "$BM_PUBLISH" == 0 ]]; then
+            apk=../../out/Lenlu-BM-arm64-unsigned.apk
+            verifier="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+            test -x "$verifier"
+            if "$verifier" verify "$apk"; then echo 'Unexpected signed APK'; exit 1; fi
+            python3 ../../native/inspect-app.py "$apk" "$VERSION"
+          fi
+      - name: Record exact input hashes
+        run: |
+          cd out
+          sha256sum Lenlu-BM-arm64-unsigned.apk > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-input-${{ matrix.edition }}
+          path: out/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+  sign:
+    needs: preview
+    if: github.actor == 'lenluarun' && github.ref == 'refs/heads/release/prepare-bm-1.0.9'
+    permissions:
+      actions: read
+      contents: read
+    environment: bm-android-preview
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CERT: '100014f2a2229826fa2ccb34971c19b9750d44d13a8445b0205aa525dbd0a403'
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: preview-input-*
+          path: inputs
+      - name: Verify preview inputs before signing
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          test -x "$tools/apksigner"
+          for ed in cloud local; do
+            dir="inputs/preview-input-$ed"
+            (cd "$dir"; sha256sum --check --strict SHA256SUMS)
+            "$tools/aapt" dump badging "$dir/Lenlu-BM-arm64-unsigned.apk" > "$RUNNER_TEMP/$ed.txt"
+            grep -F "package: name='me.lenlu.bm.$ed.preview' versionCode='109' versionName='1.0.9'" "$RUNNER_TEMP/$ed.txt"
+            "$tools/zipalign" -P 16 -f 4 "$dir/Lenlu-BM-arm64-unsigned.apk" "$RUNNER_TEMP/$ed.apk"
+          done
+      - name: Sign only the two preview identities with the existing preview certificate
+        env:
+          BM_PREVIEW_KEYSTORE: ${{ secrets.BM_PREVIEW_KEYSTORE }}
+          BM_PREVIEW_PASSWORD: ${{ secrets.BM_PREVIEW_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${BM_PREVIEW_KEYSTORE:?Missing preview keystore}" "${BM_PREVIEW_PASSWORD:?Missing preview password}"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          key=$(mktemp "$RUNNER_TEMP/bm-sign.XXXXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$BM_PREVIEW_KEYSTORE" | tr -d '\r\n' | base64 --decode > "$key"
+          unset BM_PREVIEW_KEYSTORE
+          export BM_PREVIEW_PASSWORD="${BM_PREVIEW_PASSWORD%$'\r'}"
+          digest=$(keytool -exportcert -alias bm-preview -keystore "$key" -storepass:env BM_PREVIEW_PASSWORD | sha256sum | cut -d' ' -f1)
+          test "$digest" = "$CERT"
+          mkdir signed
+          for ed in cloud local; do
+            out="signed/Lenlu-BM-${ed^}-1.0.9-Android-arm64-Preview.apk"
+            "$tools/apksigner" sign --ks "$key" --ks-key-alias bm-preview --ks-pass env:BM_PREVIEW_PASSWORD --key-pass env:BM_PREVIEW_PASSWORD --v4-signing-enabled false --out "$out" "$RUNNER_TEMP/$ed.apk"
+          done
+      - name: Verify both APKs and the upgrade certificate
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          for ed in cloud local; do
+            file="signed/Lenlu-BM-${ed^}-1.0.9-Android-arm64-Preview.apk"
+            "$tools/apksigner" verify --verbose --print-certs "$file" > verify.txt
+            grep -Fx "Signer #1 certificate SHA-256 digest: $CERT" verify.txt
+            grep -E 'Verified using v2 scheme .*: true' verify.txt
+            grep -E 'Verified using v3 scheme .*: true' verify.txt
+            "$tools/zipalign" -c -P 16 4 "$file"
+            "$tools/aapt" dump badging "$file" > badging.txt
+            grep -F "package: name='me.lenlu.bm.$ed.preview' versionCode='109' versionName='1.0.9'" badging.txt
+            grep -F "native-code: 'arm64-v8a'" badging.txt
+            sha256sum "$file"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-previews-1.0.9
+          path: signed/*.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
