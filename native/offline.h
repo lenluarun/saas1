@@ -30,8 +30,22 @@
         packingRequest=saved;
         return true;
     }
+    // An acknowledgement survives ordinary refreshes, including sync() clearing
+    // rejected operations. Retry only the local delete for the rest of this login.
+    QSet<QString> syncedEdits;
+#ifdef BM_INTEGRATION_TEST
+    QString lockedEdit;
+#endif
+    bool removeSyncedEdit(const QString &name){
+#ifdef BM_INTEGRATION_TEST
+        if(name==lockedEdit)return false;
+#endif
+        return outbox().remove(name);
+    }
     QStringList pendingEdits() const {
-        return outbox().entryList({"edit-*.bm"},QDir::Files|QDir::NoSymLinks,QDir::Name);
+        auto files=outbox().entryList({"edit-*.bm"},QDir::Files|QDir::NoSymLinks,QDir::Name);
+        files.removeIf([this](const QString &file){return syncedEdits.contains(file);});
+        return files;
     }
     bool adjustBins(Arr &lots,Obj input) {
         auto from=text(input,"from").trimmed().toUpper(),to=text(input,"location").trimmed().toUpper();
@@ -76,8 +90,17 @@
         auto queued=[=]{feedback="Saved on device · Pending sync · "+text(request,"id").left(8);showPage(page);};
         if(disconnected){queued();return;}
         api(path,path=="/studio/bills"?request["input"].toObject():request,[=](QJsonValue result){
-            if(!outbox().remove(name))rejected.insert(name);
+            const bool removed=removeSyncedEdit(name);
+            if(!removed){
+                syncedEdits.insert(name);
+                if(replay){
+                    notice("Synced. Unable to remove the local copy. Cleanup will retry automatically.");
+                    replayPending();
+                    return;
+                }
+            }
             feedback=title+" "+result["reference"].toString();
+            if(!removed)feedback+=" · Local cleanup pending.";
             if(!replay&&path=="/studio/bills")showPage(page);
             else if(replay)sync();else refreshAfterWrite();
         },replay,[=](int status,QString error){

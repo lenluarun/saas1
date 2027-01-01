@@ -80,6 +80,11 @@ int main(int argc, char **argv) {
     app.setApplicationName("Lenlu BM Local Test");
 #endif
 #ifdef BM_INTEGRATION_TEST
+#ifdef BM_POST_LOGIN_TEST
+    QTemporaryDir scratch;
+    if(!scratch.isValid()||!QDir::setCurrent(scratch.path()))return 2;
+    qputenv("BM_TEST_SAVE_SESSION","1");
+#endif
     app.setApplicationName(BM_APP_NAME " UI test");
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,QDir::currentPath());

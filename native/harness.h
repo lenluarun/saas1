@@ -92,6 +92,12 @@
                 if(e->accessibleName()==name){e->setText(value);return true;}
             return false;
         };
+#ifdef BM_POST_LOGIN_TEST
+        {
+#include "postLoginHarness.h"
+            return;
+        }
+#endif
         if(qEnvironmentVariableIsSet("BM_TEST_EDITION")){
 #include "editionHarness.h"
             return;

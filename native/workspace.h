@@ -254,7 +254,7 @@ class Workspace final : public QWidget {
         if(!preserveGrant)saveSession({});
         rememberDevice=false;restoring=false;savedLogin={};sessionEnd={};offlineEnd={};
         forgetKey();passLists.clear();gateEvent.clear();gateName.clear();gateConflicts.clear();
-        disconnected=false; rejected.clear(); refresh.stop(); deadline.stop();
+        disconnected=false; rejected.clear(); syncedEdits.clear(); refresh.stop(); deadline.stop();
         lastCheck.invalidate();accessEnd={};lastManifest={};checkedSetup=false; unmount();
         net.setCookieJar(new QNetworkCookieJar(&net));
         account={}; packages={}; readyPackages={}; data={}; cart={}; packingRequest={}; page.clear(); profile.clear();
@@ -712,6 +712,7 @@ class Workspace final : public QWidget {
                 forgetHistory();
                 passLists.clear();gateEvent.clear();gateName.clear();gateConflicts.clear();
             }
+            syncedEdits.removeIf([this](const QString &file){return removeSyncedEdit(file);});
             bool recovered=disconnected;
             disconnected=false;
             // Local setup and branding may differ from the directory. Compare
