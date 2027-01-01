@@ -1,0 +1,85 @@
+name: BM post-login verification
+on:
+  push:
+    branches: [test/bm-replay-guard]
+    paths: ['native/**', 'tests/post-login.mjs', '.github/workflows/bm-postlogin.yml']
+permissions:
+  contents: read
+jobs:
+  login:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(contains(github.event.head_commit.message, '[windows-only]') && '["windows-2022"]' || contains(github.event.head_commit.message, '[android-only]') && '["ubuntu-24.04"]' || '["windows-2022","ubuntu-24.04"]') }}
+        edition: [cloud, local]
+    concurrency:
+      group: bm-post-login-${{ matrix.os }}-${{ matrix.edition }}
+      cancel-in-progress: true
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.os == 'windows-2022' && 'Windows' || 'Android emulator' }} ${{ matrix.edition }}
+    timeout-minutes: 30
+    env:
+      BM_EDITION: ${{ matrix.edition }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install aqtinstall==3.3.0 ninja
+      - name: Run the Windows UI with a synthetic workspace
+        if: runner.os == 'Windows'
+        run: |
+          aqt install-qt windows desktop 6.8.3 win64_mingw -O C:/Qt -m qtmultimedia
+          aqt install-tool windows desktop tools_mingw1310 qt.tools.win64_mingw1310 -O C:/Qt
+          $env:PATH="C:\Qt\Tools\mingw1310_64\bin;C:\Qt\6.8.3\mingw_64\bin;$env:PATH"
+          cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DCMAKE_C_COMPILER=gcc -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64 "-DBM_RELEASE_VERSION=1.0.9" "-DBM_EDITION=$env:BM_EDITION" -DBM_INTEGRATION_TEST=ON -DBM_POST_LOGIN_TEST=ON
+          if ($LASTEXITCODE) {throw 'Configuration failed'}
+          cmake --build build --parallel 3
+          if ($LASTEXITCODE) {throw 'Build failed'}
+          $env:QT_FORCE_STDERR_LOGGING='1'
+          $env:QT_LOGGING_TO_CONSOLE='1'
+          node tests/post-login.mjs $env:BM_EDITION build/LenluBM.exe
+      - uses: actions/setup-java@v5
+        if: runner.os == 'Linux'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        if: runner.os == 'Linux'
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Build the isolated Android test APK
+        if: runner.os == 'Linux'
+        run: |
+          sdkmanager "platforms;android-35" "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018"
+          aqt install-qt linux desktop 6.10.3 linux_gcc_64 -O "$RUNNER_TEMP/Qt"
+          aqt install-qt linux android 6.10.3 android_x86_64 -O "$RUNNER_TEMP/Qt" -m qtmultimedia
+          git clone https://github.com/KDAB/android_openssl.git "$RUNNER_TEMP/openssl"
+          git -C "$RUNNER_TEMP/openssl" checkout b71f1470962019bd89534a2919f5925f93bc5779
+          "$RUNNER_TEMP/Qt/6.10.3/android_x86_64/bin/qt-cmake" -S native -B build -GNinja \
+            -DCMAKE_BUILD_TYPE=Debug -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-28 \
+            -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON -DQT_HOST_PATH="$RUNNER_TEMP/Qt/6.10.3/gcc_64" \
+            -DANDROID_OPENSSL="$RUNNER_TEMP/openssl" -DBM_RELEASE_VERSION=1.0.9 -DBM_EDITION="$BM_EDITION" \
+            -DBM_INTEGRATION_TEST=ON -DBM_POST_LOGIN_TEST=ON
+          cmake --build build --parallel 3 --target apk
+          cp build/android-build/build/outputs/apk/debug/*.apk post-login.apk
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run Android UI on API 35
+        if: runner.os == 'Linux'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: node tests/post-login.mjs ${{ matrix.edition }} post-login.apk
