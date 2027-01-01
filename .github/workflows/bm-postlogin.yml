@@ -37,7 +37,7 @@ jobs:
           aqt install-qt windows desktop 6.8.3 win64_mingw -O C:/Qt -m qtmultimedia
           aqt install-tool windows desktop tools_mingw1310 qt.tools.win64_mingw1310 -O C:/Qt
           $env:PATH="C:\Qt\Tools\mingw1310_64\bin;C:\Qt\6.8.3\mingw_64\bin;$env:PATH"
-          cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DCMAKE_C_COMPILER=gcc -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64 "-DBM_RELEASE_VERSION=1.0.8" "-DBM_EDITION=$env:BM_EDITION" -DBM_INTEGRATION_TEST=ON -DBM_POST_LOGIN_TEST=ON
+          cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DCMAKE_C_COMPILER=gcc -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64 "-DBM_RELEASE_VERSION=1.0.9" "-DBM_EDITION=$env:BM_EDITION" -DBM_INTEGRATION_TEST=ON -DBM_POST_LOGIN_TEST=ON
           if ($LASTEXITCODE) {throw 'Configuration failed'}
           cmake --build build --parallel 3
           if ($LASTEXITCODE) {throw 'Build failed'}
@@ -67,7 +67,7 @@ jobs:
           "$RUNNER_TEMP/Qt/6.10.3/android_x86_64/bin/qt-cmake" -S native -B build -GNinja \
             -DCMAKE_BUILD_TYPE=Debug -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-28 \
             -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON -DQT_HOST_PATH="$RUNNER_TEMP/Qt/6.10.3/gcc_64" \
-            -DANDROID_OPENSSL="$RUNNER_TEMP/openssl" -DBM_RELEASE_VERSION=1.0.8 -DBM_EDITION="$BM_EDITION" \
+            -DANDROID_OPENSSL="$RUNNER_TEMP/openssl" -DBM_RELEASE_VERSION=1.0.9 -DBM_EDITION="$BM_EDITION" \
             -DBM_INTEGRATION_TEST=ON -DBM_POST_LOGIN_TEST=ON
           cmake --build build --parallel 3 --target apk
           cp build/android-build/build/outputs/apk/debug/*.apk post-login.apk

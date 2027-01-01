@@ -138,8 +138,9 @@
         auto *bill=new QWidget;stack->addWidget(bill);
         auto *billBox=new QVBoxLayout(bill);billBox->setContentsMargins(0,0,0,0);
         auto *bar=row(billBox);
+        const int compactHeight=596;
         auto fit=[=](bool expanded){
-            int h=qMin(expanded?820:518,int(height()*.88));
+            int h=qMin(expanded?820:compactHeight,int(height()*.88));
             if(dlg->height()==h)return;
             dlg->resize(dlg->width(),h);
             if(dlg->isVisible())dlg->move(mapToGlobal(QPoint((width()-dlg->width())/2,(height()-h)/2)));
@@ -164,6 +165,24 @@
         label(box,"Payment method");auto *a=method("Payment method",0);a->setEnabled(!cashOnly);
         auto *cashLabel=label(box,"Cash received (optional)");
         auto *cash=new QLineEdit;cash->setAccessibleName(cashLabel->text());cash->setPlaceholderText(rupees(total));box->addWidget(cash);
+        // Suggestions only fill the received amount. They never complete a sale.
+        auto *tender=new QWidget;box->addWidget(tender);
+        auto *shortcuts=new QHBoxLayout(tender);
+        shortcuts->setContentsMargins(0,0,0,0);shortcuts->setSpacing(6);
+        auto offer=[=](QString title,qint64 value){
+            auto *pick=button(shortcuts,title,[=]{cash->setText(rupees(value));cash->selectAll();});
+            pick->setAccessibleName("Cash received · "+title);
+            pick->setStyleSheet("padding:5px 6px;font-size:12px");
+            pick->setAutoDefault(false);
+        };
+        offer("Exact",total);
+        qint64 previous=total;
+        for(int step:{1000,5000,10000,50000,100000}){
+            const qint64 next=(total/step+1)*step;
+            if(next<=previous||next>2147483647||shortcuts->count()>=3)continue;
+            offer("₹"+QString::number(next/100),next);
+            previous=next;
+        }
         auto *change=label(box,"");change->setStyleSheet("font-weight:700");
         auto tick=[=](QString title){
             auto *c=new QCheckBox(title);c->setAccessibleName(title);box->addWidget(c);return c;
@@ -208,9 +227,11 @@
         auto redraw=[=]{
             const bool two=split->isChecked(),singleCash=!two&&a->currentText()=="Cash";
             cash->setVisible(singleCash);cashLabel->setVisible(singleCash);
+            tender->setVisible(singleCash);
             change->setVisible(singleCash&&!cash->text().isEmpty());
             auto received=paiseValue(cash);
-            change->setText(received<0?"Enter a valid cash amount.":QString(received<total?"Still due":"Change due")+" · "+money(std::abs(received-total)));
+            change->setText(received<0?"Enter a valid cash amount.":received==total?"Exact cash · No change":
+                QString(received<total?"Still due":"Change due")+" · "+money(std::abs(received-total)));
             firstLabel->setVisible(two);first->setVisible(two);remaining->setVisible(two);b->setVisible(two);
             remaining->setText("Remaining "+money(total-qMax(0.,paiseValue(first))));
             refLabel->setText(a->currentText()+" reference");ref->setAccessibleName(refLabel->text());
@@ -300,6 +321,6 @@
         });
         redraw();
         for(auto *b:dlg->findChildren<QPushButton*>())b->setAutoDefault(false);
-        dlg->resize(qMin(495,width()-24),qMin(518,int(height()*.88)));
+        dlg->resize(qMin(495,width()-24),qMin(compactHeight,int(height()*.88)));
         dlg->open();
     }

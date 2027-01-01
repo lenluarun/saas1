@@ -24,6 +24,7 @@
                 if(phase==2){resumeLogin();stage=8;break;}
                 if(phase==3&&!check(loadSession().isEmpty()))return;
                 grab().save("login.png");
+                if(!check(click("First sign-in")&&click("First sign-in")&&click("Show password")&&click("Hide password")))return;
                 entry("Email","owner@example.invalid");
                 entry("Password",qEnvironmentVariable("BM_TEST_PASSWORD"));
                 for(auto *c:scroll->widget()->findChildren<QCheckBox*>())c->setChecked(true);
@@ -33,6 +34,9 @@
                 if(!check(profile.isEmpty()&&message->text().contains(local?"temporarily unavailable":"Cloud storage is unavailable")&&
                           message->text().contains("credentials were not sent")))return;
                 qInfo()<<"Verified readiness failure, no credential submission and manual retry";
+                stage=184;check(click("Check connection"));break;
+            case 184:
+                if(!check(profile.isEmpty()&&message->text().contains("No password sent.")))return;
                 stage=1;check(click("Accept and continue")||click("Sign in"));break;
             case 1:
                 if(!check(!profile.isEmpty()&&str("storage")==BM_EDITION))return;
@@ -91,6 +95,29 @@
                 stage=105;break;
             case 105:
                 grab().save("overview.png");
+                if(!local){
+                    if(!check(click("Add staff")&&click("Invite by link or QR")&&entry("Staff email","invite-test@example.invalid")))return;
+                    if(!check(click("Create staff link")&&!waiting&&message->text().contains("role")))return;
+                    auto *roles=scroll->widget()->findChild<QComboBox*>();
+                    if(!check(roles&&roles->findData("cashier")>=0))return;
+                    roles->setCurrentIndex(roles->findData("cashier"));
+                    stage=181;
+                    check(click("Create staff link"));break;
+                }
+                if(!check(!click("Invite by link or QR")))return;
+                stage=182;break;
+            case 181:{
+                if(!check(click("Show invitation QR")))return;
+                auto *link=scroll->widget()->findChild<QLineEdit*>();
+                QString scanned;
+                for(auto *image:scroll->widget()->findChildren<QLabel*>())
+                    if(image->accessibleName()=="Invitation QR")scanned=decodeCode(image->pixmap().toImage());
+                if(!check(link&&link->isReadOnly()&&scanned==link->text()&&scanned.startsWith(origin+"/join/private?edition=cloud#")
+                    &&scanned.section('#',1).size()==48&&click("Hide invitation QR")&&click("Done")))return;
+                qInfo()<<"Verified owner invite, role selection and private QR";
+                break;
+            }
+            case 182:
                 showPage("inventory");
                 if(!check(click("Add product")&&entry("Product name","Unsaved draft")))return;
                 for(auto *field:scroll->widget()->findChildren<QLineEdit*>())
@@ -345,7 +372,8 @@
                 if(!check(primary->currentText()=="Cash"&&!split->isChecked()&&receiptQr->isChecked()&&sizes->currentText()=="80mm"))return;
                 cash->setText("10.00");
                 if(!check(click("Complete sale")&&paymentWindow&&paymentError->text().contains("cash")&&!waiting))return;
-                cash->setText("20");
+                if(!check(click("Cash received · Exact")&&cash->text()=="12.50"&&!waiting&&paymentWindow))return;
+                if(!check(click("Cash received · ₹20")&&cash->text()=="20.00"&&!waiting&&paymentWindow))return;
                 bool change=false;
                 for(auto *l:dlg->findChildren<QLabel*>())if(l->text().contains("Change due")&&l->text().contains("7.50"))change=true;
                 if(!check(change&&image->isHidden()&&click("Preview bill")&&!view->toPlainText().contains("Scan to pay")&&click("Back to payment")))return;
@@ -360,6 +388,7 @@
                 dlg->grab().save("take-payment.png");
                 const QString uri="upi://pay?pa=counter.test%40invalid&pn=Example%20%26%20Shop&cu=INR&am=";
                 primary->setCurrentText("UPI");
+                if(!check(!click("Cash received · Exact")))return;
                 if(!check(proof->isVisible()&&decodeCode(image->pixmap().toImage())==uri+"12.50"&&
                     click("Complete sale")&&paymentWindow&&paymentError->text().contains("Verify")&&!waiting))return;
                 proof->setChecked(true);split->click();first->setText("5.75");

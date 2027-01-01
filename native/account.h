@@ -30,8 +30,77 @@
         });
         finishForm(box,"Cancel");
     }
+    void staffInvitation(){
+        if(!owner()||str("storage")!="cloud"||disconnected){
+            notice("Sign in as the business owner and reconnect to invite staff.");return;
+        }
+        auto *box=reset(true);
+        label(box,"Invite staff","brand");
+        label(box,"Your teammate sets their own BM password. The link works once for the email below and expires in 24 hours.","muted");
+        auto *email=field(box,"Staff email",{},"name@example.com");
+        email->setInputMethodHints(Qt::ImhEmailCharactersOnly);
+        label(box,"Role");
+        auto *role=new QComboBox;role->setAccessibleName("Staff role");box->addWidget(role);
+        if(screens().contains("sale")){
+            role->addItem("Cashier · Point of sale","cashier");
+            role->addItem("Floor staff · Stock","floor");
+        }
+        if(screens().contains("orders"))role->addItem("Packer · Orders","packer");
+        if(screens().contains("events"))role->addItem("Gate staff · Events","gate");
+        role->addItem("Manager · All workspaces","manager");
+        role->setCurrentIndex(-1);role->setPlaceholderText("Choose access");
+        auto *create=button(box,"Create staff link",[=]{
+            const auto address=email->text().trimmed().toLower();
+            if(!QRegularExpression(R"(^[^\s@]+@[^\s@]+\.[^\s@]+$)").match(address).hasMatch()){
+                notice("Enter a valid staff email.");email->setFocus();return;
+            }
+            if(role->currentIndex()<0){notice("Choose a staff role.");role->setFocus();return;}
+            if(!owner()||str("storage")!="cloud"||disconnected||!checkDeadline()){
+                notice("Check your owner access and reconnect first.");return;
+            }
+            const auto access=role->currentText();
+            api("/team/invite",{{"email",address},{"role",role->currentData().toString()}},[=](QJsonValue result){
+                const auto token=result["token"].toString();
+                if(!QRegularExpression("^[0-9a-f]{48}$").match(token).hasMatch()){
+                    notice("The invitation could not be verified. Try again.");return;
+                }
+                const auto url=origin+"/join/private?edition=cloud#"+token;
+                auto *done=reset(true);
+                label(done,"Invitation ready","brand");
+                label(done,address+"\n"+access);
+                label(done,"Share privately. Your teammate opens the link or scans the code, sets a password, then signs in to Lenlu BM Cloud. No email was sent.","muted");
+                auto *link=field(done,"One-time link · 24 hours",url);
+                link->setReadOnly(true);link->setCursorPosition(0);
+                button(done,"Copy invitation link",[=]{
+                    QApplication::clipboard()->setText(url);
+                    if(QApplication::clipboard()->text()==url)notice("Invitation link copied.");
+                    else {link->selectAll();notice("Copy the selected link manually.");}
+                },"primary");
+                auto *reveal=button(done,"Show invitation QR",[]{});reveal->setCheckable(true);
+                auto *qr=label(done,"");qr->setAccessibleName("Invitation QR");
+                qr->setAlignment(Qt::AlignCenter);qr->hide();
+                connect(reveal,&QPushButton::toggled,qr,[=](bool show){
+                    if(show){
+                        auto image=codeImage(url,204);
+                        if(image.isNull()){reveal->setChecked(false);notice("Use the invitation link instead.");return;}
+                        qr->setPixmap(QPixmap::fromImage(image));
+                    }else qr->clear();
+                    reveal->setText(show?"Hide invitation QR":"Show invitation QR");qr->setVisible(show);
+                });
+                button(done,"Invite another person",[this]{notice({});staffInvitation();},"flat");
+                notice({});finishForm(done,"Done");
+            });
+        },"primary");
+        connect(email,&QLineEdit::returnPressed,role,[=]{role->setFocus();});
+        create->setEnabled(role->count()>0);
+        finishForm(box,"Cancel");
+    }
     void staffForm(){
         auto *box=reset(true);label(box,"Add staff","brand");
+        if(owner()&&str("storage")=="cloud"){
+            button(box,"Invite by link or QR",[this]{staffInvitation();},"primary");
+            label(box,"Let staff choose their password, or create an account below with a temporary password.","muted");
+        }
         auto *name=field(box,"Name"),*email=field(box,"Email");
         auto *pw=secretField(box,"Temporary password · 12+ characters");
         auto *role=new QComboBox;label(box,"Role");box->addWidget(role);
@@ -43,7 +112,12 @@
         else department->addItem(scope);
         auto key=uuid();
         button(box,"Add staff",[=]{
-            Obj input{{"name",name->text()},{"email",email->text().trimmed()},{"password",pw->text()},
+            if(name->text().trimmed().isEmpty()){notice("Enter the staff member’s name.");name->setFocus();return;}
+            if(!QRegularExpression(R"(^[^\s@]+@[^\s@]+\.[^\s@]+$)").match(email->text().trimmed()).hasMatch()){
+                notice("Enter a valid staff email.");email->setFocus();return;
+            }
+            if(pw->text().size()<12){notice("Use at least 12 characters for the temporary password.");pw->setFocus();return;}
+            Obj input{{"name",name->text().trimmed()},{"email",email->text().trimmed()},{"password",pw->text()},
                 {"role",role->currentText()},{"department",department->currentText()}};
             pw->clear();action("staff",input,key,"Staff account created.");
         },"primary");
