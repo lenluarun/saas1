@@ -2,19 +2,19 @@ name: BM post-login verification
 on:
   push:
     branches: [test/bm-replay-guard]
-    paths: ['native/**', 'tests/post-login.mjs', 'tests/post-login-run.txt']
+    paths: ['native/**', 'tests/post-login.mjs', '.github/workflows/bm-postlogin.yml']
 permissions:
   contents: read
-concurrency:
-  group: bm-post-login-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   login:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, ubuntu-24.04]
+        os: ${{ fromJSON(contains(github.event.head_commit.message, '[windows-only]') && '["windows-2022"]' || contains(github.event.head_commit.message, '[android-only]') && '["ubuntu-24.04"]' || '["windows-2022","ubuntu-24.04"]') }}
         edition: [cloud, local]
+    concurrency:
+      group: bm-post-login-${{ matrix.os }}-${{ matrix.edition }}
+      cancel-in-progress: true
     runs-on: ${{ matrix.os }}
     name: ${{ matrix.os == 'windows-2022' && 'Windows' || 'Android emulator' }} ${{ matrix.edition }}
     timeout-minutes: 30
@@ -37,10 +37,12 @@ jobs:
           aqt install-qt windows desktop 6.8.3 win64_mingw -O C:/Qt -m qtmultimedia
           aqt install-tool windows desktop tools_mingw1310 qt.tools.win64_mingw1310 -O C:/Qt
           $env:PATH="C:\Qt\Tools\mingw1310_64\bin;C:\Qt\6.8.3\mingw_64\bin;$env:PATH"
-          cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DCMAKE_C_COMPILER=gcc -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64 -DBM_RELEASE_VERSION=1.0.8 "-DBM_EDITION=$env:BM_EDITION" -DBM_INTEGRATION_TEST=ON -DBM_POST_LOGIN_TEST=ON
+          cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DCMAKE_C_COMPILER=gcc -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64 "-DBM_RELEASE_VERSION=1.0.8" "-DBM_EDITION=$env:BM_EDITION" -DBM_INTEGRATION_TEST=ON -DBM_POST_LOGIN_TEST=ON
           if ($LASTEXITCODE) {throw 'Configuration failed'}
           cmake --build build --parallel 3
           if ($LASTEXITCODE) {throw 'Build failed'}
+          $env:QT_FORCE_STDERR_LOGGING='1'
+          $env:QT_LOGGING_TO_CONSOLE='1'
           node tests/post-login.mjs $env:BM_EDITION build/LenluBM.exe
       - uses: actions/setup-java@v5
         if: runner.os == 'Linux'
