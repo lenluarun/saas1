@@ -33,8 +33,8 @@ export async function nativeDirectoryBlocked(res: import("express").Response) {
   });
 }
 
-// A website account, platform admin or disabled record cannot sign into BM.
-// Keep expired owners eligible to request renewal after authentication.
+// Readiness checks directory health. A suspended business still has a working
+// directory. Login checks access after authentication, even for a single tenant.
 export async function nativeStaffAvailable() {
   if (!connection().control) return false;
   const match = await database().collection("staff").aggregate([
@@ -42,7 +42,7 @@ export async function nativeStaffAvailable() {
       email:{$type:"string"},password:{$type:"string",$ne:""}}},
     {$project:{tenant_id:1}},
     {$lookup:{from:"tenants",localField:"tenant_id",foreignField:"id",
-      pipeline:[{$match:{status:"active"}},{$project:{_id:1}}],as:"business"}},
+      pipeline:[{$match:{status:{$in:["active","suspended"]}}},{$project:{_id:1}}],as:"business"}},
     {$match:{"business.0":{$exists:true}}},
     {$limit:1},
     {$project:{_id:1}}
