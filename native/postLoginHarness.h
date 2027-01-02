@@ -44,12 +44,15 @@
                     if(field->accessibleName()=="Business name")draft=field;
                 if(!check(!draft.isNull()))return;
                 draft->setText("Unsaved draft");
+                idle.start();
                 watch->armed=true;
                 sync(true);
                 break;
             case 2:
                 if(!check(!watch->flashed&&draft&&draft->isVisible()&&draft->text()=="Unsaved draft"&&
                           page=="setup"&&scroll->isEnabled()))return;
+                if(!check(refresh.isActive()&&!message->text().contains("Connecting")))return;
+                if(idle.elapsed()<130000){--stage;break;}
                 watch->armed=false;
                 check(click("Set up later"));
                 break;
@@ -98,7 +101,7 @@
                 if(!check(!watch->flashed&&dashboard&&dashboard==scroll->widget()&&page=="home"&&
                           scroll->isEnabled()&&!message->text().contains("Connecting")&&refresh.isActive()&&
                           sessionEnd>QDateTime::currentDateTimeUtc().addSecs(90)))return;
-                if(idle.elapsed()<66000){--stage;break;}
+                if(idle.elapsed()<130000){--stage;break;}
                 watch->armed=false;
                 qInfo()<<"BM_LOGIN_STABLE"<<BM_EDITION<<idle.elapsed();
                 check(click("Sign out"));
@@ -125,5 +128,5 @@
                 break;
             }
         });
-        QTimer::singleShot(140000,this,[]{qWarning()<<"BM_LOGIN_TIMEOUT";QCoreApplication::exit(2);});
+        QTimer::singleShot(350000,this,[]{qWarning()<<"BM_LOGIN_TIMEOUT";QCoreApplication::exit(2);});
         timer->start(250);
