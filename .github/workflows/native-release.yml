@@ -129,6 +129,18 @@ jobs:
           ./native/installer/package-desktop.ps1 -SaveRuntime staged
           ./native/installer/check-windows-signing.ps1 -Version $env:VERSION
           ./native/installer/verify-windows.ps1 -Version $env:VERSION
+      - name: Test Windows owner and cashier sign-in and UPI checkout on loopback
+        run: |
+          $env:PATH="C:\Qt\Tools\mingw1310_64\bin;C:\Qt\6.8.3\mingw_64\bin;$env:PATH"
+          npm ci
+          if ($LASTEXITCODE) {throw 'Test dependencies failed'}
+          npm install --no-save --ignore-scripts --prefix "$env:RUNNER_TEMP/bm-fixture" mongodb-memory-server-core@10.2.0
+          if ($LASTEXITCODE) {throw 'Test database dependencies failed'}
+          cmake -S native -B ui-test -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DCMAKE_C_COMPILER=gcc -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64 "-DBM_RELEASE_VERSION=$env:VERSION" "-DBM_EDITION=$env:BM_EDITION" -DBM_INTEGRATION_TEST=ON
+          if ($LASTEXITCODE) {throw 'Test configuration failed'}
+          cmake --build ui-test --parallel 3
+          if ($LASTEXITCODE) {throw 'Test build failed'}
+          node --import tsx tests/windows-edition.mjs "$env:RUNNER_TEMP/bm-fixture" "$env:BM_EDITION" ui-test/LenluBM.exe
       - name: Calculate package digests on the build host
         env:
           BM_STAGE_UNSIGNED: ${{ needs.version.outputs.stage == 'true' }}

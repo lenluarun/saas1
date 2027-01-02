@@ -61,7 +61,12 @@ try{
   const cwd=mkdtempSync(resolve(".data/edition-"+mode+"-"));
   const wrappingKey=randomBytes(32).toString("hex");
   console.log("Testing",mode,cwd);
-  for(const phase of [1,2,3,4]){
+  const staffPassword=await hashPassword(password);
+  for(const phase of [1,2,3,4,5]){
+    if(phase===5)await withControl(()=>transaction(null,q=>q.insert("staff",{
+      tenant_id:"shop",id:"cashier",name:"Test cashier",role:"cashier",
+      email:"staff@example.invalid",password:staffPassword
+    })));
     if(phase===3&&mode==="local"){
       const update=await db.collection("tenants").updateOne({id:"shop"},
         {$set:{plan:"Enterprise",status:"active",expires:null,features:{retail:true,commerce:true,events:true}}});
@@ -86,6 +91,13 @@ try{
     if(phase===3)assert.equal(await db.collection("sessions").countDocuments({}),0);
     if(phase===4)assert.equal(routes.slice(first).filter(p=>p==="/api/native/manifest").length,1);
     assert.equal(logins,phase>=3?phase-1:1);
+    const member=await db.collection("staff").findOne({id:phase===5?"cashier":"owner"});
+    assert.ok(member?.last_login instanceof Date);
+    if(process.platform==="win32"){
+      assert.equal(member.last_login_app.platform,"Windows");
+      assert.equal(member.last_login_app.edition,mode);
+      assert.match(member.last_login_app.version,/^\d+\.\d+\.\d+$/);
+    }else assert.equal(member.last_login_app,null);
     const outbox=resolve(cwd,"outbox");
     const records=readdirSync(outbox,{recursive:true}).map(String).filter(f=>f.endsWith(".bm"));
     const devices=records.filter(f=>/(^|[\\/])device-/.test(f));
@@ -104,7 +116,7 @@ try{
     }
     if(phase===2)for(const f of vaults)unlinkSync(resolve(outbox,f));
   }
-  assert.equal(routes.filter(path=>path==="/api/login").length,3);
+  assert.equal(routes.filter(path=>path==="/api/login").length,4);
   assert.equal(routes.filter(path=>path==="/api/native/resume").length,2);
   assert.equal(await cloud.collection("workspaces").countDocuments({}),mode==="local"?0:1);
   const sample=JSON.parse(readFileSync(resolve(cwd,"test-sheet-request.json"),"utf8"));
@@ -112,7 +124,7 @@ try{
   assert.equal(sample.kind,"Inventory");
   assert.equal(sample.rows[1][0],"Private sample");
   assert.ok(!JSON.stringify(sample).includes(password));
-  assert.equal(routes.filter(p=>p==="/api/native/quote").length,mode==="cloud"?1:0);
+  assert.equal(routes.filter(p=>p==="/api/native/quote").length,mode==="cloud"?2:0);
   assert.equal(routes.filter(p=>p==="/api/team/invite").length,mode==="cloud"?1:0);
   const invitation=await db.collection("invites").findOne({email:"invite-test@example.invalid"});
   if(mode==="cloud"){
@@ -122,7 +134,7 @@ try{
     assert.equal(invitation.token,undefined);
     assert.match(invitation.hash,/^[a-f0-9]{64}$/);
   }else assert.equal(invitation,null);
-  assert.equal(routes.filter(p=>p==="/api/action/sale").length,mode==="cloud"?1:0);
+  assert.equal(routes.filter(p=>p==="/api/action/sale").length,mode==="cloud"?2:0);
   const files=readdirSync(cwd);
   for(const kind of ["basic","detailed"]){
     const exports=files.filter(f=>f.startsWith("Lenlu-products-"+kind+"-")&&f.endsWith(".json"));

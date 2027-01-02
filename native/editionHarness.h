@@ -25,7 +25,7 @@
                 if(phase==3&&!check(loadSession().isEmpty()))return;
                 grab().save("login.png");
                 if(!check(click("First sign-in")&&click("First sign-in")&&click("Show password")&&click("Hide password")))return;
-                entry("Email","owner@example.invalid");
+                entry("Email",phase==5?"staff@example.invalid":"owner@example.invalid");
                 entry("Password",qEnvironmentVariable("BM_TEST_PASSWORD"));
                 for(auto *c:scroll->widget()->findChildren<QCheckBox*>())c->setChecked(true);
                 if(phase==1)stage=100;
@@ -40,6 +40,14 @@
                 stage=1;check(click("Accept and continue")||click("Sign in"));break;
             case 1:
                 if(!check(!profile.isEmpty()&&str("storage")==BM_EDITION))return;
+                if(phase==5){
+                    if(!check(!owner()&&str("role")=="cashier"&&screens().contains("sale")&&!screens().contains("team")))return;
+                    showPage("sale");
+                    if(!check(page=="sale"))return;
+                    qInfo()<<"Verified cashier sign-in, checkout access and restricted owner controls";
+                    stage=11;showPage("home");check(click("Sign out"));break;
+                }
+                if(!check(str("role")=="owner"))return;
                 if(phase==4){
                     // A real timer expiry must still clear access and the saved
                     // login. Move the simulated server's clock near the limit.
@@ -152,6 +160,8 @@
                 qInfo()<<"Verified background sign-in renewal with a draft open";
                 stage=3;break;
             case 104:
+                // Loaded runners can deliver the harness tick ahead of the expiry event.
+                if(!profile.isEmpty()&&accessClock.elapsed()<2000){stage=104;break;}
                 if(!check(profile.isEmpty()&&loadSession().isEmpty()&&!deadline.isActive()&&
                           !refresh.isActive()&&message->text().contains("Access ended")))return;
                 qInfo()<<"Verified access expiry without a new connection";
@@ -394,9 +404,10 @@
                 proof->setChecked(true);split->click();first->setText("5.75");
                 if(!check(!proof->isChecked()&&decodeCode(image->pixmap().toImage())==uri+"5.75"))return;
                 second->setCurrentText("UPI");
-                if(!check(image->isHidden()&&click("Complete sale")&&!waiting&&paymentWindow))return;
+                if(!check(image->isHidden()&&click("Complete sale")&&!waiting&&paymentWindow&&
+                          paymentError->isVisible()&&paymentError->text().contains("different method")))return;
                 primary->setCurrentText("Cash");first->setText("12.51");
-                if(!check(image->isHidden()))return;
+                if(!check(image->isHidden()&&click("Complete sale")&&paymentError->text().contains("first payment")))return;
                 first->setText("5.75");receiptQr->setChecked(false);
                 if(!check(decodeCode(image->pixmap().toImage())==uri+"6.75"&&!proof->isChecked()))return;
                 stage=163;break;
@@ -444,6 +455,49 @@
                 auto sale=data.value("sales")[0];
                 if(!check(sale["payments"].toArray().size()==2&&upiPortion(sale["payments"].toArray())==675))return;
                 qInfo()<<"Verified checkout, cash change, UPI split, QR amount, unpaid PDF and completed receipt";
+                showPage("sale");
+                if(!check(entry("Find product","0000910002")&&click("Add to cart")))return;
+                break;
+            }
+            case 19:{
+                auto tenant=data["tenant"].toObject(),brand=tenant["brand"].toObject();
+                brand.remove("upi");tenant["brand"]=brand;data["tenant"]=tenant;
+                takePayment(localQuote(cart,coupon));
+                if(!check(paymentWindow!=nullptr))return;
+                for(auto *m:paymentWindow->findChildren<QComboBox*>())if(m->accessibleName()=="Payment method")m->setCurrentText("UPI");
+                if(!check(click("Complete sale")&&paymentWindow&&paymentError->isVisible()&&
+                          paymentError->text().contains("Merchant UPI ID")&&!cart.isEmpty()&&!waiting))return;
+                closePayment();
+                brand["upi"]="counter.test@invalid";tenant["brand"]=brand;data["tenant"]=tenant;
+                if(!check(click("Checkout")))return;
+                break;
+            }
+            case 20:{
+                if(!check(paymentWindow!=nullptr))return;
+                for(auto *m:paymentWindow->findChildren<QComboBox*>())if(m->accessibleName()=="Payment method")m->setCurrentText("UPI");
+                paymentWindow->resize(365,540);
+                if(!check(click("Complete sale")&&paymentWindow&&paymentError->text().contains("Verify")&&!waiting))return;
+                break;
+            }
+            case 21:{
+                if(!check(paymentWindow!=nullptr))return;
+                auto *footer=paymentWindow->findChild<QWidget*>("paymentFooter");
+                auto *proof=footer?footer->findChild<QCheckBox*>():nullptr;
+                auto *finish=footer?footer->findChild<QPushButton*>():nullptr;
+                if(!check(proof&&finish&&finish->isEnabled()&&!proof->isChecked()&&
+                    !proof->visibleRegion().isEmpty()&&!finish->visibleRegion().isEmpty()&&
+                    !paymentError->visibleRegion().isEmpty()&&proof->text().contains("12.50")))return;
+                paymentWindow->grab().save("upi-unconfirmed.png");
+                proof->click();
+                waiting=polling=true;finish->click();waiting=polling=false;
+                if(!check(paymentWindow&&paymentError->isVisible()&&paymentError->text().contains("again")&&!cart.isEmpty()))return;
+                finish->click();break;
+            }
+            case 22:{
+                if(!check(!paymentWindow&&cart.isEmpty()&&paperHas("receiptPaper","12.50")))return;
+                auto payments=data.value("sales")[0]["payments"].toArray();
+                if(!check(payments.size()==1&&upiPortion(payments)==1250))return;
+                qInfo()<<"Verified full UPI sale, missing setup, visible confirmation and safe retry";
                 stage=11;showPage("home");check(click("Sign out"));break;
             }
             case 11:

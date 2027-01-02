@@ -201,7 +201,9 @@
         return {{"items",items},{"tax",tax},{"total",total},{"subtotal",subtotal},{"discount",discount}};
     }
     void submitSale(Obj input,QString id,Obj quoted,QString paper={}){
-        if(profile.isEmpty()||!screens().contains("sale"))return;
+        if(profile.isEmpty()||!screens().contains("sale")){
+            notice("Sale access is unavailable. Sign in again or check your role with the owner.");return;
+        }
 #ifdef BM_DEVICE_ONLY
         api("/action/sale",{{"id",id},{"input",input}},[=](QJsonValue result){
             clearSale();feedback="Sale saved on device. "+result["reference"].toString();

@@ -209,13 +209,29 @@
         auto *refLabel=label(more,"");auto *ref=new QLineEdit;ref->setMaxLength(80);more->addWidget(ref);
         auto *ref2Label=label(more,"");auto *ref2=new QLineEdit;ref2->setMaxLength(80);more->addWidget(ref2);
         auto *image=label(box,"");image->setAccessibleName("UPI payment QR");image->setAlignment(Qt::AlignCenter);image->setFixedHeight(182);
-        auto *payee=label(box,"");payee->setAlignment(Qt::AlignCenter);
         auto *openApp=button(box,"Pay in UPI app",[]{},"flat");
-        auto *verify=tick("I verified receipt");verify->setAccessibleName("Verify UPI receipt");
-        verify->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
         auto *terminal=label(box,"Record payment after collection on your terminal or wallet.","muted");
-        auto *error=label(box,"");error->setStyleSheet("color:#bd4323;font-weight:700");error->hide();paymentError=error;
-        auto *complete=button(box,"Complete sale",[]{},"primary");box->addStretch();
+        box->addStretch();
+        // Keep the collection check and the outcome of the click in sight, even
+        // when the QR, split fields or customer details fill the scroll area.
+        auto *footer=new QWidget(dlg);footer->setObjectName("paymentFooter");frame->addWidget(footer);
+        auto *actions=new QVBoxLayout(footer);actions->setContentsMargins(0,0,0,0);actions->setSpacing(8);
+        auto *payee=label(actions,"");payee->setAlignment(Qt::AlignCenter);
+        payee->setStyleSheet("font-weight:600");
+        auto *verify=new QCheckBox(footer);verify->setAccessibleName("Verify UPI receipt");
+        verify->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+        verify->setStyleSheet("QCheckBox{font-weight:700;padding:7px 2px} QCheckBox::indicator{width:20px;height:20px}");
+        actions->addWidget(verify);
+        auto *error=label(actions,"");error->setAccessibleName("Payment status");
+        error->setStyleSheet(dark()?"color:#ffb4a3;font-weight:700":"color:#9f301b;font-weight:700");
+        error->hide();paymentError=error;
+        auto *complete=new QPushButton("Complete sale  ·  "+money(total),footer);
+        complete->setAccessibleName("Complete sale");complete->setObjectName("primary");
+        complete->setMinimumHeight(44);complete->setCursor(Qt::PointingHandCursor);actions->addWidget(complete);
+        connect(stack,&QStackedWidget::currentChanged,footer,[=](int n){footer->setVisible(n==0);});
+        connect(verify,&QCheckBox::toggled,footer,[=](bool checked){
+            if(checked)error->hide();
+        });
         auto payments=[=]{
             Arr result;const bool two=split->isChecked();
             const qint64 part=two?qint64(paiseValue(first)):total;
@@ -245,14 +261,16 @@
             image->setVisible(ready);image->setPixmap(QPixmap::fromImage(pix));
             if(dlg->isVisible())fit(two||upi>0||extra->isChecked());
             if(ready&&!first->hasFocus())QTimer::singleShot(0,image,[=]{area->ensureWidgetVisible(image,0,15);});
-            payee->setVisible(upi>0);
+            payee->setVisible(ready);
             payee->setText(ready?tenant.value("brand")["upi"].toString()+" · "+money(upi):
-                link.isEmpty()?"Set the merchant UPI ID in workspace settings.":"Unable to generate the UPI QR.");
+                link.isEmpty()?"Set a valid Merchant UPI ID in Settings, then reopen checkout.":"Unable to generate the UPI QR. Reopen checkout.");
             openApp->setVisible(ready);verify->setVisible(ready);
-            verify->setText("I verified receipt of "+money(upi)+(width()<530?"\nin the merchant account.":" in the merchant account."));
-            terminal->setVisible(a->currentText()!="Cash"||two);
-            complete->setEnabled(!pay.isEmpty()&&(!upi||ready));
-            error->hide();
+            verify->setText("I verified "+money(upi)+" by UPI\nin the merchant account");
+            terminal->setVisible(!upi&&(a->currentText()!="Cash"||two));
+            // A disabled button can't explain what is blocking checkout.
+            // Validation below runs on every attempt, before any write.
+            error->setText(upi&&!ready?payee->text():QString());
+            error->setVisible(upi&&!ready);
         };
         for(auto *m:{a,b})connect(m,&QComboBox::currentIndexChanged,dlg,[=]{
             (m==a?ref:ref2)->clear();redraw();
@@ -293,18 +311,36 @@
         button(billBox,"Continue to payment",back,"primary");
         auto op=uuid();
         connect(complete,&QPushButton::clicked,dlg,[=]()mutable{
-            if(waiting||dlg!=paymentWindow||stack->currentIndex()!=0||!checkDeadline())return;
+            if(dlg!=paymentWindow||stack->currentIndex()!=0)return;
+            if(waiting){notice("Checking workspace access. Try Complete sale again in a moment.");return;}
+            if(!checkDeadline())return;
             const auto pay=payments();
-            auto fail=[=](QString why){notice(why);area->ensureWidgetVisible(error);};
-            if(pay.isEmpty()){fail("Choose different methods and a valid split amount.");return;}
-            if(!split->isChecked()&&a->currentText()=="Cash"&&!cash->text().isEmpty()&&paiseValue(cash)<total){
-                fail("Check cash received. The full amount is still required.");return;
+            auto fail=[=](QString why,QWidget *field=nullptr){
+                notice(why);
+                if(field){field->setFocus(Qt::OtherFocusReason);area->ensureWidgetVisible(field,0,12);}
+            };
+            if(pay.isEmpty()){
+                if(a->currentText()==b->currentText())fail("Choose a different method for the remaining amount.",b);
+                else fail("Enter a first payment above zero and below "+money(total)+".",first);
+                return;
             }
-            if(upiPortion(pay)&&(!sameMerchant()||!verify->isChecked()||upiUri(tenant,upiPortion(pay)).isEmpty())){
-                fail("Verify receipt of the UPI amount in the merchant account.");return;
+            if(!split->isChecked()&&a->currentText()=="Cash"&&!cash->text().isEmpty()&&paiseValue(cash)<total){
+                fail("Check cash received. The full amount is still required.",cash);return;
+            }
+            if(upiPortion(pay)){
+                if(!sameMerchant()){fail("The merchant changed. Reopen checkout to verify the UPI ID.");return;}
+                if(upiUri(tenant,upiPortion(pay)).isEmpty()||image->isHidden()){
+                    fail(payee->text());return;
+                }
+                if(!verify->isChecked()){
+                    fail("Verify the deposit, then tick the box above.");
+                    verify->setFocus(Qt::OtherFocusReason);return;
+                }
             }
             auto tax=gstin->text().trimmed().toUpper();
-            if(!tax.isEmpty()&&!validGstin(tax)){fail("Check the customer GSTIN format and check digit.");return;}
+            if(!tax.isEmpty()&&!validGstin(tax)){
+                extra->setChecked(true);fail("Check the customer GSTIN format and check digit.",gstin);return;
+            }
             if(!exchangeNote.isEmpty()&&disconnected&&str("storage")!="local"){fail("Reconnect to verify the exchange.");return;}
             Obj input{{"items",cart},{"payments",pay},{"coupon",coupon},{"address",address->text().trimmed()},
                       {"gstin",tax},{"qr",qr->isChecked()}};

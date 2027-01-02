@@ -175,7 +175,11 @@ class Workspace final : public QWidget {
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
         request.setHeader(QNetworkRequest::ContentTypeHeader,"application/json");
         request.setRawHeader("X-BM-Client","native");
+#ifdef Q_OS_WIN
+        request.setRawHeader("User-Agent","LenluBM/" BM_VERSION " (Windows)");
+#else
         request.setRawHeader("User-Agent","LenluBM/" BM_VERSION);
+#endif
         auto *reply=post.isEmpty()?net.get(request):net.post(request,QJsonDocument(post).toJson(QJsonDocument::Compact));
         waiting=true;
         polling=background && (path=="/native/manifest"||path=="/data"||path=="/native/resume");
@@ -324,7 +328,7 @@ class Workspace final : public QWidget {
         QLabel#notice{background:#fff1c6;color:#493316;padding:10px 16px}
         QCheckBox{spacing:9px;padding:4px 0}
         QCheckBox::indicator{width:16px;height:16px;border:1px solid %3;background:%4;border-radius:2px}
-        QCheckBox::indicator:checked{background:#ffdc34;border:2px solid #151613}
+        QCheckBox::indicator:checked{background:#ffdc34;border:1px solid #151613;image:url(:/icons/check.xpm)}
         )CSS";
         setStyleSheet(style.arg(dark()?"#eef0e9":"#262823",dark()?"#1b1c19":account.isEmpty()?"#f8f7f1":"#f4f3ed",
           dark()?"#b7beb1":"#666b62",dark()?"#282a24":"#fffefa",dark()?"#5c6054":"#b7b7ab",dark()?"#20221e":"#f7f6ef"));

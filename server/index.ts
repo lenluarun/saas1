@@ -194,10 +194,14 @@ async function session(res: Response, row: any, ttl = sessionLifetime, licenseEn
     },
     ttl, mode ? {edition:mode,resume,licenseEnd} : undefined,
   );
+  // Diagnostic label only. Never use a client-provided platform for authorization.
+  const windows = /^LenluBM\/(\d{1,5}\.\d{1,5}\.\d{1,5}) \(Windows\)$/.exec(res.req.get("User-Agent") || "");
+  const app = mode && windows ? { platform:"Windows", edition:mode, version:windows[1] } : null;
   await query.change(
     "staff",
     { tenant_id: row.tenant_id, id: row.id },
-    { $set: { last_login: new Date(), last_seen: new Date() } },
+    { $set: { last_login: new Date(), last_seen: new Date(),
+      ...(connection().control ? {last_login_app:app} : {}) } },
   );
   await revokeSession("staff", tokenOf(res.req));
   res.cookie("tm_session", token, { ...sessionOptions("staff"), maxAge: ttl });
