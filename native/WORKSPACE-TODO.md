@@ -1,8 +1,15 @@
 # Lenlu BM native workspace checklist
 
-**1 January 2027 · Cloud and Local · 1.0.8 release checklist**
+**2 January 2027 · Cloud and Local · Checkout and sign-in verification**
 
 Start here for both editions. A check mark covers only the stated evidence. The remaining rows in [the detailed regression list](TODO.md) still apply unless replaced below. The existing website is the reference for workspace behavior and styling. Public navigation, marketing, and site account pages stay on the website.
+
+## Full UPI checkout and staff access
+
+- [x] In both Qt editions on a disposable test shop, finish a full ₹12.50 UPI sale and a split ₹6.75 UPI sale. Verify the receipt, clear the cart, and require exactly two Cloud writes or zero Local sale requests.
+- [x] At 365 × 540, check that a missing confirmation leaves the cart intact, with the error, receipt checkbox and sale button visible. Explain a missing merchant ID, an invalid split and a refresh in progress. Keep the manual deposit check.
+- [x] Sign in as a test owner and a separate cashier in each edition. Check cashier access to checkout and restricted owner controls. Test the OGD dashboard with reported Windows editions and a legacy login.
+- [ ] Verify fresh production sign-ins on a Windows workstation for both roles. A readiness probe, remembered session or test account alone cannot establish this. Never post account details or credentials.
 
 ## 1.0.8 checkout verification
 
