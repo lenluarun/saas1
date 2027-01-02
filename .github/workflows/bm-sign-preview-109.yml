@@ -1,0 +1,85 @@
+name: Sign verified 1.0.9 Android preview packages
+on:
+  push:
+    branches: [feature/native-workspace]
+    paths: ['.github/workflows/bm-sign-preview-109.yml']
+permissions: {}
+concurrency: bm-109-preview-signing
+# Accept only the two reviewed APKs from run 53153933014 built from 133bf22a2f36b504e3a2defda4544c30e384036b.
+# This job checks out no code and cannot publish a release.
+jobs:
+  sign:
+    if: github.actor == 'lenluarun' && github.ref == 'refs/heads/feature/native-workspace' && github.repository == 'lenluarun/saas1' && github.event.before == 'a29f566ceb9dc948b2d6f4f2be7b6f343547b535'
+    permissions:
+      actions: read
+      contents: read
+    environment: bm-android-preview
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CERT: '100014f2a2229826fa2ccb34971c19b9750d44d13a8445b0205aa525dbd0a403'
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 53153933014
+          pattern: preview-input-*
+          path: inputs
+      - name: Verify preview inputs before signing
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          test -x "$tools/apksigner"
+          echo '0a48119d22e707672b7844370e318aa0d9fc16047fc8a09eddac424b03b50683  inputs/preview-input-cloud/Lenlu-BM-arm64-unsigned.apk' | sha256sum --check --strict
+          echo 'e34af237e2ea4f625d4d79235aac964f928994b99883c28520b369137b22e2fe  inputs/preview-input-local/Lenlu-BM-arm64-unsigned.apk' | sha256sum --check --strict
+          for ed in cloud local; do
+            dir="inputs/preview-input-$ed"
+            (cd "$dir"; sha256sum --check --strict SHA256SUMS)
+            "$tools/aapt" dump badging "$dir/Lenlu-BM-arm64-unsigned.apk" > "$RUNNER_TEMP/$ed.txt"
+            grep -F "package: name='me.lenlu.bm.$ed.preview' versionCode='109' versionName='1.0.9'" "$RUNNER_TEMP/$ed.txt"
+            "$tools/zipalign" -P 16 -f 4 "$dir/Lenlu-BM-arm64-unsigned.apk" "$RUNNER_TEMP/$ed.apk"
+          done
+      - name: Sign only the two preview identities with the existing preview certificate
+        env:
+          BM_PREVIEW_KEYSTORE: ${{ secrets.BM_PREVIEW_KEYSTORE }}
+          BM_PREVIEW_PASSWORD: ${{ secrets.BM_PREVIEW_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${BM_PREVIEW_KEYSTORE:?Missing preview keystore}" "${BM_PREVIEW_PASSWORD:?Missing preview password}"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          key=$(mktemp "$RUNNER_TEMP/bm-sign.XXXXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$BM_PREVIEW_KEYSTORE" | tr -d '\r\n' | base64 --decode > "$key"
+          unset BM_PREVIEW_KEYSTORE
+          export BM_PREVIEW_PASSWORD="${BM_PREVIEW_PASSWORD%$'\r'}"
+          digest=$(keytool -exportcert -alias bm-preview -keystore "$key" -storepass:env BM_PREVIEW_PASSWORD | sha256sum | cut -d' ' -f1)
+          test "$digest" = "$CERT"
+          mkdir signed
+          for ed in cloud local; do
+            out="signed/Lenlu-BM-${ed^}-1.0.9-Android-arm64-Preview.apk"
+            "$tools/apksigner" sign --ks "$key" --ks-key-alias bm-preview --ks-pass env:BM_PREVIEW_PASSWORD --key-pass env:BM_PREVIEW_PASSWORD --v4-signing-enabled false --out "$out" "$RUNNER_TEMP/$ed.apk"
+          done
+      - name: Verify both APKs and the upgrade certificate
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          for ed in cloud local; do
+            file="signed/Lenlu-BM-${ed^}-1.0.9-Android-arm64-Preview.apk"
+            "$tools/apksigner" verify --verbose --print-certs "$file" > verify.txt
+            grep -Fx "Signer #1 certificate SHA-256 digest: $CERT" verify.txt
+            grep -E 'Verified using v2 scheme .*: true' verify.txt
+            grep -E 'Verified using v3 scheme .*: true' verify.txt
+            "$tools/zipalign" -c -P 16 4 "$file"
+            "$tools/aapt" dump badging "$file" > badging.txt
+            grep -F "package: name='me.lenlu.bm.$ed.preview' versionCode='109' versionName='1.0.9'" badging.txt
+            grep -F "native-code: 'arm64-v8a'" badging.txt
+            sha256sum "$file"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-previews-1.0.9
+          path: signed/*.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
