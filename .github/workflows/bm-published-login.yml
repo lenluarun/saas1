@@ -116,16 +116,45 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           cat > launch.sh <<'TEST'
           set -euo pipefail
-          sleep 12
+          sleep 32
+          clear_launcher_alert() {
+            adb shell uiautomator dump /sdcard/anon.xml >/dev/null || return 0
+            adb exec-out cat /sdcard/anon.xml > anon.xml
+            python3 - <<'PY'
+          import xml.etree.ElementTree as ET, subprocess, re
+          nodes=list(ET.parse('anon.xml').iter('node'))
+          if any("Pixel Launcher isn't responding" in n.get('text','') for n in nodes):
+              close=next(n for n in nodes if n.get('text')=='Close app' and n.get('package')=='android')
+              l,t,r,b=map(int,re.findall(r'\d+', close.get('bounds')))
+              print('Dismissing only the emulator Pixel Launcher dialog')
+              subprocess.run(['adb','shell','input','tap',str((l+r)//2),str((t+b)//2)],check=True)
+          PY
+          }
+          clear_launcher_alert
+          sleep 6
           adb shell getprop ro.product.cpu.abilist
           adb shell getprop ro.dalvik.vm.native.bridge
           adb install app.apk
           adb shell am start -W -n "$PKG/org.qtproject.qt.android.bindings.QtActivity"
-          sleep 19
+          sleep 22
+          clear_launcher_alert
+          sleep 4
           adb exec-out screencap -p > android.png
           adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | grep -F "$PKG" || { adb logcat -b crash -d | tail -45; exit 1; }
           adb shell pidof "$PKG"
-          echo "Foreground verified. Inspect the clean-device screenshot for the actual screen. No credentials used."
+          adb shell dumpsys window | grep 'mCurrentFocus=' | grep -F "$PKG" | grep -v 'Application Not Responding'
+          # Pixel 5 coordinates established from the blank sign-in screenshots.
+          # Only open the offline First sign-in help box. Leave credentials blank.
+          adb shell wm size | grep -F '1080x2340'
+          adb shell input tap 313 702
+          sleep 3
+          adb exec-out screencap -p > help.png
+          adb shell input tap 313 702
+          sleep 4
+          adb exec-out screencap -p > returned.png
+          adb shell dumpsys window | grep 'mCurrentFocus=' | grep -F "$PKG"
+          adb shell pidof "$PKG"
+          echo "Sign-in screen launched. Check before/open/closed screenshots for responsiveness. No login attempted."
           TEST
       - name: Launch the unmodified ARM64 package with the Google APIs emulator
         uses: reactivecircus/android-emulator-runner@v2
@@ -140,5 +169,8 @@ jobs:
         if: always()
         with:
           name: android-${{ matrix.edition }}-prelogin
-          path: android.png
+          path: |
+            android.png
+            help.png
+            returned.png
           retention-days: 3
