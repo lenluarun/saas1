@@ -23,7 +23,7 @@ const manifest={schema:1,tenant:"shop",actor:"owner",operator:"Tester",owner:tru
   expires:new Date(Date.now()+365*86400000).toISOString(),
   packages:[{id:"studio",sha256:hash(core),resourceSha256:hash(bundle)}]};
 const snapshot={tenant:{id:"shop",name:"Test shop",brand:{}},user:{id:"owner",role:"owner"},products:[],sales:[]};
-let grant,session,renewedAt;
+let grant,session,renewedAt,firstManifestAt,previousManifestAt;
 const counts={};
 const server=createServer(async(req,res)=>{
   const path=req.url;
@@ -68,15 +68,25 @@ const server=createServer(async(req,res)=>{
   assert.equal(req.headers.cookie,"tm_session="+session);
   if(path==="/api/logout")return send({ok:true});
   if(path==="/api/native/manifest"){
-    assert.ok(n<=8,"Extra workspace reload");
-    if(n===8)assert.ok(Date.now()-renewedAt>50000,"Unexpected early refresh");
+    assert.ok(n<=11,"Extra workspace reload");
+    const now=Date.now();
+    if(n===1)firstManifestAt=now;
+    if([3,4,10,11].includes(n)){
+      const start=n===3?firstManifestAt:n===10?renewedAt:previousManifestAt;
+      assert.ok(now-start>45000,"Unexpected early refresh");
+      console.log(n<5?"Setup poll":"Dashboard poll",n,now-start,"ms");
+      // A slower response makes a transient foreground spinner easier to catch.
+      await sleep(700);
+    }
+    previousManifestAt=now;
     return send(n===1?manifest:{...manifest,now:new Date().toISOString()});
   }
   if(path==="/api/native/packages/studio")return send(core);
   if(path==="/api/native/resources/studio")return send(bundle);
   assert.equal(edition,"cloud","Local business data must stay on the device");
   if(path==="/api/data"){
-    assert.ok(n<=8);
+    assert.ok(n<=11);
+    if([3,4,10,11].includes(n))await sleep(700);
     return send(snapshot);
   }
   if(path==="/api/native/setup"){
@@ -106,7 +116,7 @@ try{
     adb("install",resolve(binary));
     adb("logcat","-c");
     adb("shell","am","start","-W","-n",pkg+"/org.qtproject.qt.android.bindings.QtActivity");
-    const end=Date.now()+150000;
+    const end=Date.now()+370000;
     while(!counts["/test/pass"]&&Date.now()<end)await sleep(500);
     if(!counts["/test/pass"]){
       try{
@@ -115,19 +125,19 @@ try{
       assert.fail("Android app did not finish the checks");
     }
   }else{
-    const child=spawn(resolve(binary),[],{stdio:"inherit",timeout:150000});
+    const child=spawn(resolve(binary),[],{stdio:"inherit",timeout:370000});
     const [code,signal]=await once(child,"exit");
     assert.equal(code,0,"Windows app exited with "+(signal||code));
   }
   assert.equal(counts["/api/login"],2);
   assert.equal(counts["/api/logout"],2);
   assert.equal(counts["/api/native/resume"],1);
-  assert.equal(counts["/api/native/manifest"],8);
+  assert.equal(counts["/api/native/manifest"],11);
   assert.equal(counts["/api/studio/bills"]||0,edition==="cloud"?1:0);
-  assert.equal(counts["/api/data"]||0,edition==="cloud"?8:0);
-  assert.ok(Date.now()-renewedAt>=65000);
+  assert.equal(counts["/api/data"]||0,edition==="cloud"?11:0);
+  assert.ok(Date.now()-renewedAt>=128000);
   console.log("PASS",android?"Android emulator":"Windows",edition,
-    "setup draft, two logins, 64 wakeups, silent renewal, 66 s stable dashboard",counts);
+    "setup draft, two logins, 64 wakeups, silent renewal, 130 s stable setup and 130 s stable dashboard, two timer polls on each",counts);
 }finally{
   server.close();
   server.closeAllConnections();
