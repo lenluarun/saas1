@@ -14,187 +14,7 @@ env:
   PREVIEW_SHA: 'e984a981dcb53dd1b68446a7f08e72dd77a9cd57'
   CERT: '100014f2a2229826fa2ccb34971c19b9750d44d13a8445b0205aa525dbd0a403'
 jobs:
-  validate:
-    if: github.repository == 'lenluarun/saas1' && github.actor == 'lenluarun' && github.ref == 'refs/heads/release/upload-bm-1.0.9'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    permissions:
-      actions: read
-      contents: read
-    outputs:
-      checks: ${{ steps.check.outputs.checks }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.SOURCE }}
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Match the main build to all twelve target records and the assembled archive
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$SOURCE"
-          repo="repos/$GITHUB_REPOSITORY"
-          test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$SIGNING_HEAD"
-          gh api "$repo/compare/$SOURCE...$SIGNING_HEAD" | jq -e '(.files|map(.filename)|sort)==[".github/workflows/bm-prepare-109.yml",".github/workflows/bm-sign-preview-109.yml"] and all(.files[]; .status=="added")'
-          for id in 53157441149 53154902771 53151442680 53151442644 53151526919 53153705744 53153677898 53153720326 53157394544 53157379708; do
-            gh api "$repo/actions/runs/$id" | jq -e '.conclusion == "success"'
-          done
-          run="repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
-          gh api "$run" | jq -e --arg source "$SOURCE" '
-            .head_sha == $source and .event == "workflow_dispatch" and .head_branch == "main" and
-            .path == ".github/workflows/native-release.yml" and .conclusion == "success"' >/dev/null
-          gh api "$run/jobs" | jq -e '
-            (.jobs | length) == 15 and all(.jobs[]; .conclusion == "success") and
-            ([.jobs[] | select(.name == "complete") | .steps[] |
-              select(.name == "Verify every staged file and assemble both editions" and .conclusion == "success")] | length) == 1' >/dev/null
-          gh run download "$RUN_ID" --pattern 'bm-*' --dir candidates
-          gh run download "$RUN_ID" --name inspection-checksums --dir original
-          GITHUB_SHA="$SOURCE" python native/inspection-digests.py verify
-          cmp candidates/SHA256SUMS original/SHA256SUMS
-          gh run download "$RUN_ID" --name "release-files-$VERSION" --dir files
-          gh api "$repo/actions/runs/53153933014" | jq -e '.head_sha=="c886a92dd968c2382237bf331b0c2260637eb47c"'
-          gh api "$repo/actions/runs/53153933014/jobs" | jq -e '[.jobs[]|select((.name=="preview (local)" or .name=="preview (cloud)") and .conclusion=="success")] | length==2'
-          gh api "$repo/actions/runs/$PREVIEW_RUN" | jq -e --arg head "$PREVIEW_SHA" '
-            .head_sha == $head and .head_branch == "feature/native-workspace" and .conclusion == "success"'
-          gh run download "$PREVIEW_RUN" --name android-previews-1.0.9 --dir previews
-      - name: Validate signed Android previews
-        run: |
-          set -euo pipefail
-          tools="$ANDROID_HOME/build-tools/35.0.0"
-          echo 'e0d0062b5dfde679c1dec246c74bb262cfd93b03365d76d487a41fc771c65131  previews/Lenlu-BM-Cloud-1.0.9-Android-arm64-Preview.apk' | sha256sum --check --strict
-          echo 'cf0dc4f4b4b93e8ed36b8739d1834620e17f4351d44befe026201e25179ac6e8  previews/Lenlu-BM-Local-1.0.9-Android-arm64-Preview.apk' | sha256sum --check --strict
-          for ed in cloud local; do
-            file="previews/Lenlu-BM-${ed^}-1.0.9-Android-arm64-Preview.apk"
-            "$tools/apksigner" verify --verbose --print-certs "$file" > verify.txt
-            grep -Fx "Signer #1 certificate SHA-256 digest: $CERT" verify.txt
-            # Android 9+ verifies v3 by default. Verify the v2 block independently as well.
-            "$tools/apksigner" verify --verbose --min-sdk-version 24 --max-sdk-version 27 "$file" > verify-v2.txt
-            grep -F "Verified using" verify.txt
-            grep -F "Verified using" verify-v2.txt
-            grep -E 'Verified using v2 scheme .*: true' verify-v2.txt
-            grep -E 'Verified using v3 scheme .*: true' verify.txt
-            "$tools/zipalign" -c -P 16 4 "$file"
-            "$tools/aapt" dump badging "$file" > badging.txt
-            grep -F "package: name='me.lenlu.bm.$ed.preview' versionCode='109' versionName='1.0.9'" badging.txt
-            grep -F "native-code: 'arm64-v8a'" badging.txt
-            python3 native/check-android.py "$file"
-          done
-      - name: Independently inspect all fourteen binaries and cross-check the original digests
-        id: check
-        run: |
-          set -euo pipefail
-          cat > "$RUNNER_TEMP/validate.py" <<'PY'
-          from pathlib import Path, PurePosixPath
-          import hashlib, json, os, sys, tarfile, zipfile, runpy, plistlib
-          root = Path(sys.argv[1])
-          sha = "133bf22a2f36b504e3a2defda4544c30e384036b"
-          version = '1.0.9'
-          checks = root/'SHA256SUMS'
-          metadata = root/'release-manifest.json'
-          def digest(file):
-              with file.open('rb') as f:
-                  return hashlib.file_digest(f,"sha256").hexdigest()
-          def validname(name):
-              p=PurePosixPath(name.replace('\\','/'))
-              return not p.is_absolute() and '..' not in p.parts and ':' not in name
-          def ok(b, reason):
-              if not b: raise ValueError(reason)
-          sums=checks.read_text(encoding="ascii").splitlines()
-          records={line.split("  ")[1]:line.split("  ")[0] for line in sums}
-          ok(len(sums)==len(records)==15, "digest entry count")
-          ok(set(records)|{"SHA256SUMS"}=={p.name for p in root.iterdir()}, "file set")
-          ok(digest(metadata)==records[metadata.name], "manifest")
-          m=json.loads(metadata.read_text(encoding='ascii'))
-          ok(m["source"]==sha and m["signed"] is False and m["version"]==version,"release mismatch")
-          a=m['assets']
-          targets={"windows-x64":["Windows-x64-Setup.exe","Windows-x64.zip"],"linux-x64":["Linux-x64.tar.gz"],"macos-x64":["macOS-x64.zip"],"macos-arm64":["macOS-arm64.zip"],"android-arm64":["Android-arm64.apk"],"ios-arm64":["iOS-arm64.zip"]}
-          expected={("Lenlu-BM-"+ed.title()+"-"+version+"-UNSIGNED-"+ext, ed, platform) for ed in ("local","cloud") for platform,exts in targets.items() for ext in exts}
-          ok(len(a)==14 and {(f['name'],f['edition'],f['platform']) for f in a}==expected,"editions or platforms")
-          inspect=runpy.run_path('native/inspect-app.py')
-          for f in a:
-              name=f['name']
-              edition=f['edition']
-              os.environ['BM_EDITION']=edition
-              file=root/name
-              ok(file.is_file() and not file.is_symlink() and file.stat().st_size==f["size"] and file.stat().st_size>1000000, name)
-              ok(digest(file)==f["sha256"]==records[name], name)
-              if len(sys.argv)>2 and sys.argv[2]=="hashes":continue
-              if file.suffix==".exe":
-                  with file.open('rb') as fp: ok(fp.read(2)==b'MZ', name)
-              elif file.suffix==".gz":
-                  with tarfile.open(file,'r:gz') as t:
-                      files=t.getmembers()
-                      ok(all(validname(x.name) for x in files),name)
-                      exe=next(x for x in files if x.name.removeprefix('./')=='bin/LenluBM')
-                      ok(exe.isfile() and exe.mode&0o111, name)
-                      data=t.extractfile(exe).read()
-                      ok(data[:4]==b'\x7fELF' and data[18:20]==b'\x3e\x00',name)
-                      ok(inspect['contains'](data,'https://bm.lenlu.me') and inspect['contains'](data,'Lenlu BM '+edition.title()),name)
-              else:
-                  with zipfile.ZipFile(file) as z:
-                      ok(all(validname(n) for n in z.namelist()),name)
-                      if f['platform'].startswith('macos'):
-                          ok(not z.testzip(),name)
-                          info=plistlib.loads(z.read('LenluBM.app/Contents/Info.plist'))
-                          ok(info["CFBundleIdentifier"]=="me.lenlu.bm."+edition and info["CFBundleShortVersionString"]==version,name)
-                          data=z.read('LenluBM.app/Contents/MacOS/LenluBM')
-                          ok(inspect['contains'](data,'https://bm.lenlu.me') and inspect['contains'](data,'Lenlu BM '+edition.title()),name)
-                      else:inspect["check"](file,version)
-          print("Verified 12 targets, 14 packages, manifest, checksums and revision",sha)
-          received={(entry["edition"],entry["platform"],entry["size"],entry["sha256"]) for entry in a}
-          built=set()
-          for report in Path("candidates").glob("bm-*/inspection.json"):
-              r=json.loads(report.read_text())
-              for package in r["files"]:
-                  built.add((r["edition"],r["platform"],package["size"],package["sha256"]))
-          ok(len(built)==14 and received==built,"mismatched build records")
-          import shutil
-          release=Path('publish')
-          release.mkdir()
-          m['assets']=[]
-          m['androidPreviewSource']=sha
-          m['androidPreviewCertificateSha256']=os.environ['CERT']
-          m['signing']="Windows packages are unsigned. Android APKs use the existing preview certificate."
-          for item in a:
-              ed=item['edition']
-              if item['platform']=="windows-x64":
-                  item.update(signed=False)
-                  package=root/item['name']
-              elif item['platform']=="android-arm64":
-                  name=f"Lenlu-BM-{ed.title()}-1.0.9-Android-arm64-Preview.apk"
-                  package=Path("previews")/name
-                  ok(package.is_file() and not package.is_symlink(),name)
-                  item.update(name=name,signed=True,signing="preview",sha256=digest(package),
-                              size=package.stat().st_size,applicationId=f"me.lenlu.bm.{ed}.preview")
-              else:
-                  continue
-              shutil.copyfile(package,release/item['name'])
-              ok(digest(release/item['name'])==item['sha256'],item['name'])
-              m['assets'].append(item)
-          ok(len(m['assets'])==6 and len([x for x in m['assets'] if x['signed']])==2,"package set")
-          metadata=release/'release-manifest.json'
-          metadata.write_text(json.dumps(m,indent=2)+"\n",encoding="ascii")
-          lines=[f["sha256"]+"  "+f["name"] for f in m['assets']]
-          (release/'SHA256SUMS').write_text("\n".join(lines+[digest(metadata)+"  "+metadata.name])+"\n",encoding="ascii")
-          PY
-          python "$RUNNER_TEMP/validate.py" files
-          cd publish
-          sha256sum --check --strict SHA256SUMS
-          cat SHA256SUMS
-          echo "checks=$(sha256sum SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: verified-bm-109
-          path: publish/
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 5
   publish:
-    needs: validate
     if: github.actor == 'lenluarun' && github.ref == 'refs/heads/release/upload-bm-1.0.9'
     runs-on: ubuntu-24.04
     permissions:
@@ -204,12 +24,14 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
+          github-token: ${{ github.token }}
+          run-id: 53251030944
           name: verified-bm-109
           path: files
       - name: Upload the new draft and verify every byte before publication
         env:
           GH_TOKEN: ${{ github.token }}
-          SUMS: ${{ needs.validate.outputs.checks }}
+          SUMS: '8b179e0d17017353b1f9bcdaf57deb590e7aa839f3114b9a358060cfd342a93f'
         run: |
           set -euo pipefail
           cd files
@@ -222,41 +44,17 @@ jobs:
           test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$SIGNING_HEAD"
           test "$(gh api "$repo/releases/latest" --jq .tag_name)" = v1.0.8
           gh api "$repo/git/matching-refs/tags/$tag" | jq -e 'length == 0'
-          gh api "$repo/releases?per_page=100" | jq -e 'all(.[]; .tag_name != "v1.0.9")'
-          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          ## Lenlu BM 1.0.9 for Windows and Android
-          
-          ### What changed
-          
-          - Cloud remembers when the server accepts a queued edit. If the device cannot remove its local copy, the app retries cleanup in the background without repeatedly uploading the same edit and reloading the dashboard during that session.
-          - The sign-in screen shows the installed edition and version. You can check the connection before entering your password.
-          - Cloud owners can share an invitation link or QR code with new staff. Checkout includes shortcuts for exact and rounded cash amounts.
-          
-          ### Downloads
-          
-          Choose the edition already installed on your device. Local stores business records on that device. Cloud uses the shared workspace. Both editions use BM sign-in and licensing.
-          
-          | Download | Cloud | Local |
-          | --- | --- | --- |
-          | Windows x64 installer | [Cloud](https://github.com/lenluarun/saas1/releases/download/v1.0.9/Lenlu-BM-Cloud-1.0.9-UNSIGNED-Windows-x64-Setup.exe) | [Local](https://github.com/lenluarun/saas1/releases/download/v1.0.9/Lenlu-BM-Local-1.0.9-UNSIGNED-Windows-x64-Setup.exe) |
-          | Windows x64 ZIP | [Cloud](https://github.com/lenluarun/saas1/releases/download/v1.0.9/Lenlu-BM-Cloud-1.0.9-UNSIGNED-Windows-x64.zip) | [Local](https://github.com/lenluarun/saas1/releases/download/v1.0.9/Lenlu-BM-Local-1.0.9-UNSIGNED-Windows-x64.zip) |
-          | Android 9+ ARM64 preview | [Cloud](https://github.com/lenluarun/saas1/releases/download/v1.0.9/Lenlu-BM-Cloud-1.0.9-Android-arm64-Preview.apk) | [Local](https://github.com/lenluarun/saas1/releases/download/v1.0.9/Lenlu-BM-Local-1.0.9-Android-arm64-Preview.apk) |
-          
-          Back up Local records and pending work before updating. Close the Windows app before running the installer. Windows packages are unsigned.
-          
-          The Android previews use the 1.0.8 preview certificate and the same application IDs, `me.lenlu.bm.cloud.preview` and `me.lenlu.bm.local.preview`. Install the matching update over your existing preview. Other IDs have separate storage. If Android reports an installation conflict, keep the existing app and its data.
-          
-          ### Verification
-          
-          Both editions passed [post-login tests](https://github.com/lenluarun/saas1/actions/runs/53151526919) on Windows x64 and Android 15 emulators with synthetic accounts. The tests covered setup drafts, repeat sign-in, session renewal and a scheduled dashboard refresh. Each Cloud test submitted the simulated locked edit once. Physical Android hardware and production user accounts were outside these tests.
-          
-          [SHA256SUMS](https://github.com/lenluarun/saas1/releases/download/v1.0.9/SHA256SUMS) · [Package manifest](https://github.com/lenluarun/saas1/releases/download/v1.0.9/release-manifest.json) · [All builds](https://github.com/lenluarun/saas1/actions/runs/53153963977) · [Android signing](https://github.com/lenluarun/saas1/actions/runs/53250909571) · [Source](https://github.com/lenluarun/saas1/commit/133bf22a2f36b504e3a2defda4544c30e384036b) · [Changes](https://github.com/lenluarun/saas1/compare/v1.0.8...v1.0.9)
-          NOTES
-          gh release create "$tag" --target "$SOURCE" --draft --title 'Lenlu BM 1.0.9 · Windows and Android · Cloud and Local' --notes-file "$RUNNER_TEMP/notes.md"
-          id=$(gh api "$repo/releases?per_page=100" | jq -er --arg s "$SOURCE" '[.[]|select(.tag_name=="v1.0.9" and .draft and .target_commitish==$s)] | if length==1 then .[0].id else error("draft mismatch") end')
+          gh api "$repo/actions/runs/53251030944" | jq -e '.head_sha=="52607774d0af56c8844140d9bdc699f1acfa1162" and .head_branch=="release/upload-bm-1.0.9"'
+          gh api "$repo/actions/runs/53251030944/jobs" | jq -e 'any(.jobs[]; .name=="validate" and .conclusion=="success" and .id==164908122239)'
+          id=507255864
+          gh api "$repo/releases/$id" | jq -e --arg s "$SOURCE" '.draft and .tag_name=="v1.0.9" and .target_commitish==$s and .author.login=="github-actions[bot]" and (.assets|length)==0'
           echo "Verifying draft $id"
           gh release upload "$tag" Lenlu-BM-*.exe Lenlu-BM-*.zip Lenlu-BM-*.apk release-manifest.json SHA256SUMS
-          gh api "$repo/releases/$id" > "$RUNNER_TEMP/meta.json"
+          for attempt in {1..10}; do
+            gh api "$repo/releases/$id" > "$RUNNER_TEMP/meta.json"
+            if jq -e '(.assets|length)==8 and all(.assets[]; .state=="uploaded" and .digest!=null)' "$RUNNER_TEMP/meta.json" >/dev/null; then break; fi
+            sleep 3
+          done
           jq -e --arg s "$SOURCE" '.draft and .tag_name=="v1.0.9" and .target_commitish==$s and (.assets|length)==8' "$RUNNER_TEMP/meta.json" >/dev/null
           for file in *; do
             hash=$(sha256sum "$file" | cut -d' ' -f1)
@@ -270,14 +68,14 @@ jobs:
           gh api "$repo/git/matching-refs/tags/$tag" | jq -e 'length == 0'
           gh api -X PATCH "$repo/releases/$id" -F draft=false -f make_latest=true | jq -e --arg s "$SOURCE" '.tag_name=="v1.0.9" and .target_commitish==$s and .draft==false and .prerelease==false'
   public:
-    needs: [validate, publish]
+    needs: publish
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions: {}
     steps:
       - name: Verify the published tag and all public downloads
         env:
-          SUMS: ${{ needs.validate.outputs.checks }}
+          SUMS: '8b179e0d17017353b1f9bcdaf57deb590e7aa839f3114b9a358060cfd342a93f'
         run: |
           set -euo pipefail
           api="https://api.github.com/repos/$GITHUB_REPOSITORY"
