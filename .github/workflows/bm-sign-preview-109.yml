@@ -9,7 +9,7 @@ concurrency: bm-109-preview-signing
 # This job checks out no code and cannot publish a release.
 jobs:
   sign:
-    if: github.actor == 'lenluarun' && github.ref == 'refs/heads/feature/native-workspace' && github.repository == 'lenluarun/saas1' && github.event.before == 'a29f566ceb9dc948b2d6f4f2be7b6f343547b535'
+    if: github.actor == 'lenluarun' && github.ref == 'refs/heads/feature/native-workspace' && github.repository == 'lenluarun/saas1' && github.event.before == 'de1133427e80ccb4074974b7f347bc72e12244aa'
     permissions:
       actions: read
       contents: read
@@ -58,7 +58,7 @@ jobs:
           mkdir signed
           for ed in cloud local; do
             out="signed/Lenlu-BM-${ed^}-1.0.9-Android-arm64-Preview.apk"
-            "$tools/apksigner" sign --ks "$key" --ks-key-alias bm-preview --ks-pass env:BM_PREVIEW_PASSWORD --key-pass env:BM_PREVIEW_PASSWORD --v4-signing-enabled false --out "$out" "$RUNNER_TEMP/$ed.apk"
+            "$tools/apksigner" sign --ks "$key" --ks-key-alias bm-preview --ks-pass env:BM_PREVIEW_PASSWORD --key-pass env:BM_PREVIEW_PASSWORD --min-sdk-version 24 --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false --out "$out" "$RUNNER_TEMP/$ed.apk"
           done
       - name: Verify both APKs and the upgrade certificate
         run: |
@@ -68,7 +68,11 @@ jobs:
             file="signed/Lenlu-BM-${ed^}-1.0.9-Android-arm64-Preview.apk"
             "$tools/apksigner" verify --verbose --print-certs "$file" > verify.txt
             grep -Fx "Signer #1 certificate SHA-256 digest: $CERT" verify.txt
-            grep -E 'Verified using v2 scheme .*: true' verify.txt
+            # Android 9+ verifies v3 by default. Verify the v2 block independently as well.
+            "$tools/apksigner" verify --verbose --min-sdk-version 24 --max-sdk-version 27 "$file" > verify-v2.txt
+            grep -F "Verified using" verify.txt
+            grep -F "Verified using" verify-v2.txt
+            grep -E 'Verified using v2 scheme .*: true' verify-v2.txt
             grep -E 'Verified using v3 scheme .*: true' verify.txt
             "$tools/zipalign" -c -P 16 4 "$file"
             "$tools/aapt" dump badging "$file" > badging.txt
