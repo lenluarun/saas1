@@ -1,7 +1,7 @@
-name: BM post-login verification
+name: BM 1.0.9 extended post-login checks with synthetic accounts
 on:
   push:
-    branches: [test/bm-replay-guard]
+    branches: [test/bm-109-refresh-cycles]
     paths: ['native/**', 'tests/post-login.mjs', '.github/workflows/bm-postlogin.yml']
 permissions:
   contents: read
@@ -13,7 +13,7 @@ jobs:
         os: ${{ fromJSON(contains(github.event.head_commit.message, '[windows-only]') && '["windows-2022"]' || contains(github.event.head_commit.message, '[android-only]') && '["ubuntu-24.04"]' || '["windows-2022","ubuntu-24.04"]') }}
         edition: [cloud, local]
     concurrency:
-      group: bm-post-login-${{ matrix.os }}-${{ matrix.edition }}
+      group: bm-extended-login-${{ matrix.os }}-${{ matrix.edition }}
       cancel-in-progress: true
     runs-on: ${{ matrix.os }}
     name: ${{ matrix.os == 'windows-2022' && 'Windows' || 'Android emulator' }} ${{ matrix.edition }}
