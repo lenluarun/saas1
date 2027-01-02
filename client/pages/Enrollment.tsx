@@ -69,16 +69,23 @@ export function Signup({ join, privateJoin = false }: { join: boolean; privateJo
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const [invite] = useState(() => location.hash.slice(1));
-  // The label is only a sign-in hint. The server verifies the invitation.
-  const [cloud] = useState(() => privateJoin && new URLSearchParams(location.search).get("edition") === "cloud");
+  // Only the invitation determines access. The edition selects setup instructions.
+  const [edition] = useState(() => {
+    const hint = privateJoin && new URLSearchParams(location.search).get("edition");
+    return hint === "cloud" ? "BM Cloud" : hint === "local" ? "BM Local" : "Private Sheets";
+  });
+  const hasInvite = privateJoin && /^[a-f0-9]{48}$/.test(invite);
   const [created, setCreated] = useState(false);
   useEffect(() => {
     if (privateJoin && location.hash) history.replaceState(null, "", location.pathname);
   }, [privateJoin]);
   if (created) return <main className="login"><section className="card">
-    <h1>{cloud ? "BM Cloud account created" : "Private Sheets account created"}</h1>
-    <p>On Windows, open {cloud ? "Start → Lenlu BM Cloud" : "your owner's edition of Lenlu BM from Start"}. Sign in with your invitation email and the BM password you just chose.</p>
-    <p className="muted">Lenlu BM Cloud syncs records across devices. Lenlu BM Local keeps records on the device. For an older Private Sheets workspace, open Lenlu BM (Private Sheets).</p>
+    <h1>{edition} account created</h1>
+    <p>On Windows, open <strong>{edition === "Private Sheets" ? "your owner's edition of Lenlu BM from Start" : "Start → Lenlu " + edition}</strong>.</p>
+    <p>Sign in with your invitation email and the BM password you just chose.</p>
+    <p className="muted">{edition === "BM Local" ? "Use the device your owner assigned to you. Local keeps business records on that device."
+      : edition === "BM Cloud" ? "Cloud syncs the shared business records. Connect to the internet for your first sign-in."
+      : "For an older Private Sheets workspace, open Lenlu BM (Private Sheets)."}</p>
   </section></main>;
   return (
     <main className="login">
@@ -87,7 +94,7 @@ export function Signup({ join, privateJoin = false }: { join: boolean; privateJo
           <Mark />
           Lenlu BM
         </a>
-        <h1>{cloud ? "Join Lenlu BM Cloud" : privateJoin ? "Join Private Sheets" : join ? "Join your team" : "Create a business"}</h1>
+        <h1>{privateJoin ? (edition === "Private Sheets" ? "Join Private Sheets" : "Join Lenlu " + edition) : join ? "Join your team" : "Create a business"}</h1>
         <p className="muted">
           {privateJoin ? "Enter the email your owner invited and choose your own BM password. This account is separate from the website and your OGD installer account." : join
             ? "Use the invitation and email provided by your owner."
@@ -131,7 +138,7 @@ export function Signup({ join, privateJoin = false }: { join: boolean; privateJo
             }
           }}
         >
-          {join && (
+          {hasInvite ? <input type="hidden" name="invite" value={invite} /> : join && (
             <label>
               Invitation code
               <input
