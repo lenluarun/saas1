@@ -1,0 +1,144 @@
+name: Published BM 1.0.9 installation and pre-login UI
+on:
+  push:
+    branches: [test/bm-109-published]
+    paths: ['.github/workflows/bm-published-login.yml']
+permissions: {}
+env:
+  BASE: https://github.com/lenluarun/saas1/releases/download/v1.0.9
+jobs:
+  windows:
+    if: "${{ !contains(github.event.head_commit.message, '[android-only]') }}"
+    name: Windows ${{ matrix.edition }} · pre-login
+    runs-on: windows-2022
+    timeout-minutes: 9
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - edition: Cloud
+            setup: feffa38c36eae932bebb0569cc6dbdf600f9e01f96f982815f0990af7c44ee7d
+            runtime: f470a67434605f9830fdbdfc8db1d5d2fd9331610a356d192fb571ff9ebcdb8b
+          - edition: Local
+            setup: 2f1f8b0b49a79078eaae8cb9af1708809bc887fc967b4199ba4e4e6194917754
+            runtime: 95af4a1e0bbe6e5f5a7fb7315644f2728d7b3633d44a63f67280e59d32a00115
+    steps:
+      - name: Check both downloads and install the released setup in a clean profile
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $title = '${{ matrix.edition }}'
+          $root = Join-Path $env:LOCALAPPDATA "Programs\Lenlu Groups\Lenlu BM $title"
+          if (Test-Path $root) { throw "Expected a fresh profile" }
+          function Get-PublishedFile($suffix, $destination, $hash) {
+            curl.exe --fail --silent --show-error --retry 3 --location "$env:BASE/Lenlu-BM-$title-1.0.9-UNSIGNED-Windows-x64$suffix" -o $destination
+            if ($LASTEXITCODE -or (Get-FileHash $destination).Hash -ne $hash) {throw "Unexpected $destination"}
+            Write-Host "Verified SHA-256 for $destination $hash"
+          }
+          Get-PublishedFile "-Setup.exe" "setup.exe" "${{ matrix.setup }}"
+          Get-PublishedFile ".zip" "runtime.zip" "${{ matrix.runtime }}"
+          Expand-Archive runtime.zip -DestinationPath published
+          $terms = (Get-Content published/terms.txt -Raw).Replace([string][char]13,"")
+          $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($terms)))
+          if ($hash -ne "7ce41079c141ec4f57ea09c4cee8091cbde9985d6ca76a9b2552c67bea1fddec") {throw "Unknown installer terms"}
+          # Match the repository's isolated Windows setup verification. No account linking.
+          $p=Start-Process -FilePath .\setup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /TASKS=desktopicon /AcceptLicense=$hash" -Wait -PassThru
+          if ($p.ExitCode) {throw "Installer exit $($p.ExitCode)"}
+          $app = Join-Path $root LenluBM.exe
+          if ((Get-Content "$root/version.txt" -Raw).Trim() -ne "1.0.9" -or (Get-FileHash $app).Hash -ne (Get-FileHash published/LenluBM.exe).Hash) {throw "Installed version or program differs"}
+          Write-Host "1.0.9 installed. EXE matches the published runtime."
+          foreach ($check in @("--verify-ogd", "--verify-edition $($title.ToLowerInvariant())")) {
+            $p=Start-Process -FilePath $app -ArgumentList $check -Wait -PassThru
+            if ($p.ExitCode) {throw "Failed $check"}
+          }
+      - name: Launch the installed EXE normally and check the desktop license window
+        shell: pwsh
+        run: |
+          $app=Join-Path $env:LOCALAPPDATA "Programs\Lenlu Groups\Lenlu BM ${{ matrix.edition }}\LenluBM.exe"
+          $p=Start-Process $app -PassThru
+          for ($i=0; $i -lt 40; $i++) {
+            Start-Sleep 1
+            $p.Refresh()
+            if ($p.HasExited) {throw "Exited at launch"}
+            if ($p.MainWindowTitle -like '*Desktop license*') {break}
+          }
+          Start-Sleep 4
+          $p.Refresh()
+          Write-Host "Observed window: $($p.MainWindowTitle)"
+          if ($p.HasExited -or !$p.Responding -or $p.MainWindowTitle -notlike '*Desktop license*') {throw "License screen unavailable"}
+          Write-Host "Desktop license required. No staff sign-in or post-login assertion in this job."
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp=[Drawing.Bitmap]::new($b.Width,$b.Height)
+          $g=[Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size)
+          $bmp.Save("$pwd/windows.png",[Drawing.Imaging.ImageFormat]::Png)
+          $g.Dispose()
+          $bmp.Dispose()
+          $p.Kill()
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.edition }}-prelogin
+          path: windows.png
+          retention-days: 3
+  android:
+    if: "${{ !contains(github.event.head_commit.message, '[windows-only]') }}"
+    name: Android ${{ matrix.edition }} · pre-login
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - edition: Cloud
+            package: me.lenlu.bm.cloud.preview
+            apk: e0d0062b5dfde679c1dec246c74bb262cfd93b03365d76d487a41fc771c65131
+          - edition: Local
+            package: me.lenlu.bm.local.preview
+            apk: cf0dc4f4b4b93e8ed36b8739d1834620e17f4351d44befe026201e25179ac6e8
+    env:
+      PKG: ${{ matrix.package }}
+    steps:
+      - name: Check public APK digest, Android signature and version
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 "$BASE/Lenlu-BM-${{ matrix.edition }}-1.0.9-Android-arm64-Preview.apk" -o app.apk
+          echo '${{ matrix.apk }}  app.apk' | sha256sum --check
+          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          apksigner verify --verbose --print-certs app.apk > signature.txt
+          grep -F 'certificate SHA-256 digest: 100014f2a2229826fa2ccb34971c19b9750d44d13a8445b0205aa525dbd0a403' signature.txt
+          aapt dump badging app.apk > app.txt
+          grep -F "package: name='$PKG' versionCode='109' versionName='1.0.9'" app.txt
+          grep -F "native-code: 'arm64-v8a'" app.txt
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          cat > launch.sh <<'TEST'
+          set -euo pipefail
+          sleep 12
+          adb shell getprop ro.product.cpu.abilist
+          adb shell getprop ro.dalvik.vm.native.bridge
+          adb install app.apk
+          adb shell am start -W -n "$PKG/org.qtproject.qt.android.bindings.QtActivity"
+          sleep 19
+          adb exec-out screencap -p > android.png
+          adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | grep -F "$PKG" || { adb logcat -b crash -d | tail -45; exit 1; }
+          adb shell pidof "$PKG"
+          echo "Foreground verified. Inspect the clean-device screenshot for the actual screen. No credentials used."
+          TEST
+      - name: Launch the unmodified ARM64 package with the Google APIs emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_5
+          disable-animations: true
+          script: bash launch.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-${{ matrix.edition }}-prelogin
+          path: android.png
+          retention-days: 3
