@@ -398,6 +398,8 @@ app.post("/api/login", async (req, res) => {
   const [tenant] = await query.find("tenants", { id: u.tenant_id });
   if (req.get("X-BM-Client") === "native") {
     if (u.agency) return res.status(403).json({error:"Use your business workspace account"});
+    if (tenant?.status === "suspended")
+      return res.status(403).json({error:"This business is suspended. Contact your workspace owner or Lenlu support."});
     if (tenant?.status === "active" && tenant.expires && tenant.expires <= new Date() && billingOwner(u)) {
       // Expired accounts can request renewal after password and MFA verification.
       // Never create a session or grant business data access on this path.

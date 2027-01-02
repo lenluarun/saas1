@@ -61,6 +61,20 @@ test("native editions isolate business storage, rotate grants and honor revocati
   }
   assert.equal((await api("cloud","/native/ready")).status,200);
   assert.equal(await cloud.listCollections().hasNext(),false);
+  // A suspension is an access decision even when this is the only business.
+  await db.collection("tenants").updateOne({id:"shop"},{$set:{status:"suspended"}});
+  for (const mode of ["local","cloud",""]) {
+    const check=await api(mode,"/native/ready");
+    assert.equal(check.status,200);
+    assert.deepEqual(check.body,{storage:mode || "sheets",schema:1});
+    assert.equal((await api(mode,"/login",{email,password:randomUUID()})).status,401);
+    const denied=await api(mode,"/login",{email,password,remember:true,renew:true});
+    assert.equal(denied.status,403);
+    assert.deepEqual(denied.body,{error:"This business is suspended. Contact your workspace owner or Lenlu support."});
+    assert.equal(denied.cookie,undefined);
+  }
+  assert.equal(await db.collection("sessions").countDocuments(),0);
+  await db.collection("tenants").updateOne({id:"shop"},{$set:{status:"active"}});
   for(const mode of ["local","cloud"]) {
     assert.equal((await api(mode,"/native/ready")).body.storage,mode);
     const login=await api(mode,"/login",{email,password,remember:true});
